@@ -1,0 +1,10 @@
+namespace MorphCursor.Core;
+
+public readonly record struct CursorSnapshot(
+    double ScreenX,
+    double ScreenY,
+    CursorState State,
+    bool IsVisible,
+    bool IsLeftButtonDown,
+    bool IsRightButtonDown,
+    nint Handle);

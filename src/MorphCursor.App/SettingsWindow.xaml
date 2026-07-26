@@ -1,0 +1,403 @@
+<Window x:Class="MorphCursor.App.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="MorphCursor 设置"
+        Width="760"
+        Height="820"
+        MinWidth="680"
+        MinHeight="620"
+        WindowStartupLocation="CenterScreen"
+        Background="#101317"
+        Foreground="#EEF3F6">
+    <Window.Resources>
+        <SolidColorBrush x:Key="PanelBrush" Color="#191E24" />
+        <SolidColorBrush x:Key="MutedBrush" Color="#9AA7B2" />
+        <SolidColorBrush x:Key="AccentBrush" Color="#70F6D2" />
+        <Style TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style TargetType="Button">
+            <Setter Property="Foreground" Value="#EEF3F6" />
+            <Setter Property="Background" Value="#2A323B" />
+            <Setter Property="BorderBrush" Value="#3A4651" />
+            <Setter Property="Padding" Value="14,8" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="Background" Value="#252C33" />
+            <Setter Property="Foreground" Value="#101317" />
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Padding" Value="8,5" />
+            <Setter Property="Background" Value="#252C33" />
+            <Setter Property="Foreground" Value="#EEF3F6" />
+            <Setter Property="BorderBrush" Value="#3A4651" />
+            <Setter Property="CaretBrush" Value="#EEF3F6" />
+        </Style>
+        <Style TargetType="Slider">
+            <Setter Property="Margin" Value="0,5,0,0" />
+        </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#EEF3F6" />
+            <Setter Property="Margin" Value="0,7,0,7" />
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Background="#151A1F" Padding="24,20">
+            <StackPanel>
+                <TextBlock Text="MorphCursor"
+                           FontSize="25"
+                           FontWeight="SemiBold" />
+                <TextBlock Margin="0,5,0,0"
+                           Foreground="{StaticResource MutedBrush}"
+                           Text="调整会立即显示在桌面指针上，并自动保存。" />
+            </StackPanel>
+        </Border>
+
+        <ScrollViewer Grid.Row="1"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="24,20,24,28">
+                <Border Background="{StaticResource PanelBrush}"
+                        CornerRadius="10"
+                        Padding="18"
+                        Margin="0,0,0,14">
+                    <StackPanel>
+                            <TextBlock Text="预设外观"
+                                       FontWeight="SemiBold" />
+                            <ComboBox x:Name="PresetBox"
+                                      Margin="0,8,0,0"
+                                      SelectionChanged="PresetBox_OnSelectionChanged">
+                                <ComboBoxItem Content="V 形指针" />
+                                <ComboBoxItem Content="切角箭头" />
+                                <ComboBoxItem Content="柔和圆点" />
+                                <ComboBoxItem Content="Windows 经典动态" />
+                            </ComboBox>
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{StaticResource PanelBrush}"
+                        CornerRadius="10"
+                        Padding="18"
+                        Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="运动与刷新"
+                                   FontSize="17"
+                                   FontWeight="SemiBold"
+                                   Margin="0,0,0,14" />
+
+                        <Grid Margin="0,0,0,14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="70" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="刷新率上限" />
+                                <Slider x:Name="RefreshRateSlider"
+                                        Minimum="30" Maximum="240"
+                                        TickFrequency="1"
+                                        IsSnapToTickEnabled="True"
+                                        ValueChanged="AnyControl_OnChanged" />
+                            </StackPanel>
+                            <TextBlock x:Name="RefreshRateValue"
+                                       Grid.Column="1"
+                                       HorizontalAlignment="Right"
+                                       VerticalAlignment="Bottom" />
+                        </Grid>
+
+                        <Grid Margin="0,0,0,14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="70" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="跟随速度" />
+                                <Slider x:Name="FollowFrequencySlider"
+                                        Minimum="1" Maximum="60"
+                                        TickFrequency="0.5"
+                                        ValueChanged="AnyControl_OnChanged" />
+                            </StackPanel>
+                            <TextBlock x:Name="FollowFrequencyValue"
+                                       Grid.Column="1"
+                                       HorizontalAlignment="Right"
+                                       VerticalAlignment="Bottom" />
+                        </Grid>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="70" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="运动阻尼" />
+                                <Slider x:Name="DampingSlider"
+                                        Minimum="0.2" Maximum="2"
+                                        TickFrequency="0.01"
+                                        ValueChanged="AnyControl_OnChanged" />
+                            </StackPanel>
+                            <TextBlock x:Name="DampingValue"
+                                       Grid.Column="1"
+                                       HorizontalAlignment="Right"
+                                       VerticalAlignment="Bottom" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{StaticResource PanelBrush}"
+                        CornerRadius="10"
+                        Padding="18"
+                        Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="外观与惯性"
+                                   FontSize="17"
+                                   FontWeight="SemiBold"
+                                   Margin="0,0,0,14" />
+
+                        <Grid Margin="0,0,0,14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="70" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="指针大小" />
+                                <Slider x:Name="CursorSizeSlider"
+                                        Minimum="0.5" Maximum="3"
+                                        TickFrequency="0.01"
+                                        ValueChanged="AnyControl_OnChanged" />
+                            </StackPanel>
+                            <TextBlock x:Name="CursorSizeValue"
+                                       Grid.Column="1"
+                                       HorizontalAlignment="Right"
+                                       VerticalAlignment="Bottom" />
+                        </Grid>
+
+                        <Grid Margin="0,0,0,14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="70" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="惯性强度" />
+                                <Slider x:Name="StretchSlider"
+                                        Minimum="0" Maximum="0.75"
+                                        TickFrequency="0.01"
+                                        ValueChanged="AnyControl_OnChanged" />
+                            </StackPanel>
+                            <TextBlock x:Name="StretchValue"
+                                       Grid.Column="1"
+                                       HorizontalAlignment="Right"
+                                       VerticalAlignment="Bottom" />
+                        </Grid>
+
+                        <Grid Margin="0,0,0,14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="70" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="惯性速度" />
+                                <Slider x:Name="InertiaSpeedSlider"
+                                        Minimum="1" Maximum="30"
+                                        TickFrequency="0.5"
+                                        ValueChanged="AnyControl_OnChanged" />
+                            </StackPanel>
+                            <TextBlock x:Name="InertiaSpeedValue"
+                                       Grid.Column="1"
+                                       HorizontalAlignment="Right"
+                                       VerticalAlignment="Bottom" />
+                        </Grid>
+
+                        <TextBlock Margin="0,0,0,14"
+                                   Foreground="{StaticResource MutedBrush}"
+                                   FontSize="12"
+                                   Text="惯性只改变图形的拉伸与回弹，指针热点和点击位置保持不变。" />
+
+                        <Grid Margin="0,0,0,14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="70" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="形态过渡速度" />
+                                <Slider x:Name="TransitionSlider"
+                                        Minimum="1" Maximum="30"
+                                        TickFrequency="0.1"
+                                        ValueChanged="AnyControl_OnChanged" />
+                            </StackPanel>
+                            <TextBlock x:Name="TransitionValue"
+                                       Grid.Column="1"
+                                       HorizontalAlignment="Right"
+                                       VerticalAlignment="Bottom" />
+                        </Grid>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="24" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="主色" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="30" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="AccentColorBox"
+                                             Margin="0,7,0,0"
+                                             LostKeyboardFocus="ColorBox_OnLostKeyboardFocus"
+                                             KeyDown="ColorBox_OnKeyDown" />
+                                    <Border x:Name="AccentColorSwatch"
+                                            Grid.Column="1"
+                                            Margin="8,7,0,0"
+                                            CornerRadius="5"
+                                            BorderBrush="#56636E"
+                                            BorderThickness="1" />
+                                    <Button Grid.Column="2"
+                                            Content="色谱…"
+                                            Margin="8,7,0,0"
+                                            Click="AccentColorPicker_OnClick" />
+                                </Grid>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="按键动效色" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="30" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="RightClickColorBox"
+                                             Margin="0,7,0,0"
+                                             LostKeyboardFocus="ColorBox_OnLostKeyboardFocus"
+                                             KeyDown="ColorBox_OnKeyDown" />
+                                    <Border x:Name="RightClickColorSwatch"
+                                            Grid.Column="1"
+                                            Margin="8,7,0,0"
+                                            CornerRadius="5"
+                                            BorderBrush="#56636E"
+                                            BorderThickness="1" />
+                                    <Button Grid.Column="2"
+                                            Content="色谱…"
+                                            Margin="8,7,0,0"
+                                            Click="RightClickColorPicker_OnClick" />
+                                </Grid>
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{StaticResource PanelBrush}"
+                        CornerRadius="10"
+                        Padding="18"
+                        Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="线条与按键反馈"
+                                   FontSize="17"
+                                   FontWeight="SemiBold"
+                                   Margin="0,0,0,14" />
+                        <TextBlock Text="左右键反馈直接作用于图形本身，不再产生扩散光环。"
+                                   Foreground="{StaticResource MutedBrush}"
+                                   Margin="0,0,0,12" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="70" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="描边粗细" />
+                                <Slider x:Name="StrokeWidthSlider"
+                                        Minimum="0.8" Maximum="4"
+                                        TickFrequency="0.1"
+                                        ValueChanged="AnyControl_OnChanged" />
+                            </StackPanel>
+                            <TextBlock x:Name="StrokeWidthValue"
+                                       Grid.Column="1"
+                                       HorizontalAlignment="Right"
+                                       VerticalAlignment="Bottom" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{StaticResource PanelBrush}"
+                        CornerRadius="10"
+                        Padding="18">
+                    <StackPanel>
+                        <TextBlock Text="系统行为"
+                                   FontSize="17"
+                                   FontWeight="SemiBold"
+                                   Margin="0,0,0,8" />
+                        <CheckBox x:Name="HideNativeCursorBox"
+                                  Content="隐藏 Windows 原生指针"
+                                  ToolTip="启用后桌面只显示 MorphCursor；Ctrl + Alt + M 可随时恢复系统指针。"
+                                  Checked="AnyControl_OnChanged"
+                                  Unchecked="AnyControl_OnChanged" />
+                        <CheckBox x:Name="ShellFallbackBox"
+                                  Content="在开始菜单和任务栏显示系统备用指针"
+                                  ToolTip="进入开始菜单、任务栏和通知区域时隐藏动态覆盖层，改用同步外观与大小的系统指针。"
+                                  Checked="AnyControl_OnChanged"
+                                  Unchecked="AnyControl_OnChanged" />
+                        <CheckBox x:Name="AutoStartBox"
+                                  Content="登录 Windows 后自动启动"
+                                  ToolTip="使用当前程序位置，并以最小化方式启动到系统托盘。"
+                                  Checked="AutoStartBox_OnChanged"
+                                  Unchecked="AutoStartBox_OnChanged" />
+                        <CheckBox x:Name="DiagnosticsBox"
+                                  Content="在桌面显示性能信息"
+                                  Checked="AnyControl_OnChanged"
+                                  Unchecked="AnyControl_OnChanged" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <Border Grid.Row="2" Background="#151A1F" Padding="24,14">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock x:Name="StatusText"
+                               Foreground="{StaticResource MutedBrush}"
+                               Text="所有修改都会自动保存。" />
+                    <TextBlock x:Name="SettingsPathText"
+                               Margin="0,3,0,0"
+                               FontSize="11"
+                               Foreground="#6F7B85" />
+                    <TextBlock x:Name="HotkeyText"
+                               Margin="0,3,0,0"
+                               FontSize="11"
+                               Foreground="#7CE4C5" />
+                </StackPanel>
+                <WrapPanel Grid.Column="1"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Center">
+                    <Button Content="导入主题"
+                            Click="ImportButton_OnClick" />
+                    <Button Content="导出主题"
+                            Click="ExportButton_OnClick" />
+                    <Button Content="恢复当前预设"
+                            Click="ResetButton_OnClick" />
+                    <Button Content="关闭"
+                            Margin="0"
+                            Background="#2C806B"
+                            BorderBrush="#70F6D2"
+                            Click="CloseButton_OnClick" />
+                </WrapPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

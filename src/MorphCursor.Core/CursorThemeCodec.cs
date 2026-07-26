@@ -1,0 +1,56 @@
+using System.Text.Json;
+
+namespace MorphCursor.Core;
+
+public static class CursorThemeCodec
+{
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true
+    };
+
+    public static string Serialize(
+        CursorSettings settings,
+        string name = "MorphCursor Theme")
+    {
+        var document = new CursorThemeDocument
+        {
+            Name = string.IsNullOrWhiteSpace(name)
+                ? "MorphCursor Theme"
+                : name.Trim(),
+            Settings = settings.Normalize()
+        };
+
+        return JsonSerializer.Serialize(document, Options);
+    }
+
+    public static CursorThemeDocument Deserialize(string json)
+    {
+        var document = JsonSerializer.Deserialize<CursorThemeDocument>(
+            json,
+            Options) ?? throw new InvalidDataException(
+                "The theme file is empty.");
+
+        if (document.SchemaVersion != 1)
+        {
+            throw new InvalidDataException(
+                $"Unsupported theme schema version: {document.SchemaVersion}.");
+        }
+
+        if (document.Settings is null)
+        {
+            throw new InvalidDataException(
+                "The theme file does not contain cursor settings.");
+        }
+
+        return document with
+        {
+            Name = string.IsNullOrWhiteSpace(document.Name)
+                ? "Imported Theme"
+                : document.Name.Trim(),
+            Settings = document.Settings.Normalize()
+        };
+    }
+}

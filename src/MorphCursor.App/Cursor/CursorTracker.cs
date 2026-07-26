@@ -1,0 +1,74 @@
+using System.Runtime.InteropServices;
+using MorphCursor.App.Interop;
+using MorphCursor.Core;
+
+namespace MorphCursor.App.Cursor;
+
+internal sealed class CursorTracker
+{
+    private readonly IReadOnlyDictionary<nint, CursorState> _knownCursors;
+
+    public CursorTracker()
+    {
+        _knownCursors = new Dictionary<nint, CursorState>
+        {
+            [Load(NativeMethods.IdcArrow)] = CursorState.Arrow,
+            [Load(NativeMethods.IdcHand)] = CursorState.Link,
+            [Load(NativeMethods.IdcIBeam)] = CursorState.Text,
+            [Load(NativeMethods.IdcCross)] = CursorState.Crosshair,
+            [Load(NativeMethods.IdcWait)] = CursorState.Wait,
+            [Load(NativeMethods.IdcAppStarting)] = CursorState.AppStarting,
+            [Load(NativeMethods.IdcNo)] = CursorState.Forbidden,
+            [Load(NativeMethods.IdcSizeAll)] = CursorState.Move,
+            [Load(NativeMethods.IdcSizeWe)] = CursorState.ResizeHorizontal,
+            [Load(NativeMethods.IdcSizeNs)] = CursorState.ResizeVertical,
+            [Load(NativeMethods.IdcSizeNwSe)] = CursorState.ResizeDiagonalDown,
+            [Load(NativeMethods.IdcSizeNeSw)] = CursorState.ResizeDiagonalUp,
+            [Load(NativeMethods.IdcUpArrow)] = CursorState.UpArrow
+        };
+    }
+
+    public bool TryGetSnapshot(out CursorSnapshot snapshot)
+    {
+        var info = new NativeMethods.CursorInfo
+        {
+            Size = Marshal.SizeOf<NativeMethods.CursorInfo>()
+        };
+
+        if (!NativeMethods.GetCursorInfo(ref info))
+        {
+            snapshot = default;
+            return false;
+        }
+
+        var state = _knownCursors.TryGetValue(info.CursorHandle, out var known)
+            ? known
+            : CursorState.Unknown;
+        var isLeftButtonDown =
+            (NativeMethods.GetAsyncKeyState(NativeMethods.VkLButton) & 0x8000) != 0;
+        var isRightButtonDown =
+            (NativeMethods.GetAsyncKeyState(NativeMethods.VkRButton) & 0x8000) != 0;
+
+        snapshot = new CursorSnapshot(
+            info.ScreenPosition.X,
+            info.ScreenPosition.Y,
+            state,
+            (info.Flags & NativeMethods.CursorShowing) != 0,
+            isLeftButtonDown,
+            isRightButtonDown,
+            info.CursorHandle);
+        return true;
+    }
+
+    private static nint Load(int cursorId)
+    {
+        var handle = NativeMethods.LoadCursor(nint.Zero, cursorId);
+        if (handle == nint.Zero)
+        {
+            throw new InvalidOperationException(
+                $"Unable to load standard cursor resource {cursorId}.");
+        }
+
+        return handle;
+    }
+}

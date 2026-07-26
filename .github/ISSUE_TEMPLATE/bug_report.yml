@@ -1,0 +1,32 @@
+name: Bug report
+description: Report a reproducible MorphCursor problem
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    attributes:
+      label: What happened?
+      description: Describe the visible result and what you expected instead.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Windows version and UI scale
+      placeholder: Windows 11 24H2, 150%
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: MorphCursor version and preset
+      placeholder: 7.1.0, Vibe Minimal
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Reproduction steps
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Screenshots or diagnostics
+      description: Do not include secrets or personal information.

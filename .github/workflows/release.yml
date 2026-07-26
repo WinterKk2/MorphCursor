@@ -1,0 +1,86 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+      CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build and test
+        run: |
+          dotnet restore MorphCursor.sln
+          dotnet build MorphCursor.sln -c Release --no-restore
+          dotnet run --project tests/MorphCursor.SmokeTests/MorphCursor.SmokeTests.csproj -c Release --no-build
+
+      - name: Publish self-contained Windows x64
+        run: >
+          dotnet publish src/MorphCursor.App/MorphCursor.App.csproj
+          -c Release
+          -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=None
+          -o artifacts/MorphCursor-7.1-windows-x64
+
+      - name: Sign executable when certificate secrets exist
+        if: ${{ env.CERTIFICATE_BASE64 != '' }}
+        shell: pwsh
+        run: |
+          $certificatePath = Join-Path $env:RUNNER_TEMP 'morphcursor-signing.pfx'
+          [IO.File]::WriteAllBytes(
+            $certificatePath,
+            [Convert]::FromBase64String($env:CERTIFICATE_BASE64))
+          $signTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter signtool.exe -Recurse |
+            Where-Object FullName -Match '\\x64\\signtool\.exe$' |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $signTool) { throw 'signtool.exe was not found.' }
+          & $signTool.FullName sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /f $certificatePath /p $env:CERTIFICATE_PASSWORD artifacts/MorphCursor-7.1-windows-x64/MorphCursor.exe
+          Remove-Item -LiteralPath $certificatePath -Force
+
+      - name: Package
+        shell: pwsh
+        run: |
+          Copy-Item README.md,LICENSE,CHANGELOG.md,Install.cmd,Uninstall.cmd -Destination artifacts/MorphCursor-7.1-windows-x64
+          Copy-Item tools -Destination artifacts/MorphCursor-7.1-windows-x64/tools -Recurse
+          Copy-Item docs/RELEASE-7.1-REVIEW.md -Destination artifacts/MorphCursor-7.1-windows-x64
+          Compress-Archive -Path artifacts/MorphCursor-7.1-windows-x64 -DestinationPath artifacts/MorphCursor-7.1-windows-x64.zip
+          $hash = (Get-FileHash artifacts/MorphCursor-7.1-windows-x64.zip -Algorithm SHA256).Hash
+          "$hash  MorphCursor-7.1-windows-x64.zip" |
+            Set-Content artifacts/MorphCursor-7.1-windows-x64.zip.sha256
+
+      - name: Attest package provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: artifacts/MorphCursor-7.1-windows-x64.zip
+
+      - name: Publish GitHub release
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          gh release create $tag `
+            artifacts/MorphCursor-7.1-windows-x64.zip `
+            artifacts/MorphCursor-7.1-windows-x64.zip.sha256 `
+            --generate-notes `
+            --verify-tag

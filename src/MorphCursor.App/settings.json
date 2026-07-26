@@ -1,0 +1,20 @@
+{
+  "preset": "VibeMinimal",
+  "baseStyle": "Chevron",
+  "refreshRate": 144,
+  "followFrequency": 24,
+  "dampingRatio": 0.94,
+  "cursorSize": 0.74,
+  "accentColor": "#7CE4C5",
+  "rightClickColor": "#FF8E7B",
+  "strokeWidth": 2.0,
+  "linkStyle": "Circle",
+  "hideNativeCursor": true,
+  "shellCursorFallback": true,
+  "autoStart": false,
+  "animationRevision": 3,
+  "transitionSpeed": 9,
+  "velocityStretchStrength": 0.22,
+  "inertiaSpeed": 12,
+  "showDiagnostics": false
+}

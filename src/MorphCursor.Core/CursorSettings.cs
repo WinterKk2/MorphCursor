@@ -1,0 +1,87 @@
+namespace MorphCursor.Core;
+
+public sealed record CursorSettings
+{
+    public CursorPreset Preset { get; init; } = CursorPreset.VibeMinimal;
+
+    public CursorBaseStyle BaseStyle { get; init; } = CursorBaseStyle.Chevron;
+
+    public int RefreshRate { get; init; } = 144;
+
+    public double FollowFrequency { get; init; } = 20;
+
+    public double DampingRatio { get; init; } = 0.92;
+
+    public double CursorSize { get; init; } = 1.0;
+
+    public string AccentColor { get; init; } = "#70F6D2";
+
+    public string RightClickColor { get; init; } = "#FF987A";
+
+    public double StrokeWidth { get; init; } = 2.0;
+
+    public LinkCursorStyle LinkStyle { get; init; } = LinkCursorStyle.Circle;
+
+    public bool HideNativeCursor { get; init; } = true;
+
+    public bool ShellCursorFallback { get; init; } = true;
+
+    public bool AutoStart { get; init; }
+
+    public int AnimationRevision { get; init; } = 3;
+
+    public double TransitionSpeed { get; init; } = 14;
+
+    public double VelocityStretchStrength { get; init; } = 0.28;
+
+    public double InertiaSpeed { get; init; } = 12;
+
+    public double ClickPulseDuration { get; init; } = 0.42;
+
+    public double ClickPulseSize { get; init; } = 32;
+
+    public double GlowStrength { get; init; }
+
+    public bool ShowDiagnostics { get; init; }
+
+    public CursorSettings Normalize() => this with
+    {
+        // Hand remains deserializable for older theme files, but the
+        // Stage 4.2 UI and renderer only expose the cleaner circle state.
+        LinkStyle = LinkCursorStyle.Circle,
+        AnimationRevision = Math.Max(AnimationRevision, 3),
+        RefreshRate = Math.Clamp(RefreshRate, 30, 240),
+        FollowFrequency = Math.Clamp(FollowFrequency, 1, 60),
+        DampingRatio = Math.Clamp(DampingRatio, 0.2, 2.0),
+        CursorSize = Math.Clamp(
+            Preset == CursorPreset.SoftDot
+            && AnimationRevision < 3
+            && Math.Abs(CursorSize - 0.78) < 0.0001
+                ? 0.94
+                : CursorSize,
+            0.5,
+            3.0),
+        TransitionSpeed = Math.Clamp(TransitionSpeed, 1, 30),
+        VelocityStretchStrength = Math.Clamp(VelocityStretchStrength, 0, 0.75),
+        InertiaSpeed = Math.Clamp(InertiaSpeed, 1, 30),
+        ClickPulseDuration = Math.Clamp(ClickPulseDuration, 0.1, 1.2),
+        ClickPulseSize = Math.Clamp(ClickPulseSize, 10, 64),
+        GlowStrength = Math.Clamp(GlowStrength, 0, 2),
+        StrokeWidth = Math.Clamp(StrokeWidth, 0.8, 4.0),
+        AccentColor = IsHexColor(AccentColor) ? AccentColor : "#70F6D2",
+        RightClickColor = IsHexColor(RightClickColor)
+            ? RightClickColor
+            : "#FF987A"
+    };
+
+    private static bool IsHexColor(string value)
+    {
+        if (value.Length is not (7 or 9) || value[0] != '#')
+        {
+            return false;
+        }
+
+        return value.AsSpan(1).IndexOfAnyExcept(
+            "0123456789abcdefABCDEF".AsSpan()) < 0;
+    }
+}

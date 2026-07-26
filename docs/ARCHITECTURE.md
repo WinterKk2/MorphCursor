@@ -1,0 +1,158 @@
+# MorphCursor architecture
+
+## Goals
+
+- Preserve Windows as the source of truth for pointer position and hit testing.
+- Render cursor visuals independently without consuming clicks or focus.
+- Keep input observation lightweight and keep rendering off input callbacks.
+- Restore the user's environment after a normal exit or a crash.
+- Make motion and appearance data-driven so themes do not require recompilation.
+
+## Stage 4.1 preview
+
+```text
+GetCursorInfo / GetAsyncKeyState
+               |
+               v
+        CursorTracker
+               |
+               v
+       CursorSnapshot
+               |
+       SpringMotion + FramePacer
+               |
+               v
+  256 x 256 click-through WPF overlay
+```
+
+The preview uses a high-resolution background timer to schedule the cursor loop
+independently of WPF's display-composition callback. A two-hertz scheduling
+headroom offsets Windows timer and dispatcher jitter; the display compositor
+still determines physical presentation. The small moving overlay avoids
+invalidating a full virtual desktop on every pointer update.
+
+Cursor-state changes use a shared vertical-spine morph instead of opacity
+cross-fades where a line-based topology is appropriate. The outgoing shape
+folds, squeezes, or rotates into one vertical line; the incoming state reverses
+that geometry. Chevron keeps its tilted base
+silhouette as one continuous equal-leg path, retracts only the pressed rear
+endpoint, folds both legs together, and then rotates to the spine. Cut Arrow
+and Windows Classic squeeze their polygons, while Soft Dot stretches into a
+thin vertical capsule. Wait is one rotating radial line. App Starting retains
+the active base pointer and adds a smaller rotating line at its upper-right.
+Click pulses are no longer rendered.
+
+Stage 4.5 adds a semantic transition router before the spine fallback:
+
+- Soft Dot and Link share a radial expansion/contraction.
+- Arrow and other radial states contract to a seed and expand as a ring.
+- Link, Crosshair, and Forbidden retain their ring while arms or slashes morph.
+- Arrow and App Starting keep the base pointer and add/remove the busy line.
+- Wait and App Starting move and resize the same rotating line while the base
+  pointer grows or retracts.
+- Resize directions rotate along the shortest angle.
+- Text, Wait, and unrelated line-topology states continue using the vertical
+  spine because it remains the clearest common geometry.
+
+Stage 5.0 replaces the Arrow-to-Link seed contraction with preset-specific
+geometry:
+
+- Chevron samples its two legs into one continuous path, bends that path into
+  an open circular arc, and then closes the remaining gap.
+- Cut Arrow and Windows Classic sample their polygon perimeter into a fixed
+  number of points and continuously map those points onto a circle. Their
+  interior fill scales into the hotspot instead of fading.
+- Soft Dot expands its outer radius while the filled center contracts to zero.
+- Reverse transitions reuse the same geometry in reverse, so no opacity swap
+  or midpoint image replacement is involved.
+
+The Stage 5.0 visual-inertia model is a bounded, under-damped second-order
+response driven by observed cursor velocity. Its output controls only a
+directional transform centered on the rendered hotspot. The operating-system
+pointer coordinates, overlay hit-test behavior, and application input stream
+are never modified. A zero-velocity target lets the shape settle with a small
+rebound after movement stops. Presets store both inertia strength and response
+speed.
+
+Stage 6 adds a bounded direction lean after the velocity-aligned stretch. The
+lean angle is derived from the full two-dimensional inertia vector and applied
+around the same hotspot, so the silhouette reacts to direction changes without
+moving the system pointer. Dot and radial states retain direction-aligned
+stretch because rotation would be visually meaningless for a circle.
+
+Wait and App Starting use the supplied anchor as the exact midpoint of their
+rotating line. The two endpoints are symmetric around that point, removing the
+previous orbit around one edge.
+
+Protected Shell classification also recognizes dedicated `OpenWith` and
+`OpenWithHost` processes plus Explorer-hosted window classes containing
+`OpenWith`. These surfaces use the same DPI-aware native fallback as Start and
+taskbar surfaces.
+
+## Distribution and release
+
+The Stage 6 package targets `win-x64` as a self-contained single-file
+application. The per-user installer copies the package to
+`%LOCALAPPDATA%\Programs\MorphCursor`, creates a Start menu shortcut, and adds
+an uninstall entry without requiring administrator rights. Personal settings
+remain in `%LOCALAPPDATA%\MorphCursor` and are preserved by default.
+
+Stage 7 GitHub workflows build and test every change. Version tags additionally
+publish the self-contained ZIP, SHA-256 checksum, and build-provenance
+attestation. Authenticode signing is conditional on protected certificate
+secrets; local and unsigned builds are never labeled as signed.
+
+## Target architecture
+
+```text
+Win32 cursor state -----> state machine -----> animation graph
+Raw Input (buttons) ----/                         |
+UI Automation (later) ---------------------------/
+                                                   |
+                                                   v
+                         Direct2D + DirectComposition renderer
+                                                   |
+                             per-monitor transparent overlay windows
+```
+
+The settings application will communicate with the renderer through immutable
+configuration snapshots. The renderer must remain usable when the settings
+window is closed.
+
+## Threading rules
+
+- The input observer records small immutable snapshots only.
+- The render thread owns visual state and GPU resources.
+- Configuration changes are swapped atomically between frames.
+- File I/O, theme parsing, and UI Automation never run in an input callback.
+
+## Native cursor visibility
+
+Stage 4 installs transparent standard cursors while the overlay is active:
+
+- Normal-exit restoration and startup recovery.
+- A global `Ctrl+Alt+M` emergency hotkey and tray exit command.
+- Static theme-matched fallback cursors for the Windows Start menu, taskbar,
+  notification area, and task-icon preview flyouts.
+- Fallback cursor canvases and hotspots scale with both the live cursor-size
+  setting and the DPI of the protected Shell window under the pointer.
+- Application-defined cursor handles bypass the overlay so native zoom, brush,
+  pen, crop, and canvas visuals remain unobstructed.
+
+## Preset profiles
+
+The active flattened settings remain in `settings.json`. Edited values for all
+four presets are stored in `preset-profiles.json`. Switching presets remembers
+the outgoing snapshot and loads the saved incoming snapshot while carrying
+global behavior flags such as native hiding, Shell fallback, startup, and
+diagnostics. Resetting restores only the active preset's catalog defaults.
+
+`ShowCursor` is not used as a global hiding mechanism because its display
+counter is easy to unbalance and applications may reset cursor visibility.
+
+## Out of scope
+
+- Rendering injection into games.
+- Anti-cheat bypasses.
+- Secure desktop, sign-in screen, or UAC desktop overlays.
+- Replacing application hit testing or synthesizing pointer movement.

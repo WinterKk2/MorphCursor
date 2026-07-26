@@ -1,0 +1,17 @@
+<Window x:Class="MorphCursor.App.OverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:rendering="clr-namespace:MorphCursor.App.Rendering"
+        Title="MorphCursor Overlay"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Focusable="False"
+        Topmost="True"
+        IsHitTestVisible="False">
+    <rendering:CursorSurface x:Name="Surface" />
+</Window>
+

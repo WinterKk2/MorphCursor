@@ -1,0 +1,31 @@
+# Changelog
+
+## 7.1.0
+
+- Remove trail rendering, trail resources, trail settings, preset trail values,
+  and trail-specific benchmark logic.
+- Continue accepting older theme files; obsolete trail keys are ignored and
+  omitted when the theme is exported again.
+- Rename the current open-source delivery artifacts to 7.1.0.
+
+## 7.0.0
+
+- Make visual inertia lean with two-dimensional movement direction while
+  keeping the pointer hotspot fixed.
+- Use the native fallback cursor over Windows Open With surfaces.
+- Rotate Wait and App Starting lines around their own midpoint.
+- Increase the Soft Dot default size and migrate the previous untouched value.
+- Add a self-contained Windows x64 release path and per-user installer.
+- Add GitHub CI, tagged release packaging, optional Authenticode signing,
+  provenance attestation, issue templates, and release checksums.
+
+## 5.0.0
+
+- Replace Arrow-to-Link opacity swaps with preset-specific geometric morphs.
+- Add adjustable, per-preset visual inertia strength and response speed.
+
+## 4.5.0
+
+- Add semantic state-pair transitions, application-defined cursor yielding,
+  per-preset settings memory, taskbar-preview fallback, and DPI-aware system
+  cursor sizing.

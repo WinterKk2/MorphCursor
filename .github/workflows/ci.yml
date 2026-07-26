@@ -58,4 +58,3 @@ jobs:
           path: |
             artifacts/MorphCursor-7.1-windows-x64.zip
             artifacts/MorphCursor-7.1-windows-x64.zip.sha256
-          archive: false

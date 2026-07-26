@@ -1,5 +1,7 @@
 # MorphCursor architecture
 
+[English](ARCHITECTURE.md) | [简体中文](ARCHITECTURE.zh-CN.md)
+
 ## Goals
 
 - Preserve Windows as the source of truth for pointer position and hit testing.

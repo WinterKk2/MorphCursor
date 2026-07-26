@@ -1,11 +1,15 @@
 # MorphCursor
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
+<img src="assets/MorphCursor.svg" alt="MorphCursor icon" width="96">
+
 MorphCursor is an experimental Windows cursor overlay that renders a responsive,
 animated companion to the native pointer. It reads the cursor state selected by
 the foreground application and changes appearance for links, text fields,
 resize handles, waiting states, and mouse presses.
 
-> Current status: MorphCursor 7.1 open-source release.
+> Current status: MorphCursor 7.1.1 open-source release.
 
 ## What works
 

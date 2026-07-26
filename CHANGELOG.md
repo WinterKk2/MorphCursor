@@ -1,5 +1,13 @@
 # Changelog
 
+## 7.1.1
+
+- Add a minimal dark-and-mint MorphCursor application icon to the Windows EXE,
+  settings window, and notification-area icon.
+- Add reproducible SVG and ICO icon sources.
+- Add Simplified Chinese README, contribution guide, security policy, support
+  guide, and architecture documentation with language switches.
+
 ## 7.1.0
 
 - Remove trail rendering, trail resources, trail settings, preset trail values,

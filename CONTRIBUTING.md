@@ -1,5 +1,7 @@
 # Contributing
 
+[English](CONTRIBUTING.md) | [简体中文](CONTRIBUTING.zh-CN.md)
+
 Before opening a large pull request, please start a discussion describing the
 behavior, performance impact, compatibility impact, and recovery implications
 of the change. Bug reports should include the Windows version, UI scale,

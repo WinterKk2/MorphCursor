@@ -7,6 +7,7 @@ namespace MorphCursor.App.Services;
 internal sealed class TrayIconService : IDisposable
 {
     private readonly NotifyIcon _notifyIcon;
+    private readonly Icon _appIcon;
     private readonly ToolStripMenuItem _minimalItem;
     private readonly ToolStripMenuItem _neonItem;
     private readonly ToolStripMenuItem _dotItem;
@@ -124,9 +125,10 @@ internal sealed class TrayIconService : IDisposable
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(exitItem);
 
+        _appIcon = LoadAppIcon();
         _notifyIcon = new NotifyIcon
         {
-            Icon = SystemIcons.Application,
+            Icon = _appIcon,
             Text = "MorphCursor",
             ContextMenuStrip = menu,
             Visible = true
@@ -181,11 +183,30 @@ internal sealed class TrayIconService : IDisposable
         CursorPreset preset) =>
         new(new ToolStripMenuItem(label), preset);
 
+    private static Icon LoadAppIcon()
+    {
+        var resource = System.Windows.Application.GetResourceStream(
+            new Uri(
+                "pack://application:,,,/Assets/MorphCursor.ico",
+                UriKind.Absolute));
+        if (resource?.Stream is null)
+        {
+            return (Icon)SystemIcons.Application.Clone();
+        }
+
+        using (resource.Stream)
+        using (var source = new Icon(resource.Stream))
+        {
+            return (Icon)source.Clone();
+        }
+    }
+
     public void Dispose()
     {
         _notifyIcon.Visible = false;
         _notifyIcon.ContextMenuStrip?.Dispose();
         _notifyIcon.Dispose();
+        _appIcon.Dispose();
     }
 
     private readonly record struct PresetMenuItem(

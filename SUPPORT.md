@@ -1,5 +1,7 @@
 # Support
 
+[English](SUPPORT.md) | [简体中文](SUPPORT.zh-CN.md)
+
 Before opening an issue:
 
 1. Exit older MorphCursor processes from the tray.

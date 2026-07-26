@@ -7,17 +7,22 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\MorphCursor.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>MorphCursor</AssemblyName>
     <RootNamespace>MorphCursor.App</RootNamespace>
-    <Version>7.1.0</Version>
-    <AssemblyVersion>7.1.0.0</AssemblyVersion>
-    <FileVersion>7.1.0.0</FileVersion>
-    <InformationalVersion>7.1.0</InformationalVersion>
+    <Version>7.1.1</Version>
+    <AssemblyVersion>7.1.1.0</AssemblyVersion>
+    <FileVersion>7.1.1.0</FileVersion>
+    <InformationalVersion>7.1.1</InformationalVersion>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\MorphCursor.Core\MorphCursor.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\MorphCursor.ico" />
   </ItemGroup>
 
   <ItemGroup>

@@ -61,7 +61,7 @@ New-Item -Path $uninstallKey -Force | Out-Null
 Set-ItemProperty -Path $uninstallKey -Name DisplayName `
     -Value 'MorphCursor'
 Set-ItemProperty -Path $uninstallKey -Name DisplayVersion `
-    -Value '7.1.2'
+    -Value '7.1.3'
 Set-ItemProperty -Path $uninstallKey -Name Publisher `
     -Value 'MorphCursor contributors'
 Set-ItemProperty -Path $uninstallKey -Name InstallLocation `

@@ -1,5 +1,15 @@
 # Changelog
 
+## 7.1.3
+
+- Replace rotational inertia and unsigned directional scaling with a signed,
+  hotspot-preserving drag matrix.
+- Move geometry opposite pointer travel in all four cardinal directions.
+- Weight drag by distance along the cursor body so the hotspot remains fixed
+  while the rear geometry moves more strongly.
+- Cap full-strength drag at five pixels and keep the spring rebound.
+- Add explicit four-direction and hotspot-invariance tests.
+
 ## 7.1.2
 
 - Treat the live pointer hotspot as a fixed visual anchor.

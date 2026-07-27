@@ -1271,44 +1271,40 @@ internal sealed class CursorSurface : FrameworkElement
 
     private Transform CreateAnchoredInertiaTransform()
     {
-        var amount = _inertiaAmount.Length();
-        var stretch =
-            1 + _settings.VelocityStretchStrength * amount;
-        if (stretch <= 1.001 || amount < 0.001)
+        var drag = VisualInertia.ResolveAnchoredDrag(
+            _inertiaAmount,
+            _settings.VelocityStretchStrength);
+        if (drag.LengthSquared() < 0.000001f)
         {
             return Transform.Identity;
         }
 
-        var angle =
-            Math.Atan2(_inertiaAmount.Y, _inertiaAmount.X)
-            * 180 / Math.PI;
-        var supportsAnchorSwing =
-            _settings.BaseStyle != CursorBaseStyle.Dot
-            && _state is CursorState.Arrow
-                or CursorState.Unknown
-                or CursorState.AppStarting;
-        var maximumSwing =
-            7 * Math.Sqrt(Math.Clamp(
-                _settings.VelocityStretchStrength / 0.75,
-                0,
-                1));
-        var anchorSwing = supportsAnchorSwing
-            ? VisualInertia.ResolveAnchorSwingDegrees(
-                _inertiaAmount,
-                maximumSwing)
-            : 0;
-        var matrix = Matrix.Identity;
-        // Every transform is composed around the live hotspot. The hotspot
-        // therefore remains stationary while the cursor body stretches and
-        // swings like a lightly damped mass attached to that anchor.
-        matrix.Translate(-_position.X, -_position.Y);
-        matrix.Rotate(-angle);
-        matrix.Scale(
-            stretch,
-            Math.Max(0.74, 1 - (stretch - 1) * 0.42));
-        matrix.Rotate(angle);
-        matrix.Rotate(anchorSwing);
-        matrix.Translate(_position.X, _position.Y);
+        // A rank-one signed drag matrix moves geometry farther from the
+        // hotspot more strongly while mapping the hotspot to itself exactly.
+        // Unlike axis scaling, opposite cursor directions produce opposite
+        // visual displacement.
+        const double inverseLeverLength = 1.0 / 22.0;
+        var bodyX = 1 / Math.Sqrt(2);
+        var bodyY = bodyX;
+        var m11 = 1 + drag.X * bodyX * inverseLeverLength;
+        var m21 = drag.X * bodyY * inverseLeverLength;
+        var m12 = drag.Y * bodyX * inverseLeverLength;
+        var m22 = 1 + drag.Y * bodyY * inverseLeverLength;
+        var offsetX =
+            _position.X
+            - _position.X * m11
+            - _position.Y * m21;
+        var offsetY =
+            _position.Y
+            - _position.X * m12
+            - _position.Y * m22;
+        var matrix = new Matrix(
+            m11,
+            m12,
+            m21,
+            m22,
+            offsetX,
+            offsetY);
         return new MatrixTransform(matrix);
     }
 

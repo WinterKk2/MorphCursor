@@ -52,24 +52,36 @@ public sealed class VisualInertia
         return _amount;
     }
 
-    public static double ResolveAnchorSwingDegrees(
+    public static Vector2 ResolveAnchoredDrag(
         Vector2 lagAmount,
-        double maximumSwingDegrees = 7)
+        double strength,
+        double maximumDragPixels = 5)
     {
-        if (lagAmount.LengthSquared() < 0.000001f)
+        var amount = lagAmount.Length();
+        var normalizedStrength = Math.Clamp(strength / 0.75, 0, 1);
+        if (amount < 0.000001f || normalizedStrength < 0.000001)
         {
-            return 0;
+            return Vector2.Zero;
         }
 
-        var lagDirection = Vector2.Normalize(lagAmount);
+        var dragPixels =
+            Math.Clamp(amount, 0, 1)
+            * Math.Sqrt(normalizedStrength)
+            * Math.Clamp(maximumDragPixels, 0, 8);
+        return Vector2.Normalize(lagAmount) * (float)dragPixels;
+    }
+
+    public static Vector2 ApplyAnchoredDrag(
+        Vector2 point,
+        Vector2 anchor,
+        Vector2 dragOffset,
+        float leverLength = 22)
+    {
+        var local = point - anchor;
         var bodyDirection = Vector2.Normalize(new Vector2(1, 1));
-        var torque =
-            bodyDirection.X * lagDirection.Y
-            - bodyDirection.Y * lagDirection.X;
-        var strength = Math.Clamp(lagAmount.Length(), 0, 1);
-        return Math.Clamp(
-            torque * maximumSwingDegrees * strength,
-            -maximumSwingDegrees,
-            maximumSwingDegrees);
+        var leverage =
+            Vector2.Dot(local, bodyDirection)
+            / Math.Max(leverLength, 1);
+        return point + dragOffset * leverage;
     }
 }

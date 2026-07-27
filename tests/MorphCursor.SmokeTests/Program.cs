@@ -24,9 +24,10 @@ var tests = new (string Name, Action Run)[]
     ("Animation settings are clamped", AnimationSettingsAreClamped),
     ("Visual inertia builds without moving input", VisualInertiaBuilds),
     ("Visual inertia trails the hotspot", VisualInertiaTrailsHotspot),
-    ("Anchor swing follows 2D direction", AnchorSwingFollowsDirection),
-    ("Anchor swing remains restrained", AnchorSwingRemainsRestrained),
-    ("Anchor swing rebounds after stopping", AnchorSwingReboundsAfterStop),
+    ("Anchored drag follows four directions", AnchoredDragFollowsFourDirections),
+    ("Anchored drag keeps hotspot fixed", AnchoredDragKeepsHotspotFixed),
+    ("Anchored drag remains restrained", AnchoredDragRemainsRestrained),
+    ("Anchored drag rebounds after stopping", AnchoredDragReboundsAfterStop),
     ("Visual inertia returns to rest", VisualInertiaReturnsToRest),
     ("Visual inertia survives long frames", VisualInertiaSurvivesLongFrames),
     ("Legacy trail settings are ignored", LegacyTrailSettingsAreIgnored),
@@ -428,23 +429,40 @@ static void VisualInertiaReturnsToRest()
     Assert(inertia.Amount.Length() < 0.001f, "inertia rest");
 }
 
-static void AnchorSwingFollowsDirection()
+static void AnchoredDragFollowsFourDirections()
 {
-    var rightTravelLag = VisualInertia.ResolveAnchorSwingDegrees(
-        new Vector2(-1, 0));
-    var leftTravelLag = VisualInertia.ResolveAnchorSwingDegrees(
-        new Vector2(1, 0));
-    var bodyAlignedLag = VisualInertia.ResolveAnchorSwingDegrees(
-        new Vector2(1, 1));
+    var rightTravel = VisualInertia.ResolveAnchoredDrag(
+        new Vector2(-1, 0),
+        0.75);
+    var leftTravel = VisualInertia.ResolveAnchoredDrag(
+        new Vector2(1, 0),
+        0.75);
+    var upwardTravel = VisualInertia.ResolveAnchoredDrag(
+        new Vector2(0, 1),
+        0.75);
+    var downwardTravel = VisualInertia.ResolveAnchoredDrag(
+        new Vector2(0, -1),
+        0.75);
 
-    Assert(rightTravelLag > 3, "right travel swings body backward");
-    Assert(leftTravelLag < -3, "left travel reverses swing");
-    Assert(Math.Abs(bodyAlignedLag) < 0.001, "aligned body has no torque");
+    Assert(rightTravel.X < 0, "right travel drags body left");
+    Assert(leftTravel.X > 0, "left travel drags body right");
+    Assert(upwardTravel.Y > 0, "upward travel drags body down");
+    Assert(downwardTravel.Y < 0, "downward travel drags body up");
 }
 
-static void AnchorSwingRemainsRestrained()
+static void AnchoredDragKeepsHotspotFixed()
 {
-    var maximum = 5.25;
+    var anchor = new Vector2(240, 180);
+    var transformed = VisualInertia.ApplyAnchoredDrag(
+        anchor,
+        anchor,
+        new Vector2(-5, 3));
+    Assert(transformed == anchor, "hotspot remains invariant");
+}
+
+static void AnchoredDragRemainsRestrained()
+{
+    const double maximum = 5;
     var directions = new[]
     {
         new Vector2(1, 0),
@@ -455,16 +473,17 @@ static void AnchorSwingRemainsRestrained()
     };
     foreach (var direction in directions)
     {
-        var swing = VisualInertia.ResolveAnchorSwingDegrees(
+        var drag = VisualInertia.ResolveAnchoredDrag(
             direction * 5,
+            0.75,
             maximum);
         Assert(
-            Math.Abs(swing) <= maximum + 0.001,
-            "anchor swing is bounded");
+            drag.Length() <= maximum + 0.001,
+            "anchored drag is bounded");
     }
 }
 
-static void AnchorSwingReboundsAfterStop()
+static void AnchoredDragReboundsAfterStop()
 {
     var inertia = new VisualInertia();
     for (var index = 0; index < 72; index++)

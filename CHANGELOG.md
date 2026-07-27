@@ -1,5 +1,26 @@
 # Changelog
 
+## 7.1.6
+
+- Replace the application, settings-window, tray, and repository artwork with
+  the new minimalist MorphCursor icon and banner.
+- Use the PNG artwork for the WPF settings-window icon because Windows Imaging
+  Component cannot decode the supplied multi-frame ICO in XAML.
+- Redesign the settings window around the new Japanese-minimal visual language:
+  warm paper tones, black hairlines, mint accents, generous spacing, and a
+  focused two-column editor layout.
+- Replace the framed header bitmap with a transparent XAML-drawn logo mark and
+  match the window canvas to the artwork's warm `#F9F6F3` background.
+- Restore the complete Windows cursor scheme before applying themed Shell
+  arrow, link, and text cursors so every non-arrow state remains visible.
+- Exclude MorphCursor's own click-through overlay from Shell hit testing and
+  continue through the HWND Z order to the real window below the pointer.
+- Detect when a visible Start menu is stacked with an Explorer-hosted `#32768`
+  Start-button pop-up menu.
+- Restore the DPI-aware native fallback cursor only for that overlapping Shell
+  composition state.
+- Keep third-party pop-up menus outside this Shell-specific fallback rule.
+
 ## 7.1.5
 
 - Recognize Windows 11 `ShellHost` surfaces as protected Shell flyouts.

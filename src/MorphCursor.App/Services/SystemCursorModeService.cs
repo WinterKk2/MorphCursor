@@ -108,6 +108,12 @@ internal sealed class SystemCursorModeService : IDisposable
 
             try
             {
+                // Hidden mode replaces every supported Windows cursor ID with
+                // a transparent cursor. Restore the complete system scheme
+                // before applying the three themed Shell cursors so wait,
+                // resize, move, forbidden, and other states cannot remain
+                // transparent when the overlay yields to protected surfaces.
+                ReloadSystemScheme();
                 Install(
                     NativeMethods.IdcArrow,
                     CreateThemeCursor(

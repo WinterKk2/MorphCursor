@@ -2,11 +2,11 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-<img src="assets/MorphCursor.svg" alt="MorphCursor 图标" width="96">
+<img src="assets/morphcursor-banner.png" alt="MorphCursor：灵敏、灵动的 Windows 指针伴侣" width="800">
 
 MorphCursor 是一个实验性的 Windows 动态指针覆盖层。它以 Windows 的真实指针位置和命中测试为准，在不拦截点击的前提下绘制平滑、可配置的动画指针，并根据链接、文本、缩放、等待及左右键状态切换外观。
 
-> 当前状态：MorphCursor 7.1.5 开源版本。
+> 当前状态：MorphCursor 7.1.6 开源版本。
 
 ## 主要功能
 
@@ -22,6 +22,7 @@ MorphCursor 是一个实验性的 Windows 动态指针覆盖层。它以 Windows
 - 遇到网页放大镜、设计软件画笔、裁剪、钢笔等自定义系统指针时，自动让出覆盖层，避免两个指针重合。
 - 开始菜单、任务栏、通知区域、任务预览及“打开方式”界面使用与主题匹配的静态系统备用指针。
 - 7.1.5 识别新版 Windows 11 的 `ShellHost`，在网络、音量、蓝牙和媒体控制所在的“快速设置”浮层中使用 DPI 自适应的系统备用指针。
+- 7.1.6 修复开始菜单与 WinX 菜单叠加、非箭头 Shell 状态不可见等问题，换用新的极简图标与横幅，并以暖白、细线和薄荷绿重新设计设置界面。
 - 每个预设独立记忆大小、颜色、描边、惯性和动画参数，并可单独恢复默认值。
 - 原生色谱选择器、开机启动、主题导入与导出、性能诊断。
 - `Ctrl+Alt+M` 全局应急快捷键，可立即暂停动态指针并恢复 Windows 指针。

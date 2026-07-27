@@ -247,7 +247,8 @@ public partial class OverlayWindow : Window
             var protectedShell =
                 ProtectedShellDetector.Detect(
                     (int)Math.Round(snapshot.ScreenX),
-                    (int)Math.Round(snapshot.ScreenY));
+                    (int)Math.Round(snapshot.ScreenY),
+                    _windowHandle);
             if (protectedShell.IsProtected != _pointerOverProtectedShell ||
                 protectedShell.Dpi != _protectedShellDpi)
             {

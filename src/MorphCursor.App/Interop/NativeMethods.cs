@@ -28,6 +28,10 @@ internal static class NativeMethods
     internal const uint ModNoRepeat = 0x4000;
     internal const uint VkM = 0x4D;
     internal const uint GaRoot = 2;
+    internal const uint GwHwndNext = 2;
+    internal const uint DwmwaCloaked = 14;
+
+    internal delegate bool EnumWindowsProc(nint window, nint parameter);
 
     internal const int IdcArrow = 32512;
     internal const int IdcIBeam = 32513;
@@ -48,6 +52,15 @@ internal static class NativeMethods
     {
         internal int X;
         internal int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Rect
+    {
+        internal int Left;
+        internal int Top;
+        internal int Right;
+        internal int Bottom;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -145,6 +158,15 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     internal static extern nint GetAncestor(nint window, uint flags);
 
+    [DllImport("user32.dll")]
+    internal static extern nint GetWindow(nint window, uint command);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetWindowRect(
+        nint window,
+        out Rect rectangle);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     internal static extern int GetClassName(
         nint window,
@@ -155,6 +177,23 @@ internal static class NativeMethods
     internal static extern uint GetWindowThreadProcessId(
         nint window,
         out uint processId);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool EnumWindows(
+        EnumWindowsProc callback,
+        nint parameter);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool IsWindowVisible(nint window);
+
+    [DllImport("dwmapi.dll")]
+    internal static extern int DwmGetWindowAttribute(
+        nint window,
+        uint attribute,
+        out int value,
+        int valueSize);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
     internal static extern nint GetWindowLongPtr(nint window, int index);

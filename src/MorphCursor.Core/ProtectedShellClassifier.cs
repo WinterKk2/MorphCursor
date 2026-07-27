@@ -42,13 +42,25 @@ public static class ProtectedShellClassifier
     public static bool IsProtectedSurface(
         string processName,
         string windowClass,
-        string rootWindowClass)
+        string rootWindowClass,
+        bool startMenuVisible = false)
     {
         if (OpenWithProcessNames.Contains(processName))
         {
             return true;
         }
 
+        var stackedStartPopupMenu =
+            startMenuVisible &&
+            processName.Equals(
+                "explorer",
+                StringComparison.OrdinalIgnoreCase)
+            && (windowClass.Equals(
+                    "#32768",
+                    StringComparison.OrdinalIgnoreCase)
+                || rootWindowClass.Equals(
+                    "#32768",
+                    StringComparison.OrdinalIgnoreCase));
         var shellHostedOpenWith =
             ShellProcessNames.Contains(processName)
             && (windowClass.Contains(
@@ -57,7 +69,8 @@ public static class ProtectedShellClassifier
                 || rootWindowClass.Contains(
                     "OpenWith",
                     StringComparison.OrdinalIgnoreCase));
-        return shellHostedOpenWith ||
+        return stackedStartPopupMenu ||
+               shellHostedOpenWith ||
                IsTaskbarSurface(
                    processName,
                    windowClass,

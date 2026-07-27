@@ -17,8 +17,10 @@ var tests = new (string Name, Action Run)[]
     ("Preset reset preserves global behavior", PresetResetPreservesGlobals),
     ("Taskbar classifier covers preview surfaces", TaskbarClassifierCoversPreviews),
     ("Quick Settings surfaces use native fallback", QuickSettingsSurfacesUseFallback),
+    ("Stacked Start context menu uses native fallback", StackedStartContextMenuUsesFallback),
     ("Open With surfaces use native fallback", OpenWithSurfacesUseFallback),
     ("Custom cursors yield to native visuals", CustomCursorsYieldToNativeVisuals),
+    ("Every known cursor state yields to Shell fallback", EveryCursorStateYieldsToShellFallback),
     ("System cursor size follows DPI", SystemCursorSizeFollowsDpi),
     ("Frame pacer sustains 144 Hz", FramePacerSustains144Hz),
     ("Frame pacer produces 120 of 144 frames", FramePacerProduces120Of144),
@@ -295,6 +297,38 @@ static void QuickSettingsSurfacesUseFallback()
         "non-shell control center lookalike");
 }
 
+static void StackedStartContextMenuUsesFallback()
+{
+    Assert(
+        ProtectedShellClassifier.IsProtectedSurface(
+            "explorer",
+            "#32768",
+            "#32768",
+            startMenuVisible: true),
+        "Start and Explorer popup are stacked");
+    Assert(
+        !ProtectedShellClassifier.IsProtectedSurface(
+            "explorer",
+            "#32768",
+            "#32768",
+            startMenuVisible: false),
+        "standalone Start context menu");
+    Assert(
+        !ProtectedShellClassifier.IsProtectedSurface(
+            "ThirdPartyApp",
+            "#32768",
+            "#32768",
+            startMenuVisible: true),
+        "third-party popup menu");
+    Assert(
+        !ProtectedShellClassifier.IsProtectedSurface(
+            "explorer",
+            "#32770",
+            "#32770",
+            startMenuVisible: true),
+        "unrelated Explorer dialog");
+}
+
 static void OpenWithSurfacesUseFallback()
 {
     Assert(
@@ -337,6 +371,24 @@ static void CustomCursorsYieldToNativeVisuals()
             shellFallbackEnabled: true,
             pointerOverProtectedShell: false),
         "normal arrow");
+}
+
+static void EveryCursorStateYieldsToShellFallback()
+{
+    foreach (var state in Enum.GetValues<CursorState>())
+    {
+        if (state == CursorState.Unknown)
+        {
+            continue;
+        }
+
+        Assert(
+            !CursorVisibilityPolicy.ShouldRenderOverlay(
+                state,
+                shellFallbackEnabled: true,
+                pointerOverProtectedShell: true),
+            $"{state} yields to native Shell fallback");
+    }
 }
 
 static void SystemCursorSizeFollowsDpi()

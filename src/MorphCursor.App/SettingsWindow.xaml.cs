@@ -21,9 +21,9 @@ namespace MorphCursor.App;
 public partial class SettingsWindow : Window
 {
     private static readonly Brush NormalBorderBrush =
-        new SolidColorBrush(Color.FromRgb(58, 70, 81));
+        new SolidColorBrush(Color.FromRgb(216, 220, 213));
     private static readonly Brush ErrorBorderBrush =
-        new SolidColorBrush(Color.FromRgb(255, 105, 105));
+        new SolidColorBrush(Color.FromRgb(198, 83, 83));
 
     private readonly Action<CursorSettings> _settingsChanged;
     private readonly Func<bool, bool> _autoStartChanged;

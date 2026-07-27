@@ -2,14 +2,14 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-<img src="assets/MorphCursor.svg" alt="MorphCursor icon" width="96">
+<img src="assets/morphcursor-banner.png" alt="MorphCursor — a responsive, animated companion for the Windows pointer" width="800">
 
 MorphCursor is an experimental Windows cursor overlay that renders a responsive,
 animated companion to the native pointer. It reads the cursor state selected by
 the foreground application and changes appearance for links, text fields,
 resize handles, waiting states, and mouse presses.
 
-> Current status: MorphCursor 7.1.5 open-source release.
+> Current status: MorphCursor 7.1.6 open-source release.
 
 ## What works
 
@@ -54,6 +54,9 @@ resize handles, waiting states, and mouse presses.
   the overlay to yield automatically instead of drawing a second arrow.
 - Version 7.1.5 recognizes the newer Windows 11 `ShellHost` process and uses
   the DPI-aware native fallback throughout the Quick Settings flyout.
+- Version 7.1.6 fixes stacked Start/WinX menus and non-arrow Shell states,
+  introduces the new minimalist icon and banner, and redesigns Settings with a
+  warm Japanese-minimal layout.
 - Each preset remembers its own edited parameters across switches and restarts;
   Restore Current Preset resets only the selected profile.
 - Press colors now use animated accent-to-click gradients, and Cut Arrow uses a

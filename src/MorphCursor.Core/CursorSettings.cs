@@ -62,7 +62,7 @@ public sealed record CursorSettings
             0.5,
             3.0),
         TransitionSpeed = Math.Clamp(TransitionSpeed, 1, 30),
-        VelocityStretchStrength = Math.Clamp(VelocityStretchStrength, 0, 0.75),
+        VelocityStretchStrength = Math.Clamp(VelocityStretchStrength, 0, 1.5),
         InertiaSpeed = Math.Clamp(InertiaSpeed, 1, 30),
         ClickPulseDuration = Math.Clamp(ClickPulseDuration, 0.1, 1.2),
         ClickPulseSize = Math.Clamp(ClickPulseSize, 10, 64),

@@ -76,13 +76,14 @@ are never modified. A zero-velocity target lets the shape settle with a small
 rebound after movement stops. Presets store both inertia strength and response
 speed.
 
-Version 7.1.3 models the hotspot explicitly as a fixed mechanical anchor. The
+Version 7.1.4 models the hotspot explicitly as a fixed mechanical anchor. The
 spring target is a lag vector opposite pointer travel. A signed rank-one drag
 matrix weights displacement by distance along the cursor body: the hotspot maps
 to itself exactly, while rear geometry moves farther in the lag direction. This
 removes the sign ambiguity of axis scaling and avoids using rotation as a proxy
-for directional drag. Default presets move by roughly two to three pixels and
-the strongest configuration is capped at five pixels.
+for directional drag. Full response is reached near 900 px/s so ordinary motion
+remains visible. The strength range extends to 1.5 and the strongest
+configuration is capped at 12 pixels.
 
 Stage 6 adds a bounded direction lean after the velocity-aligned stretch. The
 lean angle is derived from the full two-dimensional inertia vector and applied

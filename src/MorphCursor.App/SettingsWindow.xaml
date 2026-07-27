@@ -191,8 +191,8 @@
                             <StackPanel>
                                 <TextBlock Text="锚定甩动强度" />
                                 <Slider x:Name="StretchSlider"
-                                        Minimum="0" Maximum="0.75"
-                                        TickFrequency="0.01"
+                                        Minimum="0" Maximum="1.5"
+                                        TickFrequency="0.02"
                                         ValueChanged="AnyControl_OnChanged" />
                             </StackPanel>
                             <TextBlock x:Name="StretchValue"

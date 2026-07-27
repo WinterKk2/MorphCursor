@@ -32,7 +32,7 @@ public sealed class VisualInertia
         var target = pointerSpeed < 1
             ? Vector2.Zero
             : -Vector2.Normalize(pointerVelocity)
-              * Math.Clamp(pointerSpeed / 1_800f, 0, 1);
+              * Math.Clamp(pointerSpeed / 900f, 0, 1);
 
         var omega = (float)Math.Clamp(responseSpeed, 1, 30);
         const float damping = 0.68f;
@@ -55,10 +55,10 @@ public sealed class VisualInertia
     public static Vector2 ResolveAnchoredDrag(
         Vector2 lagAmount,
         double strength,
-        double maximumDragPixels = 5)
+        double maximumDragPixels = 12)
     {
         var amount = lagAmount.Length();
-        var normalizedStrength = Math.Clamp(strength / 0.75, 0, 1);
+        var normalizedStrength = Math.Clamp(strength / 1.5, 0, 1);
         if (amount < 0.000001f || normalizedStrength < 0.000001)
         {
             return Vector2.Zero;
@@ -67,7 +67,7 @@ public sealed class VisualInertia
         var dragPixels =
             Math.Clamp(amount, 0, 1)
             * Math.Sqrt(normalizedStrength)
-            * Math.Clamp(maximumDragPixels, 0, 8);
+            * Math.Clamp(maximumDragPixels, 0, 16);
         return Vector2.Normalize(lagAmount) * (float)dragPixels;
     }
 

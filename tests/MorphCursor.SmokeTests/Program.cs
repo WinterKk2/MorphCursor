@@ -23,6 +23,7 @@ var tests = new (string Name, Action Run)[]
     ("Frame pacer produces 120 of 144 frames", FramePacerProduces120Of144),
     ("Animation settings are clamped", AnimationSettingsAreClamped),
     ("Visual inertia builds without moving input", VisualInertiaBuilds),
+    ("Typical motion produces visible drag", TypicalMotionProducesVisibleDrag),
     ("Visual inertia trails the hotspot", VisualInertiaTrailsHotspot),
     ("Anchored drag follows four directions", AnchoredDragFollowsFourDirections),
     ("Anchored drag keeps hotspot fixed", AnchoredDragKeepsHotspotFixed),
@@ -382,7 +383,7 @@ static void AnimationSettingsAreClamped()
     }.Normalize();
 
     Assert(settings.TransitionSpeed == 30, "transition speed");
-    Assert(settings.VelocityStretchStrength == 0.75, "stretch");
+    Assert(settings.VelocityStretchStrength == 1.5, "stretch");
     Assert(settings.InertiaSpeed == 30, "inertia speed");
     Assert(settings.ClickPulseDuration == 0.1, "pulse duration");
     Assert(settings.ClickPulseSize == 64, "pulse size");
@@ -400,6 +401,29 @@ static void VisualInertiaBuilds()
 
     Assert(inertia.Amount.X < -0.35f, "visual mass trails pointer");
     Assert(inputVelocity == new Vector2(1_800, 0), "input velocity unchanged");
+}
+
+static void TypicalMotionProducesVisibleDrag()
+{
+    var inertia = new VisualInertia();
+    for (var index = 0; index < 90; index++)
+    {
+        inertia.Step(new Vector2(600, 0), 1f / 144f, 12);
+    }
+
+    var drag = VisualInertia.ResolveAnchoredDrag(
+        inertia.Amount,
+        0.22);
+    var tail = new Vector2(14, 10);
+    var transformedTail = VisualInertia.ApplyAnchoredDrag(
+        tail,
+        Vector2.Zero,
+        drag);
+
+    Assert(drag.Length() > 2.5f, "typical drag is visible");
+    Assert(
+        transformedTail.X < tail.X - 1.5f,
+        "cursor body visibly trails rightward travel");
 }
 
 static void VisualInertiaTrailsHotspot()
@@ -433,16 +457,16 @@ static void AnchoredDragFollowsFourDirections()
 {
     var rightTravel = VisualInertia.ResolveAnchoredDrag(
         new Vector2(-1, 0),
-        0.75);
+        1.5);
     var leftTravel = VisualInertia.ResolveAnchoredDrag(
         new Vector2(1, 0),
-        0.75);
+        1.5);
     var upwardTravel = VisualInertia.ResolveAnchoredDrag(
         new Vector2(0, 1),
-        0.75);
+        1.5);
     var downwardTravel = VisualInertia.ResolveAnchoredDrag(
         new Vector2(0, -1),
-        0.75);
+        1.5);
 
     Assert(rightTravel.X < 0, "right travel drags body left");
     Assert(leftTravel.X > 0, "left travel drags body right");
@@ -462,7 +486,7 @@ static void AnchoredDragKeepsHotspotFixed()
 
 static void AnchoredDragRemainsRestrained()
 {
-    const double maximum = 5;
+    const double maximum = 12;
     var directions = new[]
     {
         new Vector2(1, 0),
@@ -475,7 +499,7 @@ static void AnchoredDragRemainsRestrained()
     {
         var drag = VisualInertia.ResolveAnchoredDrag(
             direction * 5,
-            0.75,
+            1.5,
             maximum);
         Assert(
             drag.Length() <= maximum + 0.001,

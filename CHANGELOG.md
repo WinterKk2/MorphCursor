@@ -1,5 +1,14 @@
 # Changelog
 
+## 7.1.4
+
+- Increase ordinary-speed anchored drag so it remains visibly animated below
+  fast flick speeds.
+- Reduce the full-response speed from 1,800 px/s to 900 px/s.
+- Increase the inertia-strength range from 0–0.75 to 0–1.5.
+- Raise the configurable full-strength drag ceiling to 12 px.
+- Add a regression test requiring visible tail displacement at 600 px/s.
+
 ## 7.1.3
 
 - Replace rotational inertia and unsigned directional scaling with a signed,

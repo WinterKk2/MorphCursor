@@ -27,9 +27,11 @@ public sealed class VisualInertia
         }
 
         var pointerSpeed = pointerVelocity.Length();
+        // The hotspot is the fixed anchor. The visual mass trails behind the
+        // pointer, so the spring target points against cursor travel.
         var target = pointerSpeed < 1
             ? Vector2.Zero
-            : Vector2.Normalize(pointerVelocity)
+            : -Vector2.Normalize(pointerVelocity)
               * Math.Clamp(pointerSpeed / 1_800f, 0, 1);
 
         var omega = (float)Math.Clamp(responseSpeed, 1, 30);
@@ -50,44 +52,24 @@ public sealed class VisualInertia
         return _amount;
     }
 
-    public static double ResolveLeanDegrees(
-        Vector2 inertiaAmount,
-        double baseHeadingDegrees = -135,
-        double maximumLeanDegrees = 14)
+    public static double ResolveAnchorSwingDegrees(
+        Vector2 lagAmount,
+        double maximumSwingDegrees = 7)
     {
-        if (inertiaAmount.LengthSquared() < 0.000001f)
+        if (lagAmount.LengthSquared() < 0.000001f)
         {
             return 0;
         }
 
-        var motionDegrees =
-            Math.Atan2(inertiaAmount.Y, inertiaAmount.X)
-            * 180 / Math.PI;
-        var difference = NormalizeDegrees(
-            motionDegrees - baseHeadingDegrees);
-        var directionStrength = Math.Clamp(
-            inertiaAmount.Length(),
-            0,
-            1);
+        var lagDirection = Vector2.Normalize(lagAmount);
+        var bodyDirection = Vector2.Normalize(new Vector2(1, 1));
+        var torque =
+            bodyDirection.X * lagDirection.Y
+            - bodyDirection.Y * lagDirection.X;
+        var strength = Math.Clamp(lagAmount.Length(), 0, 1);
         return Math.Clamp(
-            difference * 0.12,
-            -maximumLeanDegrees,
-            maximumLeanDegrees)
-            * directionStrength;
-    }
-
-    private static double NormalizeDegrees(double degrees)
-    {
-        var normalized = degrees % 360;
-        if (normalized > 180)
-        {
-            normalized -= 360;
-        }
-        else if (normalized < -180)
-        {
-            normalized += 360;
-        }
-
-        return normalized;
+            torque * maximumSwingDegrees * strength,
+            -maximumSwingDegrees,
+            maximumSwingDegrees);
     }
 }

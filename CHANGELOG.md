@@ -1,5 +1,14 @@
 # Changelog
 
+## 7.1.2
+
+- Treat the live pointer hotspot as a fixed visual anchor.
+- Drive inertia with a spring-smoothed lag vector opposite pointer travel.
+- Derive cursor-body swing from two-dimensional torque around the hotspot.
+- Scale swing with the existing inertia-strength control and cap it at seven
+  degrees.
+- Add tests for lag direction, reversal, bounded amplitude, rebound, and rest.
+
 ## 7.1.1
 
 - Add a minimal dark-and-mint MorphCursor application icon to the Windows EXE,

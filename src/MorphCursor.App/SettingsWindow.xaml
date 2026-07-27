@@ -189,7 +189,7 @@
                                 <ColumnDefinition Width="70" />
                             </Grid.ColumnDefinitions>
                             <StackPanel>
-                                <TextBlock Text="惯性强度" />
+                                <TextBlock Text="锚定甩动强度" />
                                 <Slider x:Name="StretchSlider"
                                         Minimum="0" Maximum="0.75"
                                         TickFrequency="0.01"
@@ -207,7 +207,7 @@
                                 <ColumnDefinition Width="70" />
                             </Grid.ColumnDefinitions>
                             <StackPanel>
-                                <TextBlock Text="惯性速度" />
+                                <TextBlock Text="锚点回正速度" />
                                 <Slider x:Name="InertiaSpeedSlider"
                                         Minimum="1" Maximum="30"
                                         TickFrequency="0.5"
@@ -222,7 +222,7 @@
                         <TextBlock Margin="0,0,0,14"
                                    Foreground="{StaticResource MutedBrush}"
                                    FontSize="12"
-                                   Text="惯性只改变图形的拉伸与回弹，指针热点和点击位置保持不变。" />
+                                   Text="热点是固定锚点；移动时指针主体会向反方向小幅甩动并回正，不改变点击位置。" />
 
                         <Grid Margin="0,0,0,14">
                             <Grid.ColumnDefinitions>

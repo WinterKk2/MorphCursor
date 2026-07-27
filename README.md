@@ -9,7 +9,7 @@ animated companion to the native pointer. It reads the cursor state selected by
 the foreground application and changes appearance for links, text fields,
 resize handles, waiting states, and mouse presses.
 
-> Current status: MorphCursor 7.1.1 open-source release.
+> Current status: MorphCursor 7.1.2 open-source release.
 
 ## What works
 
@@ -38,6 +38,10 @@ resize handles, waiting states, and mouse presses.
   rebound without changing the Windows pointer position or application hit
   testing. Strength and response speed are independently adjustable and saved
   per preset.
+- Version 7.1.2 treats the hotspot as a fixed mechanical anchor. The cursor
+  body trails opposite pointer travel, swings by roughly 3–4 degrees with
+  default presets, lightly crosses the anchor after stopping, and is hard
+  limited to 7 degrees even at maximum strength.
 - Stage 6 makes inertia lean with the full two-dimensional movement direction,
   centers the Wait/App Starting spinner line, covers Windows Open With
   surfaces, and enlarges the Soft Dot default.

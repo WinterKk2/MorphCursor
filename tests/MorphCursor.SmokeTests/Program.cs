@@ -23,7 +23,10 @@ var tests = new (string Name, Action Run)[]
     ("Frame pacer produces 120 of 144 frames", FramePacerProduces120Of144),
     ("Animation settings are clamped", AnimationSettingsAreClamped),
     ("Visual inertia builds without moving input", VisualInertiaBuilds),
-    ("Visual inertia lean follows 2D direction", VisualInertiaLeanFollowsDirection),
+    ("Visual inertia trails the hotspot", VisualInertiaTrailsHotspot),
+    ("Anchor swing follows 2D direction", AnchorSwingFollowsDirection),
+    ("Anchor swing remains restrained", AnchorSwingRemainsRestrained),
+    ("Anchor swing rebounds after stopping", AnchorSwingReboundsAfterStop),
     ("Visual inertia returns to rest", VisualInertiaReturnsToRest),
     ("Visual inertia survives long frames", VisualInertiaSurvivesLongFrames),
     ("Legacy trail settings are ignored", LegacyTrailSettingsAreIgnored),
@@ -394,8 +397,20 @@ static void VisualInertiaBuilds()
         inertia.Step(inputVelocity, 1f / 144f, 12);
     }
 
-    Assert(inertia.Amount.X > 0.35f, "inertia amount");
+    Assert(inertia.Amount.X < -0.35f, "visual mass trails pointer");
     Assert(inputVelocity == new Vector2(1_800, 0), "input velocity unchanged");
+}
+
+static void VisualInertiaTrailsHotspot()
+{
+    var inertia = new VisualInertia();
+    for (var index = 0; index < 48; index++)
+    {
+        inertia.Step(new Vector2(900, -600), 1f / 144f, 12);
+    }
+
+    Assert(inertia.Amount.X < 0, "horizontal lag opposes travel");
+    Assert(inertia.Amount.Y > 0, "vertical lag opposes travel");
 }
 
 static void VisualInertiaReturnsToRest()
@@ -413,18 +428,58 @@ static void VisualInertiaReturnsToRest()
     Assert(inertia.Amount.Length() < 0.001f, "inertia rest");
 }
 
-static void VisualInertiaLeanFollowsDirection()
+static void AnchorSwingFollowsDirection()
 {
-    var horizontal = VisualInertia.ResolveLeanDegrees(
+    var rightTravelLag = VisualInertia.ResolveAnchorSwingDegrees(
+        new Vector2(-1, 0));
+    var leftTravelLag = VisualInertia.ResolveAnchorSwingDegrees(
         new Vector2(1, 0));
-    var vertical = VisualInertia.ResolveLeanDegrees(
-        new Vector2(0, 1));
-    var nativeHeading = VisualInertia.ResolveLeanDegrees(
-        new Vector2(-1, -1));
+    var bodyAlignedLag = VisualInertia.ResolveAnchorSwingDegrees(
+        new Vector2(1, 1));
 
-    Assert(horizontal > 5, "horizontal lean");
-    Assert(vertical < -5, "vertical lean");
-    Assert(Math.Abs(nativeHeading) < 0.001, "native heading");
+    Assert(rightTravelLag > 3, "right travel swings body backward");
+    Assert(leftTravelLag < -3, "left travel reverses swing");
+    Assert(Math.Abs(bodyAlignedLag) < 0.001, "aligned body has no torque");
+}
+
+static void AnchorSwingRemainsRestrained()
+{
+    var maximum = 5.25;
+    var directions = new[]
+    {
+        new Vector2(1, 0),
+        new Vector2(-1, 0),
+        new Vector2(0, 1),
+        new Vector2(0, -1),
+        new Vector2(4, -9)
+    };
+    foreach (var direction in directions)
+    {
+        var swing = VisualInertia.ResolveAnchorSwingDegrees(
+            direction * 5,
+            maximum);
+        Assert(
+            Math.Abs(swing) <= maximum + 0.001,
+            "anchor swing is bounded");
+    }
+}
+
+static void AnchorSwingReboundsAfterStop()
+{
+    var inertia = new VisualInertia();
+    for (var index = 0; index < 72; index++)
+    {
+        inertia.Step(new Vector2(1_800, 0), 1f / 144f, 12);
+    }
+
+    var crossedAnchor = false;
+    for (var index = 0; index < 120; index++)
+    {
+        var amount = inertia.Step(Vector2.Zero, 1f / 144f, 12);
+        crossedAnchor |= amount.X > 0.002f;
+    }
+
+    Assert(crossedAnchor, "visual mass crosses the anchor during rebound");
 }
 
 static void VisualInertiaSurvivesLongFrames()

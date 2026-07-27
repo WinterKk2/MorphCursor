@@ -166,7 +166,7 @@ internal sealed class CursorSurface : FrameworkElement
 
         if (useStretch)
         {
-            drawingContext.PushTransform(CreateInertiaTransform());
+            drawingContext.PushTransform(CreateAnchoredInertiaTransform());
         }
 
         var rightRotation = _settings.BaseStyle switch
@@ -1269,7 +1269,7 @@ internal sealed class CursorSurface : FrameworkElement
         }
     }
 
-    private Transform CreateInertiaTransform()
+    private Transform CreateAnchoredInertiaTransform()
     {
         var amount = _inertiaAmount.Length();
         var stretch =
@@ -1282,22 +1282,32 @@ internal sealed class CursorSurface : FrameworkElement
         var angle =
             Math.Atan2(_inertiaAmount.Y, _inertiaAmount.X)
             * 180 / Math.PI;
-        var supportsDirectionalLean =
+        var supportsAnchorSwing =
             _settings.BaseStyle != CursorBaseStyle.Dot
             && _state is CursorState.Arrow
                 or CursorState.Unknown
                 or CursorState.AppStarting;
-        var lean = supportsDirectionalLean
-            ? VisualInertia.ResolveLeanDegrees(_inertiaAmount)
+        var maximumSwing =
+            7 * Math.Sqrt(Math.Clamp(
+                _settings.VelocityStretchStrength / 0.75,
+                0,
+                1));
+        var anchorSwing = supportsAnchorSwing
+            ? VisualInertia.ResolveAnchorSwingDegrees(
+                _inertiaAmount,
+                maximumSwing)
             : 0;
         var matrix = Matrix.Identity;
+        // Every transform is composed around the live hotspot. The hotspot
+        // therefore remains stationary while the cursor body stretches and
+        // swings like a lightly damped mass attached to that anchor.
         matrix.Translate(-_position.X, -_position.Y);
         matrix.Rotate(-angle);
         matrix.Scale(
             stretch,
             Math.Max(0.74, 1 - (stretch - 1) * 0.42));
         matrix.Rotate(angle);
-        matrix.Rotate(lean);
+        matrix.Rotate(anchorSwing);
         matrix.Translate(_position.X, _position.Y);
         return new MatrixTransform(matrix);
     }

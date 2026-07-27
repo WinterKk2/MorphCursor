@@ -21,7 +21,15 @@ public static class ProtectedShellClassifier
         new(StringComparer.OrdinalIgnoreCase)
         {
             "explorer",
-            "ShellExperienceHost"
+            "ShellExperienceHost",
+            "ShellHost"
+        };
+
+    private static readonly HashSet<string> ShellFlyoutProcessNames =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            "ShellExperienceHost",
+            "ShellHost"
         };
 
     private static readonly HashSet<string> OpenWithProcessNames =
@@ -66,9 +74,7 @@ public static class ProtectedShellClassifier
             return true;
         }
 
-        if (processName.Equals(
-                "ShellExperienceHost",
-                StringComparison.OrdinalIgnoreCase))
+        if (ShellFlyoutProcessNames.Contains(processName))
         {
             return true;
         }

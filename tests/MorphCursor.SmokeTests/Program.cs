@@ -16,6 +16,7 @@ var tests = new (string Name, Action Run)[]
     ("Preset profiles survive JSON round-trip", PresetProfilesRoundTrip),
     ("Preset reset preserves global behavior", PresetResetPreservesGlobals),
     ("Taskbar classifier covers preview surfaces", TaskbarClassifierCoversPreviews),
+    ("Quick Settings surfaces use native fallback", QuickSettingsSurfacesUseFallback),
     ("Open With surfaces use native fallback", OpenWithSurfacesUseFallback),
     ("Custom cursors yield to native visuals", CustomCursorsYieldToNativeVisuals),
     ("System cursor size follows DPI", SystemCursorSizeFollowsDpi),
@@ -270,6 +271,28 @@ static void TaskbarClassifierCoversPreviews()
             "TaskListThumbnailWnd",
             "Chrome_WidgetWin_1"),
         "non-shell lookalike is not taskbar");
+}
+
+static void QuickSettingsSurfacesUseFallback()
+{
+    Assert(
+        ProtectedShellClassifier.IsProtectedSurface(
+            "ShellHost",
+            "Windows.UI.Composition.DesktopWindowContentBridge",
+            "ControlCenterWindow"),
+        "Windows 11 Quick Settings bridge");
+    Assert(
+        ProtectedShellClassifier.IsProtectedSurface(
+            "ShellHost",
+            "ControlCenterWindow",
+            "ControlCenterWindow"),
+        "Windows 11 Quick Settings root");
+    Assert(
+        !ProtectedShellClassifier.IsProtectedSurface(
+            "ThirdPartyApp",
+            "ControlCenterWindow",
+            "ControlCenterWindow"),
+        "non-shell control center lookalike");
 }
 
 static void OpenWithSurfacesUseFallback()

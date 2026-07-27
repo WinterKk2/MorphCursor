@@ -100,6 +100,10 @@ Protected Shell classification also recognizes dedicated `OpenWith` and
 `OpenWith`. These surfaces use the same DPI-aware native fallback as Start and
 taskbar surfaces.
 
+Version 7.1.5 also classifies the newer Windows 11 `ShellHost` process as a
+protected Shell flyout host. Quick Settings therefore receives the same
+DPI-aware native fallback as taskbar, Start, preview, and Open With surfaces.
+
 ## Distribution and release
 
 The Stage 6 package targets `win-x64` as a self-contained single-file

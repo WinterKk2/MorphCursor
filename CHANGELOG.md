@@ -1,5 +1,12 @@
 # Changelog
 
+## 7.1.5
+
+- Recognize Windows 11 `ShellHost` surfaces as protected Shell flyouts.
+- Restore the DPI-aware native fallback cursor over Quick Settings instead of
+  leaving the hidden system cursor underneath the Shell composition layer.
+- Add regression coverage for `ControlCenterWindow` and its composition bridge.
+
 ## 7.1.4
 
 - Increase ordinary-speed anchored drag so it remains visibly animated below

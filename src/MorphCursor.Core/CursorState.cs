@@ -15,6 +15,7 @@ public enum CursorState
     ResizeVertical,
     ResizeDiagonalDown,
     ResizeDiagonalUp,
-    UpArrow
+    UpArrow,
+    Help
 }
 

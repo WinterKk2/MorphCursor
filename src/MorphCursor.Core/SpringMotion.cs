@@ -19,6 +19,42 @@ public sealed class SpringMotion
         _initialized = true;
     }
 
+    /// <summary>
+    /// 在按键按下瞬间将弹簧视觉位置向真实热点吸附，兼顾机械落座感与点击精准度。
+    /// </summary>
+    public void SnapToward(
+        Vector2 target,
+        float positionBlend = 0.72f,
+        float velocityRetention = 0.35f)
+    {
+        if (!_initialized)
+        {
+            Reset(target);
+            return;
+        }
+
+        var blend = Math.Clamp(positionBlend, 0f, 1f);
+        var retention = Math.Clamp(velocityRetention, 0f, 1f);
+        _position = Vector2.Lerp(_position, target, blend);
+        _velocity *= retention;
+    }
+
+    public bool IsSettled(
+        Vector2 target,
+        float positionEpsilon = 0.05f,
+        float velocityEpsilon = 0.2f)
+    {
+        if (!_initialized)
+        {
+            return false;
+        }
+
+        return Vector2.DistanceSquared(_position, target)
+            <= positionEpsilon * positionEpsilon
+            && _velocity.LengthSquared()
+            <= velocityEpsilon * velocityEpsilon;
+    }
+
     public Vector2 Step(
         Vector2 target,
         float deltaSeconds,

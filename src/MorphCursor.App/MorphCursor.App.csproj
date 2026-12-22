@@ -11,10 +11,11 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>MorphCursor</AssemblyName>
     <RootNamespace>MorphCursor.App</RootNamespace>
-    <Version>7.1.6</Version>
-    <AssemblyVersion>7.1.6.0</AssemblyVersion>
-    <FileVersion>7.1.6.0</FileVersion>
-    <InformationalVersion>7.1.6</InformationalVersion>
+    <DefineConstants Condition="'$(MorphCursorPreview)' == 'true'">$(DefineConstants);MORPHCURSOR_PREVIEW</DefineConstants>
+    <Version>7.2.4</Version>
+    <AssemblyVersion>7.2.4.0</AssemblyVersion>
+    <FileVersion>7.2.4.0</FileVersion>
+    <InformationalVersion>7.2.4</InformationalVersion>
   </PropertyGroup>
 
   <ItemGroup>

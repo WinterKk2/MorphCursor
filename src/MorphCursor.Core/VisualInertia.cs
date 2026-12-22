@@ -9,6 +9,10 @@ public sealed class VisualInertia
 
     public Vector2 Amount => _amount;
 
+    public bool IsSettled(float epsilon = 0.0015f) =>
+        _amount.LengthSquared() < epsilon * epsilon
+        && _velocity.LengthSquared() < 0.002f;
+
     public void Reset()
     {
         _amount = Vector2.Zero;
@@ -58,7 +62,12 @@ public sealed class VisualInertia
         double maximumDragPixels = 12)
     {
         var amount = lagAmount.Length();
-        var normalizedStrength = Math.Clamp(strength / 1.5, 0, 1);
+        // Preserve the existing response from 0 through the former 1.5×
+        // ceiling, but allow the new 5× range to keep increasing amplitude.
+        var normalizedStrength = Math.Clamp(
+            strength / 1.5,
+            0,
+            5.0 / 1.5);
         if (amount < 0.000001f || normalizedStrength < 0.000001)
         {
             return Vector2.Zero;
@@ -71,6 +80,9 @@ public sealed class VisualInertia
         return Vector2.Normalize(lagAmount) * (float)dragPixels;
     }
 
+    /// <summary>
+    /// 基于到热点真实欧氏距离的防坍缩锚定拖拽：热点绝对静止，尾部随惯性滞后并禁止越过热点或压扁坍缩。
+    /// </summary>
     public static Vector2 ApplyAnchoredDrag(
         Vector2 point,
         Vector2 anchor,
@@ -78,10 +90,63 @@ public sealed class VisualInertia
         float leverLength = 22)
     {
         var local = point - anchor;
-        var bodyDirection = Vector2.Normalize(new Vector2(1, 1));
-        var leverage =
-            Vector2.Dot(local, bodyDirection)
-            / Math.Max(leverLength, 1);
-        return point + dragOffset * leverage;
+        var distance = local.Length();
+        if (distance < 0.0001f || dragOffset.LengthSquared() < 0.000001f)
+        {
+            return point;
+        }
+
+        var normalizedDistance = Math.Clamp(
+            distance / Math.Max(leverLength, 1f),
+            0f,
+            1.35f);
+        var leverage = MathF.Pow(normalizedDistance, 0.9f);
+        var displaced = local + dragOffset * leverage;
+
+        // 防止高强度向主体方向高速移动时，主体顶点越过热点翻转或被压缩成零厚度细线。
+        var restDirection = local / distance;
+        var alongRest = Vector2.Dot(displaced, restDirection);
+        var perpendicular = displaced - alongRest * restDirection;
+        var minimumAlong = distance * 0.48f;
+        if (alongRest < minimumAlong)
+        {
+            alongRest = minimumAlong;
+        }
+
+        return anchor + alongRest * restDirection + perpendicular;
+    }
+
+    /// <summary>
+    /// 面向圆点、圆环、十字等中心对称形态的等面积速度拉伸，360° 全方向保持对称自然。
+    /// </summary>
+    public static Vector2 ApplyRadialStretch(
+        Vector2 point,
+        Vector2 center,
+        Vector2 lagAmount,
+        double strength)
+    {
+        var amount = lagAmount.Length();
+        var normalizedStrength = Math.Clamp(strength / 1.5, 0, 5.0 / 1.5);
+        if (amount < 0.0001f || normalizedStrength < 0.0001)
+        {
+            return point;
+        }
+
+        var local = point - center;
+        if (local.LengthSquared() < 0.0001f)
+        {
+            return point;
+        }
+
+        var axis = lagAmount / amount;
+        var amplitude = MathF.Min(amount, 1.15f) * MathF.Sqrt((float)normalizedStrength);
+        var parallelScale = 1f + Math.Clamp(amplitude * 0.20f, 0f, 0.28f);
+        var perpendicularScale = 1f / MathF.Sqrt(parallelScale);
+
+        var parallel = Vector2.Dot(local, axis);
+        var perpendicular = local - parallel * axis;
+        return center
+            + axis * (parallel * parallelScale)
+            + perpendicular * perpendicularScale;
     }
 }

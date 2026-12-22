@@ -24,7 +24,8 @@ internal sealed class CursorTracker
             [Load(NativeMethods.IdcSizeNs)] = CursorState.ResizeVertical,
             [Load(NativeMethods.IdcSizeNwSe)] = CursorState.ResizeDiagonalDown,
             [Load(NativeMethods.IdcSizeNeSw)] = CursorState.ResizeDiagonalUp,
-            [Load(NativeMethods.IdcUpArrow)] = CursorState.UpArrow
+            [Load(NativeMethods.IdcUpArrow)] = CursorState.UpArrow,
+            [Load(NativeMethods.IdcHelp)] = CursorState.Help
         };
     }
 
@@ -48,6 +49,8 @@ internal sealed class CursorTracker
             (NativeMethods.GetAsyncKeyState(NativeMethods.VkLButton) & 0x8000) != 0;
         var isRightButtonDown =
             (NativeMethods.GetAsyncKeyState(NativeMethods.VkRButton) & 0x8000) != 0;
+        var isMiddleButtonDown =
+            (NativeMethods.GetAsyncKeyState(NativeMethods.VkMButton) & 0x8000) != 0;
 
         snapshot = new CursorSnapshot(
             info.ScreenPosition.X,
@@ -56,7 +59,8 @@ internal sealed class CursorTracker
             (info.Flags & NativeMethods.CursorShowing) != 0,
             isLeftButtonDown,
             isRightButtonDown,
-            info.CursorHandle);
+            info.CursorHandle,
+            isMiddleButtonDown);
         return true;
     }
 

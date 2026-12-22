@@ -26,6 +26,10 @@ public sealed record CursorSettings
 
     public bool ShellCursorFallback { get; init; } = true;
 
+    public bool PauseInFullscreen { get; init; } = true;
+
+    public bool ClickAnchorSnap { get; init; } = true;
+
     public bool AutoStart { get; init; }
 
     public int AnimationRevision { get; init; } = 3;
@@ -46,9 +50,9 @@ public sealed record CursorSettings
 
     public CursorSettings Normalize() => this with
     {
-        // Hand remains deserializable for older theme files, but the
-        // Stage 4.2 UI and renderer only expose the cleaner circle state.
-        LinkStyle = LinkCursorStyle.Circle,
+        LinkStyle = Enum.IsDefined(LinkStyle)
+            ? LinkStyle
+            : LinkCursorStyle.Circle,
         AnimationRevision = Math.Max(AnimationRevision, 3),
         RefreshRate = Math.Clamp(RefreshRate, 30, 240),
         FollowFrequency = Math.Clamp(FollowFrequency, 1, 60),
@@ -62,7 +66,7 @@ public sealed record CursorSettings
             0.5,
             3.0),
         TransitionSpeed = Math.Clamp(TransitionSpeed, 1, 30),
-        VelocityStretchStrength = Math.Clamp(VelocityStretchStrength, 0, 1.5),
+        VelocityStretchStrength = Math.Clamp(VelocityStretchStrength, 0, 5.0),
         InertiaSpeed = Math.Clamp(InertiaSpeed, 1, 30),
         ClickPulseDuration = Math.Clamp(ClickPulseDuration, 0.1, 1.2),
         ClickPulseSize = Math.Clamp(ClickPulseSize, 10, 64),

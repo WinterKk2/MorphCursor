@@ -82,7 +82,9 @@ matrix weights displacement by distance along the cursor body: the hotspot maps
 to itself exactly, while rear geometry moves farther in the lag direction. This
 removes the sign ambiguity of axis scaling and avoids using rotation as a proxy
 for directional drag. Full response is reached near 900 px/s so ordinary motion
-remains visible. The strength range extends to 1.5 and the strongest
+remains visible. The strength range extends to 5×; the former 1.5× setting
+still produces the same 12 px full-speed drag, while 5× reaches approximately
+21.9 px without moving the hotspot. The strongest
 configuration is capped at 12 pixels.
 
 Stage 6 adds a bounded direction lean after the velocity-aligned stretch. The
@@ -103,6 +105,19 @@ taskbar surfaces.
 Version 7.1.5 also classifies the newer Windows 11 `ShellHost` process as a
 protected Shell flyout host. Quick Settings therefore receives the same
 DPI-aware native fallback as taskbar, Start, preview, and Open With surfaces.
+
+Version 7.2.0 adds:
+- **Elevated window (UIPI) & fullscreen auto-yield**: Detects higher-integrity
+  windows and `Taskmgr` via lightweight token inspection, plus exclusive or
+  borderless fullscreen foreground apps, yielding cleanly so the pointer never
+  disappears underneath privileged windows.
+- **Adaptive idle sleep**: Releases `timeBeginPeriod(1)` and drops to a 16 ms
+  zero-redraw polling tier once motion settles for 120 ms, and fully stops the
+  timer loop when paused via `Ctrl+Alt+M`.
+- **Single-instance coordination & anti-collapse vertex inertia**: Prevents
+  multi-instance cursor-hook conflicts with a named mutex, replaces the rank-1
+  collapse matrix with Euclidean-distance vertex drag and radial area-preserving
+  stretch, and adds click-anchor snap plus subtle state-specific tactile cues.
 
 ## Distribution and release
 

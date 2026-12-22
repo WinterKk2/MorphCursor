@@ -2,6 +2,10 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using Microsoft.Win32;
 using MorphCursor.App.Interop;
 using MorphCursor.Core;
 
@@ -9,6 +13,17 @@ namespace MorphCursor.App.Services;
 
 internal sealed class SystemCursorModeService : IDisposable
 {
+    private const string CursorRegistryPath = @"Control Panel\Cursors";
+    private static readonly string[] SecureDesktopCursorValues =
+    [
+        "Arrow",
+        "Hand",
+        "IBeam"
+    ];
+    private static readonly JsonSerializerOptions BackupJsonOptions = new()
+    {
+        WriteIndented = true
+    };
     private static readonly int[] SystemCursorIds =
     [
         NativeMethods.IdcArrow,
@@ -23,16 +38,35 @@ internal sealed class SystemCursorModeService : IDisposable
         NativeMethods.IdcSizeAll,
         NativeMethods.IdcNo,
         NativeMethods.IdcHand,
-        NativeMethods.IdcAppStarting
+        NativeMethods.IdcAppStarting,
+        NativeMethods.IdcHelp
     ];
 
     private readonly object _sync = new();
+    private readonly string _secureCursorDirectory;
+    private readonly string _cursorSchemeBackupPath;
     private SystemCursorMode _mode;
     private ThemeKey? _themeKey;
+    private ThemeKey? _secureThemeKey;
+    private CursorSchemeSnapshot? _originalCursorScheme;
     private bool _disposed;
 
     public SystemCursorModeService()
     {
+        var applicationData = Path.Combine(
+            Environment.GetFolderPath(
+                Environment.SpecialFolder.LocalApplicationData),
+            "MorphCursor");
+        _secureCursorDirectory = Path.Combine(
+            applicationData,
+            "secure-desktop-cursors");
+        _cursorSchemeBackupPath = Path.Combine(
+            applicationData,
+            "cursor-scheme-backup.json");
+
+        // A backup is left behind only when a previous run stopped before it
+        // could restore the user's cursor scheme.
+        RecoverOrphanedCursorScheme();
         // Recover the Windows cursor scheme if an earlier run ended uncleanly.
         ReloadSystemScheme();
     }
@@ -48,31 +82,67 @@ internal sealed class SystemCursorModeService : IDisposable
         }
     }
 
-    public void ApplyHidden()
+    public void ApplyHidden(
+        CursorSettings settings,
+        uint targetDpi = 0,
+        bool deferSecureSchemeSync = false)
     {
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_mode == SystemCursorMode.Hidden)
+            var key = CreateThemeKey(settings, targetDpi);
+            if (_mode == SystemCursorMode.Hidden &&
+                (!deferSecureSchemeSync || _originalCursorScheme is not null) &&
+                _secureThemeKey == key)
             {
                 return;
             }
 
             try
             {
-                foreach (var cursorId in SystemCursorIds)
+                var reloaded = false;
+                if (!deferSecureSchemeSync || _originalCursorScheme is null)
                 {
-                    Install(cursorId, CreateTransparentCursor());
+                    EnsureSecureDesktopScheme(settings, targetDpi);
+                    reloaded = true;
                 }
 
-                _mode = SystemCursorMode.Hidden;
-                _themeKey = null;
+                if (reloaded || _mode != SystemCursorMode.Hidden)
+                {
+                    foreach (var cursorId in SystemCursorIds)
+                    {
+                        Install(cursorId, CreateTransparentCursor());
+                    }
+
+                    _mode = SystemCursorMode.Hidden;
+                    _themeKey = null;
+                }
             }
             catch
             {
-                ReloadSystemScheme();
+                RestoreOriginalCursorScheme();
                 _mode = SystemCursorMode.Original;
                 throw;
+            }
+        }
+    }
+
+    public void SyncSecureDesktopScheme(
+        CursorSettings settings,
+        uint targetDpi = 0)
+    {
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_mode != SystemCursorMode.Hidden)
+            {
+                return;
+            }
+
+            EnsureSecureDesktopScheme(settings, targetDpi);
+            foreach (var cursorId in SystemCursorIds)
+            {
+                Install(cursorId, CreateTransparentCursor());
             }
         }
     }
@@ -84,23 +154,15 @@ internal sealed class SystemCursorModeService : IDisposable
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            var systemDpi = targetDpi == 0
-                ? NativeMethods.GetDpiForSystem()
-                : targetDpi;
-            var key = new ThemeKey(
-                settings.Preset,
-                settings.BaseStyle,
-                settings.LinkStyle,
-                settings.AccentColor,
-                settings.StrokeWidth,
-                settings.CursorSize,
-                systemDpi);
+            var key = CreateThemeKey(settings, targetDpi);
             if (_mode == SystemCursorMode.ShellTheme &&
-                _themeKey == key)
+                _themeKey == key &&
+                _secureThemeKey == key)
             {
                 return;
             }
 
+            var systemDpi = key.SystemDpi;
             var accent = ParseColor(settings.AccentColor);
             var canvasSize = SystemCursorScale.ResolveCanvasSize(
                 settings.CursorSize,
@@ -108,6 +170,7 @@ internal sealed class SystemCursorModeService : IDisposable
 
             try
             {
+                EnsureSecureDesktopScheme(settings, systemDpi);
                 // Hidden mode replaces every supported Windows cursor ID with
                 // a transparent cursor. Restore the complete system scheme
                 // before applying the three themed Shell cursors so wait,
@@ -132,11 +195,12 @@ internal sealed class SystemCursorModeService : IDisposable
                     CreateThemeCursor(
                         accent,
                         canvasSize,
-                        hotspotX: 16,
-                        hotspotY: 16,
-                        (graphics, color) => DrawCircle(
+                        hotspotX: settings.LinkStyle == LinkCursorStyle.Hand ? 10 : 16,
+                        hotspotY: settings.LinkStyle == LinkCursorStyle.Hand ? 2 : 16,
+                        (graphics, color) => DrawLinkCursor(
                             graphics,
                             color,
+                            settings.LinkStyle,
                             settings.StrokeWidth)));
                 Install(
                     NativeMethods.IdcIBeam,
@@ -149,13 +213,106 @@ internal sealed class SystemCursorModeService : IDisposable
                             graphics,
                             color,
                             settings.StrokeWidth)));
+                Install(
+                    NativeMethods.IdcNo,
+                    CreateThemeCursor(
+                        accent,
+                        canvasSize,
+                        hotspotX: 16,
+                        hotspotY: 16,
+                        (graphics, color) => DrawForbidden(
+                            graphics,
+                            color,
+                            settings.StrokeWidth)));
+                Install(
+                    NativeMethods.IdcCross,
+                    CreateThemeCursor(
+                        accent,
+                        canvasSize,
+                        hotspotX: 16,
+                        hotspotY: 16,
+                        (graphics, color) => DrawCrosshair(
+                            graphics,
+                            color,
+                            settings.StrokeWidth)));
+                Install(
+                    NativeMethods.IdcHelp,
+                    CreateThemeCursor(
+                        accent,
+                        canvasSize,
+                        hotspotX: settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1,
+                        hotspotY: settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1,
+                        (graphics, color) => DrawHelp(
+                            graphics,
+                            color,
+                            settings.BaseStyle,
+                            settings.StrokeWidth)));
+                Install(
+                    NativeMethods.IdcSizeWe,
+                    CreateThemeCursor(
+                        accent,
+                        canvasSize,
+                        hotspotX: 16,
+                        hotspotY: 16,
+                        (graphics, color) => DrawResize(
+                            graphics,
+                            color,
+                            settings.StrokeWidth,
+                            0)));
+                Install(
+                    NativeMethods.IdcSizeNs,
+                    CreateThemeCursor(
+                        accent,
+                        canvasSize,
+                        hotspotX: 16,
+                        hotspotY: 16,
+                        (graphics, color) => DrawResize(
+                            graphics,
+                            color,
+                            settings.StrokeWidth,
+                            90)));
+                Install(
+                    NativeMethods.IdcSizeNwSe,
+                    CreateThemeCursor(
+                        accent,
+                        canvasSize,
+                        hotspotX: 16,
+                        hotspotY: 16,
+                        (graphics, color) => DrawResize(
+                            graphics,
+                            color,
+                            settings.StrokeWidth,
+                            45)));
+                Install(
+                    NativeMethods.IdcSizeNeSw,
+                    CreateThemeCursor(
+                        accent,
+                        canvasSize,
+                        hotspotX: 16,
+                        hotspotY: 16,
+                        (graphics, color) => DrawResize(
+                            graphics,
+                            color,
+                            settings.StrokeWidth,
+                            -45)));
+                Install(
+                    NativeMethods.IdcSizeAll,
+                    CreateThemeCursor(
+                        accent,
+                        canvasSize,
+                        hotspotX: 16,
+                        hotspotY: 16,
+                        (graphics, color) => DrawMove(
+                            graphics,
+                            color,
+                            settings.StrokeWidth)));
 
                 _mode = SystemCursorMode.ShellTheme;
                 _themeKey = key;
             }
             catch
             {
-                ReloadSystemScheme();
+                RestoreOriginalCursorScheme();
                 _mode = SystemCursorMode.Original;
                 _themeKey = null;
                 throw;
@@ -167,12 +324,13 @@ internal sealed class SystemCursorModeService : IDisposable
     {
         lock (_sync)
         {
-            if (_mode == SystemCursorMode.Original)
+            if (_mode == SystemCursorMode.Original &&
+                _originalCursorScheme is null)
             {
                 return;
             }
 
-            ReloadSystemScheme();
+            RestoreOriginalCursorScheme();
             _mode = SystemCursorMode.Original;
             _themeKey = null;
         }
@@ -187,9 +345,10 @@ internal sealed class SystemCursorModeService : IDisposable
                 return;
             }
 
-            if (_mode != SystemCursorMode.Original)
+            if (_mode != SystemCursorMode.Original ||
+                _originalCursorScheme is not null)
             {
-                ReloadSystemScheme();
+                RestoreOriginalCursorScheme();
                 _mode = SystemCursorMode.Original;
             }
 
@@ -228,19 +387,10 @@ internal sealed class SystemCursorModeService : IDisposable
         double hotspotY,
         Action<Graphics, Color> draw)
     {
-        using var bitmap = new Bitmap(
+        using var bitmap = CreateThemeBitmap(
+            accent,
             canvasSize,
-            canvasSize,
-            PixelFormat.Format32bppArgb);
-        using (var graphics = Graphics.FromImage(bitmap))
-        {
-            graphics.Clear(Color.Transparent);
-            graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            var scale = canvasSize / 32f;
-            graphics.ScaleTransform(scale, scale);
-            draw(graphics, accent);
-        }
+            draw);
 
         var icon = bitmap.GetHicon();
         try
@@ -286,6 +436,397 @@ internal sealed class SystemCursorModeService : IDisposable
         finally
         {
             NativeMethods.DestroyIcon(icon);
+        }
+    }
+
+    private static Bitmap CreateThemeBitmap(
+        Color accent,
+        int canvasSize,
+        Action<Graphics, Color> draw)
+    {
+        var bitmap = new Bitmap(
+            canvasSize,
+            canvasSize,
+            PixelFormat.Format32bppArgb);
+        using var graphics = Graphics.FromImage(bitmap);
+        graphics.Clear(Color.Transparent);
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        var scale = canvasSize / 32f;
+        graphics.ScaleTransform(scale, scale);
+        draw(graphics, accent);
+        return bitmap;
+    }
+
+    private void EnsureSecureDesktopScheme(
+        CursorSettings settings,
+        uint targetDpi)
+    {
+        var key = CreateThemeKey(settings, targetDpi);
+        if (_secureThemeKey == key &&
+            _originalCursorScheme is not null)
+        {
+            return;
+        }
+
+        if (_originalCursorScheme is null)
+        {
+            _originalCursorScheme = CaptureCursorScheme();
+            SaveCursorSchemeBackup(_originalCursorScheme);
+        }
+
+        var accent = ParseColor(settings.AccentColor);
+        var canvasSize = SystemCursorScale.ResolveCanvasSize(
+            settings.CursorSize,
+            key.SystemDpi);
+        Directory.CreateDirectory(_secureCursorDirectory);
+
+        var arrowPath = Path.Combine(
+            _secureCursorDirectory,
+            "arrow.cur");
+        var handPath = Path.Combine(
+            _secureCursorDirectory,
+            "hand.cur");
+        var iBeamPath = Path.Combine(
+            _secureCursorDirectory,
+            "ibeam.cur");
+
+        SaveThemeCursor(
+            arrowPath,
+            accent,
+            canvasSize,
+            settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1,
+            settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1,
+            (graphics, color) =>
+                DrawBase(
+                    graphics,
+                    color,
+                    settings.BaseStyle,
+                    settings.StrokeWidth));
+        SaveThemeCursor(
+            handPath,
+            accent,
+            canvasSize,
+            settings.LinkStyle == LinkCursorStyle.Hand ? 10 : 16,
+            settings.LinkStyle == LinkCursorStyle.Hand ? 2 : 16,
+            (graphics, color) =>
+                DrawLinkCursor(
+                    graphics,
+                    color,
+                    settings.LinkStyle,
+                    settings.StrokeWidth));
+        SaveThemeCursor(
+            iBeamPath,
+            accent,
+            canvasSize,
+            16,
+            16,
+            (graphics, color) =>
+                DrawIBeam(
+                    graphics,
+                    color,
+                    settings.StrokeWidth));
+
+        using var cursorKey = Registry.CurrentUser.OpenSubKey(
+            CursorRegistryPath,
+            writable: true)
+            ?? throw new InvalidOperationException(
+                "The Windows cursor registry key is unavailable.");
+        cursorKey.SetValue(
+            "Arrow",
+            arrowPath,
+            RegistryValueKind.String);
+        cursorKey.SetValue(
+            "Hand",
+            handPath,
+            RegistryValueKind.String);
+        cursorKey.SetValue(
+            "IBeam",
+            iBeamPath,
+            RegistryValueKind.String);
+
+        // The secure desktop reloads the configured cursor scheme instead of
+        // sharing the transparent HCURSOR table from the interactive desktop.
+        // Persisting only these three themed files lets it show a native
+        // MorphCursor fallback without placing an overlay on that desktop.
+        ReloadSystemScheme();
+        _secureThemeKey = key;
+    }
+
+    private static ThemeKey CreateThemeKey(
+        CursorSettings settings,
+        uint targetDpi)
+    {
+        var systemDpi = targetDpi == 0
+            ? NativeMethods.GetDpiForSystem()
+            : targetDpi;
+        return new ThemeKey(
+            settings.Preset,
+            settings.BaseStyle,
+            settings.LinkStyle,
+            settings.AccentColor,
+            settings.StrokeWidth,
+            settings.CursorSize,
+            systemDpi);
+    }
+
+    private static void SaveThemeCursor(
+        string path,
+        Color accent,
+        int canvasSize,
+        int hotspotX,
+        int hotspotY,
+        Action<Graphics, Color> draw)
+    {
+        using var bitmap = CreateThemeBitmap(
+            accent,
+            canvasSize,
+            draw);
+        var scale = canvasSize / 32d;
+        var scaledHotspotX = Math.Clamp(
+            (int)Math.Round(hotspotX * scale),
+            0,
+            canvasSize - 1);
+        var scaledHotspotY = Math.Clamp(
+            (int)Math.Round(hotspotY * scale),
+            0,
+            canvasSize - 1);
+
+        var temporaryPath = path + ".tmp";
+        using (var stream = File.Create(temporaryPath))
+        using (var writer = new BinaryWriter(stream))
+        {
+            WriteCursorFile(
+                writer,
+                bitmap,
+                scaledHotspotX,
+                scaledHotspotY);
+        }
+
+        File.Move(temporaryPath, path, overwrite: true);
+        var loaded = NativeMethods.LoadCursorFromFile(path);
+        if (loaded == nint.Zero)
+        {
+            throw new Win32Exception(
+                $"Windows could not load the generated cursor file: {path}");
+        }
+
+        NativeMethods.DestroyCursor(loaded);
+    }
+
+    private static void WriteCursorFile(
+        BinaryWriter writer,
+        Bitmap bitmap,
+        int hotspotX,
+        int hotspotY)
+    {
+        var width = bitmap.Width;
+        var height = bitmap.Height;
+        var maskStride = ((width + 31) / 32) * 4;
+        var xorBytes = width * height * 4;
+        var maskBytes = maskStride * height;
+        const int bitmapHeaderBytes = 40;
+        var imageBytes = bitmapHeaderBytes + xorBytes + maskBytes;
+
+        writer.Write((ushort)0);
+        writer.Write((ushort)2);
+        writer.Write((ushort)1);
+        writer.Write(width >= 256 ? (byte)0 : (byte)width);
+        writer.Write(height >= 256 ? (byte)0 : (byte)height);
+        writer.Write((byte)0);
+        writer.Write((byte)0);
+        writer.Write((ushort)hotspotX);
+        writer.Write((ushort)hotspotY);
+        writer.Write((uint)imageBytes);
+        writer.Write((uint)22);
+
+        writer.Write((uint)bitmapHeaderBytes);
+        writer.Write(width);
+        writer.Write(height * 2);
+        writer.Write((ushort)1);
+        writer.Write((ushort)32);
+        writer.Write((uint)0);
+        writer.Write((uint)xorBytes);
+        writer.Write(0);
+        writer.Write(0);
+        writer.Write((uint)0);
+        writer.Write((uint)0);
+
+        var rect = new Rectangle(0, 0, width, height);
+        var bitmapData = bitmap.LockBits(
+            rect,
+            ImageLockMode.ReadOnly,
+            PixelFormat.Format32bppArgb);
+        var pixels = new byte[Math.Abs(bitmapData.Stride) * height];
+        try
+        {
+            Marshal.Copy(bitmapData.Scan0, pixels, 0, pixels.Length);
+        }
+        finally
+        {
+            bitmap.UnlockBits(bitmapData);
+        }
+
+        var stride = Math.Abs(bitmapData.Stride);
+        var rowBuffer = new byte[width * 4];
+        for (var y = height - 1; y >= 0; y--)
+        {
+            Buffer.BlockCopy(pixels, y * stride, rowBuffer, 0, rowBuffer.Length);
+            writer.Write(rowBuffer);
+        }
+
+        var maskRow = new byte[maskStride];
+        for (var y = height - 1; y >= 0; y--)
+        {
+            Array.Clear(maskRow);
+            var rowOffset = y * stride;
+            for (var x = 0; x < width; x++)
+            {
+                if (pixels[rowOffset + x * 4 + 3] == 0)
+                {
+                    maskRow[x / 8] |= (byte)(0x80 >> (x % 8));
+                }
+            }
+
+            writer.Write(maskRow);
+        }
+    }
+
+    private CursorSchemeSnapshot CaptureCursorScheme()
+    {
+        using var cursorKey = Registry.CurrentUser.OpenSubKey(
+            CursorRegistryPath,
+            writable: false)
+            ?? throw new InvalidOperationException(
+                "The Windows cursor registry key is unavailable.");
+        var values = new Dictionary<
+            string,
+            CursorRegistryValue>(StringComparer.OrdinalIgnoreCase);
+        foreach (var valueName in SecureDesktopCursorValues)
+        {
+            var names = cursorKey.GetValueNames();
+            var exists = names.Contains(
+                valueName,
+                StringComparer.OrdinalIgnoreCase);
+            values[valueName] = exists
+                ? new CursorRegistryValue(
+                    true,
+                    cursorKey.GetValue(
+                        valueName,
+                        null,
+                        RegistryValueOptions.DoNotExpandEnvironmentNames)
+                        ?.ToString(),
+                    (int)cursorKey.GetValueKind(valueName))
+                : new CursorRegistryValue(false, null, null);
+        }
+
+        return new CursorSchemeSnapshot(values);
+    }
+
+    private void SaveCursorSchemeBackup(CursorSchemeSnapshot snapshot)
+    {
+        var directory = Path.GetDirectoryName(_cursorSchemeBackupPath)
+            ?? throw new InvalidOperationException(
+                "The cursor backup path has no parent directory.");
+        Directory.CreateDirectory(directory);
+        var temporaryPath = _cursorSchemeBackupPath + ".tmp";
+        File.WriteAllText(
+            temporaryPath,
+            JsonSerializer.Serialize(snapshot, BackupJsonOptions));
+        File.Move(
+            temporaryPath,
+            _cursorSchemeBackupPath,
+            overwrite: true);
+    }
+
+    private void RecoverOrphanedCursorScheme()
+    {
+        if (!File.Exists(_cursorSchemeBackupPath))
+        {
+            return;
+        }
+
+        var snapshot = JsonSerializer.Deserialize<CursorSchemeSnapshot>(
+            File.ReadAllText(_cursorSchemeBackupPath),
+            BackupJsonOptions)
+            ?? throw new InvalidOperationException(
+                "The cursor scheme recovery backup is invalid.");
+        RestoreCursorRegistry(snapshot);
+        ReloadSystemScheme();
+        File.Delete(_cursorSchemeBackupPath);
+        TryDeleteSecureCursorFiles();
+    }
+
+    private void RestoreOriginalCursorScheme()
+    {
+        if (_originalCursorScheme is null)
+        {
+            ReloadSystemScheme();
+            _secureThemeKey = null;
+            return;
+        }
+
+        RestoreCursorRegistry(_originalCursorScheme);
+        ReloadSystemScheme();
+        _originalCursorScheme = null;
+        _secureThemeKey = null;
+        if (File.Exists(_cursorSchemeBackupPath))
+        {
+            File.Delete(_cursorSchemeBackupPath);
+        }
+
+        TryDeleteSecureCursorFiles();
+    }
+
+    private static void RestoreCursorRegistry(
+        CursorSchemeSnapshot snapshot)
+    {
+        using var cursorKey = Registry.CurrentUser.OpenSubKey(
+            CursorRegistryPath,
+            writable: true)
+            ?? throw new InvalidOperationException(
+                "The Windows cursor registry key is unavailable.");
+        foreach (var valueName in SecureDesktopCursorValues)
+        {
+            if (!snapshot.Values.TryGetValue(
+                    valueName,
+                    out var value) ||
+                !value.Exists)
+            {
+                cursorKey.DeleteValue(
+                    valueName,
+                    throwOnMissingValue: false);
+                continue;
+            }
+
+            var kind = value.Kind is null
+                ? RegistryValueKind.String
+                : (RegistryValueKind)value.Kind.Value;
+            cursorKey.SetValue(
+                valueName,
+                value.Value ?? string.Empty,
+                kind);
+        }
+    }
+
+    private void TryDeleteSecureCursorFiles()
+    {
+        try
+        {
+            if (Directory.Exists(_secureCursorDirectory))
+            {
+                Directory.Delete(
+                    _secureCursorDirectory,
+                    recursive: true);
+            }
+        }
+        catch (IOException)
+        {
+            // Windows may hold the just-restored cursor files briefly.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Cleanup is best effort; the cursor scheme itself is restored.
         }
     }
 
@@ -377,6 +918,51 @@ internal sealed class SystemCursorModeService : IDisposable
         }
     }
 
+    private static void DrawLinkCursor(
+        Graphics graphics,
+        Color accent,
+        LinkCursorStyle linkStyle,
+        double strokeWidth)
+    {
+        if (linkStyle == LinkCursorStyle.Hand)
+        {
+            DrawHand(graphics, accent, strokeWidth);
+            return;
+        }
+
+        DrawCircle(graphics, accent, strokeWidth);
+    }
+
+    private static void DrawHand(
+        Graphics graphics,
+        Color accent,
+        double strokeWidth)
+    {
+        using var path = new GraphicsPath();
+        path.AddLines(
+        [
+            new PointF(10.0f, 2.0f),
+            new PointF(8.3f, 3.0f),
+            new PointF(8.3f, 13.0f),
+            new PointF(4.8f, 10.6f),
+            new PointF(3.3f, 12.2f),
+            new PointF(8.2f, 20.6f),
+            new PointF(10.8f, 23.8f),
+            new PointF(19.6f, 23.8f),
+            new PointF(21.4f, 19.8f),
+            new PointF(22.0f, 13.4f),
+            new PointF(19.9f, 11.4f),
+            new PointF(17.9f, 11.9f),
+            new PointF(17.4f, 10.6f),
+            new PointF(15.2f, 10.4f),
+            new PointF(14.7f, 9.6f),
+            new PointF(12.2f, 9.5f),
+            new PointF(11.8f, 3.0f)
+        ]);
+        path.CloseFigure();
+        FillOutlined(graphics, path, accent, (float)strokeWidth);
+    }
+
     private static void DrawCircle(
         Graphics graphics,
         Color accent,
@@ -403,10 +989,140 @@ internal sealed class SystemCursorModeService : IDisposable
         using var accentPen = CreateRoundedPen(
             accent,
             (float)strokeWidth);
+        using var path = new GraphicsPath();
+        path.StartFigure();
+        path.AddLine(16, 6, 16, 26);
+        path.StartFigure();
+        path.AddLine(13.6f, 6, 18.4f, 6);
+        path.StartFigure();
+        path.AddLine(13.6f, 26, 18.4f, 26);
+        graphics.DrawPath(outline, path);
+        graphics.DrawPath(accentPen, path);
+    }
+
+    private static void DrawForbidden(
+        Graphics graphics,
+        Color accent,
+        double strokeWidth)
+    {
+        using var outline = CreateRoundedPen(
+            Color.FromArgb(225, 10, 15, 20),
+            (float)strokeWidth + 2.8f);
+        using var accentPen = CreateRoundedPen(
+            accent,
+            (float)strokeWidth);
+        using var path = new GraphicsPath();
+        path.AddEllipse(7, 7, 18, 18);
+        path.StartFigure();
+        path.AddLine(9.64f, 9.64f, 22.36f, 22.36f);
+        graphics.DrawPath(outline, path);
+        graphics.DrawPath(accentPen, path);
+    }
+
+    private static void DrawCrosshair(
+        Graphics graphics,
+        Color accent,
+        double strokeWidth)
+    {
+        using var outline = CreateRoundedPen(
+            Color.FromArgb(225, 10, 15, 20),
+            (float)strokeWidth + 2.8f);
+        using var accentPen = CreateRoundedPen(
+            accent,
+            (float)strokeWidth);
+        using var path = new GraphicsPath();
+        path.AddEllipse(12, 12, 8, 8);
+        path.StartFigure();
+        path.AddLine(6, 16, 12, 16);
+        path.StartFigure();
+        path.AddLine(20, 16, 26, 16);
+        path.StartFigure();
+        path.AddLine(16, 6, 16, 12);
+        path.StartFigure();
+        path.AddLine(16, 20, 16, 26);
+        graphics.DrawPath(outline, path);
+        graphics.DrawPath(accentPen, path);
+    }
+
+    private static void DrawHelp(
+        Graphics graphics,
+        Color accent,
+        CursorBaseStyle style,
+        double strokeWidth)
+    {
+        DrawBase(graphics, accent, style, strokeWidth);
+        using var outline = CreateRoundedPen(
+            Color.FromArgb(225, 10, 15, 20),
+            (float)strokeWidth + 2.6f);
+        using var accentPen = CreateRoundedPen(
+            accent,
+            (float)strokeWidth);
+        using var dotBrush = new SolidBrush(accent);
+        using var dotOutline = new SolidBrush(Color.FromArgb(225, 10, 15, 20));
+
+        graphics.DrawArc(outline, 19, 3, 7, 7, 195, 245);
+        graphics.DrawLine(outline, 22.5f, 10, 22.5f, 12.5f);
+        graphics.DrawArc(accentPen, 19, 3, 7, 7, 195, 245);
+        graphics.DrawLine(accentPen, 22.5f, 10, 22.5f, 12.5f);
+        graphics.FillEllipse(dotOutline, 20.6f, 14.3f, 3.8f, 3.8f);
+        graphics.FillEllipse(dotBrush, 21.3f, 15.0f, 2.4f, 2.4f);
+    }
+
+    private static void DrawResize(
+        Graphics graphics,
+        Color accent,
+        double strokeWidth,
+        float angle)
+    {
+        var state = graphics.Save();
+        graphics.TranslateTransform(16, 16);
+        graphics.RotateTransform(angle);
+        graphics.TranslateTransform(-16, -16);
+        using var outline = CreateRoundedPen(
+            Color.FromArgb(225, 10, 15, 20),
+            (float)strokeWidth + 2.8f);
+        using var accentPen = CreateRoundedPen(
+            accent,
+            (float)strokeWidth);
         foreach (var pen in new[] { outline, accentPen })
         {
-            graphics.DrawLine(pen, 16, 6, 16, 26);
+            graphics.DrawLine(pen, 6, 16, 26, 16);
+            graphics.DrawLine(pen, 6, 16, 10, 13);
+            graphics.DrawLine(pen, 6, 16, 10, 19);
+            graphics.DrawLine(pen, 26, 16, 22, 13);
+            graphics.DrawLine(pen, 26, 16, 22, 19);
         }
+        graphics.Restore(state);
+    }
+
+    private static void DrawMove(
+        Graphics graphics,
+        Color accent,
+        double strokeWidth)
+    {
+        using var outline = CreateRoundedPen(
+            Color.FromArgb(225, 10, 15, 20),
+            (float)strokeWidth + 2.8f);
+        using var accentPen = CreateRoundedPen(
+            accent,
+            (float)strokeWidth);
+        using var path = new GraphicsPath();
+        // 水平双向箭头
+        path.StartFigure();
+        path.AddLine(6, 16, 26, 16);
+        path.StartFigure();
+        path.AddLines([new PointF(10, 13), new PointF(6, 16), new PointF(10, 19)]);
+        path.StartFigure();
+        path.AddLines([new PointF(22, 13), new PointF(26, 16), new PointF(22, 19)]);
+        // 垂直双向箭头
+        path.StartFigure();
+        path.AddLine(16, 6, 16, 26);
+        path.StartFigure();
+        path.AddLines([new PointF(13, 10), new PointF(16, 6), new PointF(19, 10)]);
+        path.StartFigure();
+        path.AddLines([new PointF(13, 22), new PointF(16, 26), new PointF(19, 22)]);
+        graphics.DrawPath(outline, path);
+        graphics.DrawPath(accentPen, path);
     }
 
     private static void FillOutlined(
@@ -469,6 +1185,14 @@ internal sealed class SystemCursorModeService : IDisposable
         double StrokeWidth,
         double CursorSize,
         uint SystemDpi);
+
+    private sealed record CursorSchemeSnapshot(
+        Dictionary<string, CursorRegistryValue> Values);
+
+    private sealed record CursorRegistryValue(
+        bool Exists,
+        string? Value,
+        int? Kind);
 
     private enum SystemCursorMode
     {

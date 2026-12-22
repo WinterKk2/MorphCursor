@@ -5,6 +5,7 @@ using System.IO;
 using System.Text.Json;
 using MorphCursor.App.Configuration;
 using MorphCursor.App.Diagnostics;
+using MorphCursor.App.Interop;
 using MorphCursor.App.Services;
 using MorphCursor.Core;
 
@@ -19,14 +20,20 @@ public partial class App : System.Windows.Application
     private SettingsWindow? _settingsWindow;
     private TrayIconService? _trayIcon;
     private SystemCursorModeService? _systemCursorMode;
+    private DesktopSwitchMonitor? _desktopSwitchMonitor;
+    private SingleInstanceService? _singleInstance;
     private StartupRegistrationService? _startupRegistration;
     private System.Windows.Threading.DispatcherTimer? _saveTimer;
+    private System.Windows.Threading.DispatcherTimer? _secureSchemeSyncTimer;
     private CursorSettings? _pendingSave;
     private System.Windows.Threading.DispatcherTimer? _diagnosticTimer;
     private string? _metricsOutputPath;
     private bool _metricsWritten;
     private bool _cursorModeEnabled = true;
     private bool _pointerOverProtectedShell;
+    private bool _pointerOverElevatedWindow;
+    private bool _fullscreenYieldActive;
+    private bool _secureDesktopActive;
     private uint _protectedShellDpi = 96;
     private bool _cursorModeErrorShown;
 
@@ -49,14 +56,39 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        _settingsStore = new SettingsStore();
-        _settings = ApplyCommandLineOverrides(
-            _settingsStore.Load(),
-            e.Args);
-        _presetProfiles = new PresetProfiles(
-            _settings,
-            _settingsStore.LoadProfiles());
+        _singleInstance = SingleInstanceService.Acquire();
+        if (!_singleInstance.IsPrimaryInstance)
+        {
+            _singleInstance.SignalPrimaryInstance();
+            _singleInstance.Dispose();
+            _singleInstance = null;
+            Shutdown(0);
+            return;
+        }
+
+        _singleInstance.ListenForActivation(() =>
+        {
+            Dispatcher.BeginInvoke(OpenSettings);
+        });
+
+        var source = new SettingsStore();
+        _settingsStore = source;
+#if MORPHCURSOR_PREVIEW
+        // Seed the trial from the installed preferences, then save only its own copy.
+        _settingsStore = new SettingsStore(
+            Path.Combine(Path.GetDirectoryName(source.UserSettingsPath)!, "Preview", "settings.json"),
+            source.UserSettingsPath);
+        if (File.Exists(_settingsStore.UserSettingsPath))
+        {
+            source = _settingsStore;
+        }
+#endif
+        _settings = ApplyCommandLineOverrides(source.Load(), e.Args);
+        _presetProfiles = new PresetProfiles(_settings, source.LoadProfiles());
         _startupRegistration = new StartupRegistrationService();
+#if MORPHCURSOR_PREVIEW
+        _settings = _settings with { AutoStart = false };
+#else
         if (!_startupRegistration.TrySetEnabled(
                 _settings.AutoStart,
                 out var startupError))
@@ -65,7 +97,21 @@ public partial class App : System.Windows.Application
                 $"Startup registration synchronization failed: {startupError}");
             _settings = _settings with { AutoStart = false };
         }
+#endif
         _systemCursorMode = new SystemCursorModeService();
+        try
+        {
+            _desktopSwitchMonitor = new DesktopSwitchMonitor();
+            _secureDesktopActive =
+                _desktopSwitchMonitor.SecureDesktopActive;
+            _desktopSwitchMonitor.SecureDesktopChanged +=
+                OnSecureDesktopChanged;
+        }
+        catch (Win32Exception exception)
+        {
+            Debug.WriteLine(
+                $"Desktop switch monitoring is unavailable: {exception.Message}");
+        }
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
         AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
@@ -75,6 +121,12 @@ public partial class App : System.Windows.Application
             (_, _) => ToggleCursorMode();
         _overlayWindow.ProtectedShellChanged +=
             OnProtectedShellChanged;
+        _overlayWindow.FullscreenYieldChanged +=
+            OnFullscreenYieldChanged;
+        _overlayWindow.SetOwnSettingsWindowHandleProvider(
+            () => _settingsWindow is null
+                ? nint.Zero
+                : new System.Windows.Interop.WindowInteropHelper(_settingsWindow).Handle);
         _overlayWindow.Show();
         UpdateNativeCursorMode();
 
@@ -84,8 +136,12 @@ public partial class App : System.Windows.Application
             initialCursorModeActive: _cursorModeEnabled,
             setPreset: SetPreset,
             initialPreset: _settings.Preset,
+            setLinkStyle: SetLinkStyle,
+            initialLinkStyle: _settings.LinkStyle,
             setShellFallback: SetShellFallback,
             initialShellFallback: _settings.ShellCursorFallback,
+            setFullscreenPause: SetFullscreenPause,
+            initialFullscreenPause: _settings.PauseInFullscreen,
             setDiagnostics: SetDiagnostics,
             initialDiagnostics: _settings.ShowDiagnostics,
             exitApplication: ExitApplication);
@@ -106,11 +162,14 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _secureSchemeSyncTimer?.Stop();
         FlushSettingsSave();
         WriteMetricsIfRequested();
+        _desktopSwitchMonitor?.Dispose();
         SafeRestoreSystemCursor();
         _systemCursorMode?.Dispose();
         _trayIcon?.Dispose();
+        _singleInstance?.Dispose();
         _settingsWindow?.Close();
         _overlayWindow?.Close();
         base.OnExit(e);
@@ -157,11 +216,13 @@ public partial class App : System.Windows.Application
         _cursorModeEnabled = !_cursorModeEnabled;
         if (_cursorModeEnabled)
         {
+            _overlayWindow.SetPaused(false);
             _overlayWindow.Show();
             UpdateNativeCursorMode();
         }
         else
         {
+            _overlayWindow.SetPaused(true);
             _overlayWindow.Hide();
             SafeRestoreSystemCursor();
         }
@@ -184,6 +245,14 @@ public partial class App : System.Windows.Application
         ApplySettings(GetPresetSettings(preset, current));
     }
 
+    private void SetLinkStyle(LinkCursorStyle linkStyle)
+    {
+        ApplySettings((_settings ?? new CursorSettings()) with
+        {
+            LinkStyle = linkStyle
+        });
+    }
+
     private CursorSettings GetPresetSettings(CursorPreset preset) =>
         GetPresetSettings(
             preset,
@@ -204,6 +273,14 @@ public partial class App : System.Windows.Application
         ApplySettings((_settings ?? new MorphCursor.Core.CursorSettings()) with
         {
             ShellCursorFallback = enabled
+        });
+    }
+
+    private void SetFullscreenPause(bool enabled)
+    {
+        ApplySettings((_settings ?? new MorphCursor.Core.CursorSettings()) with
+        {
+            PauseInFullscreen = enabled
         });
     }
 
@@ -240,7 +317,8 @@ public partial class App : System.Windows.Application
         _settings = settings.Normalize();
         _presetProfiles?.Remember(_settings);
         _overlayWindow?.ApplySettings(_settings);
-        UpdateNativeCursorMode();
+        UpdateNativeCursorMode(deferSecureSchemeSync: true);
+        ScheduleSecureSchemeSync();
 
         _trayIcon?.UpdateSettings(_settings);
         if (_settingsWindow is not null &&
@@ -254,14 +332,43 @@ public partial class App : System.Windows.Application
 
     private void OnProtectedShellChanged(
         bool isProtectedShell,
+        bool isElevatedWindow,
         uint dpi)
     {
         _pointerOverProtectedShell = isProtectedShell;
+        _pointerOverElevatedWindow = isElevatedWindow;
         _protectedShellDpi = dpi;
         UpdateNativeCursorMode();
     }
 
-    private void UpdateNativeCursorMode()
+    private void OnFullscreenYieldChanged(bool fullscreenYieldActive)
+    {
+        if (_fullscreenYieldActive == fullscreenYieldActive)
+        {
+            return;
+        }
+
+        _fullscreenYieldActive = fullscreenYieldActive;
+        UpdateNativeCursorMode();
+    }
+
+    private void OnSecureDesktopChanged(bool secureDesktopActive)
+    {
+        Dispatcher.BeginInvoke(
+            System.Windows.Threading.DispatcherPriority.Send,
+            () =>
+            {
+                if (_secureDesktopActive == secureDesktopActive)
+                {
+                    return;
+                }
+
+                _secureDesktopActive = secureDesktopActive;
+                UpdateNativeCursorMode();
+            });
+    }
+
+    private void UpdateNativeCursorMode(bool deferSecureSchemeSync = false)
     {
         if (_settings is null || _systemCursorMode is null)
         {
@@ -274,10 +381,21 @@ public partial class App : System.Windows.Application
             {
                 _systemCursorMode.Restore();
             }
+            else if (_settings.PauseInFullscreen && _fullscreenYieldActive)
+            {
+                _systemCursorMode.Restore();
+            }
             else if (_settings.HideNativeCursor)
             {
-                if (_settings.ShellCursorFallback &&
-                    _pointerOverProtectedShell)
+                if (_secureDesktopActive)
+                {
+                    _systemCursorMode.ApplyShellTheme(
+                        _settings,
+                        NativeMethods.GetDpiForSystem());
+                }
+                else if (_pointerOverElevatedWindow ||
+                         (_settings.ShellCursorFallback &&
+                          _pointerOverProtectedShell))
                 {
                     _systemCursorMode.ApplyShellTheme(
                         _settings,
@@ -285,7 +403,9 @@ public partial class App : System.Windows.Application
                 }
                 else
                 {
-                    _systemCursorMode.ApplyHidden();
+                    _systemCursorMode.ApplyHidden(
+                        _settings,
+                        deferSecureSchemeSync: deferSecureSchemeSync);
                 }
             }
             else
@@ -299,6 +419,7 @@ public partial class App : System.Windows.Application
                 $"System cursor mode change failed: {exception.Message}");
             SafeRestoreSystemCursor();
             _cursorModeEnabled = false;
+            _overlayWindow?.SetPaused(true);
             _overlayWindow?.Hide();
             _trayIcon?.UpdateCursorMode(
                 active: false,
@@ -314,6 +435,43 @@ public partial class App : System.Windows.Application
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
             }
+        }
+    }
+
+    private void ScheduleSecureSchemeSync()
+    {
+        _secureSchemeSyncTimer ??= new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(220)
+        };
+        _secureSchemeSyncTimer.Tick -= SecureSchemeSyncTimer_OnTick;
+        _secureSchemeSyncTimer.Tick += SecureSchemeSyncTimer_OnTick;
+        _secureSchemeSyncTimer.Stop();
+        _secureSchemeSyncTimer.Start();
+    }
+
+    private void SecureSchemeSyncTimer_OnTick(object? sender, EventArgs e)
+    {
+        _secureSchemeSyncTimer?.Stop();
+        if (_settings is null ||
+            _systemCursorMode is null ||
+            !_cursorModeEnabled ||
+            !_settings.HideNativeCursor ||
+            _secureDesktopActive ||
+            _pointerOverElevatedWindow ||
+            (_settings.ShellCursorFallback && _pointerOverProtectedShell) ||
+            (_settings.PauseInFullscreen && _fullscreenYieldActive))
+        {
+            return;
+        }
+
+        try
+        {
+            _systemCursorMode.SyncSecureDesktopScheme(_settings);
+        }
+        catch (Win32Exception exception)
+        {
+            Debug.WriteLine($"Secure scheme sync failed: {exception.Message}");
         }
     }
 
@@ -571,11 +729,18 @@ public partial class App : System.Windows.Application
 
         try
         {
+            using var desktopMonitor = new DesktopSwitchMonitor();
+            if (desktopMonitor.SecureDesktopActive)
+            {
+                throw new Win32Exception(
+                    "The interactive Default desktop was not detected.");
+            }
+
             using var service = new SystemCursorModeService();
             foreach (var preset in Enum.GetValues<CursorPreset>())
             {
                 var settings = PresetCatalog.Create(preset);
-                service.ApplyHidden();
+                service.ApplyHidden(settings);
                 service.ApplyShellTheme(settings with { CursorSize = 0.5 });
                 service.ApplyShellTheme(settings);
                 service.ApplyShellTheme(settings with { CursorSize = 3 });

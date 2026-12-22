@@ -9,7 +9,7 @@ animated companion to the native pointer. It reads the cursor state selected by
 the foreground application and changes appearance for links, text fields,
 resize handles, waiting states, and mouse presses.
 
-> Current status: MorphCursor 7.1.6 open-source release.
+> [MorphCursor 7.2.4 for Windows x64](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.2.4) adds a themed fallback pointer for Windows Search (Win+S) and the Windows 11 Win+X menu when Start is already open.
 
 ## What works
 
@@ -57,6 +57,19 @@ resize handles, waiting states, and mouse presses.
 - Version 7.1.6 fixes stacked Start/WinX menus and non-arrow Shell states,
   introduces the new minimalist icon and banner, and redesigns Settings with a
   warm Japanese-minimal layout.
+- Version 7.1.7 adds a native themed fallback for the Windows secure desktop
+  and the persistent Ctrl+Alt+Tab task switcher, with automatic cursor-scheme
+  backup and recovery.
+- Version 7.1.8 activates that fallback from the Windows desktop-switch event,
+  fixing the security screen retaining the already-hidden system cursor.
+- Version 7.1.9 expands anchored inertia strength to 5× while preserving the
+  previous response below 1.5× and keeping the hotspot fixed.
+- Version 7.2.0 fixes pointer disappearance over elevated/admin windows (UIPI)
+  and Task Manager, adds single-instance protection, fixes cursor-handle leaks
+  and slider debounce stutter, introduces adaptive idle sleep and fullscreen
+  auto-yield, rewrites anti-collapse vertex inertia and radial stretch, and adds
+  subtle tactile click feedback across all cursor states plus an in-app
+  Interactive Playground.
 - Each preset remembers its own edited parameters across switches and restarts;
   Restore Current Preset resets only the selected profile.
 - Press colors now use animated accent-to-click gradients, and Cut Arrow uses a

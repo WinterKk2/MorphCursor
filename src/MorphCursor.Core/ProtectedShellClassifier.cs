@@ -13,6 +13,8 @@ public static class ProtectedShellClassifier
         new(StringComparer.OrdinalIgnoreCase)
         {
             "TaskListThumbnailWnd",
+            "MultitaskingViewFrame",
+            "TaskSwitcherWnd",
             "XamlExplorerHostIslandWindow",
             "Windows.UI.Composition.DesktopWindowContentBridge"
         };
@@ -25,42 +27,65 @@ public static class ProtectedShellClassifier
             "ShellHost"
         };
 
+    private const string WindowsSearchHost = "SearchHost";
     private static readonly HashSet<string> ShellFlyoutProcessNames =
         new(StringComparer.OrdinalIgnoreCase)
         {
             "ShellExperienceHost",
-            "ShellHost"
+            "ShellHost",
+            WindowsSearchHost
         };
 
     private static readonly HashSet<string> OpenWithProcessNames =
         new(StringComparer.OrdinalIgnoreCase)
         {
             "OpenWith",
-            "OpenWithHost"
+            "OpenWithHost",
+            "Taskmgr"
         };
+
+    public static bool IsStartHost(string? processName) =>
+        string.Equals(processName, "StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsExplorerPopup(
+        string processName,
+        string windowClass,
+        string rootWindowClass,
+        string? rootProcessName = null) =>
+        IsExplorerMenuWindow(processName, windowClass, "#32768") ||
+        IsExplorerMenuWindow(rootProcessName ?? processName, rootWindowClass, "#32768") ||
+        IsExplorerXamlPopup(processName, windowClass, rootWindowClass, rootProcessName);
+
+    private static bool IsExplorerXamlPopup(
+        string processName, string windowClass, string rootWindowClass, string? rootProcessName) =>
+        IsExplorerMenuWindow(processName, windowClass, "Xaml_WindowedPopupClass") ||
+        IsExplorerMenuWindow(rootProcessName ?? processName, rootWindowClass, "Xaml_WindowedPopupClass");
+
+    private static bool IsExplorerMenuWindow(string processName, string windowClass, string menuClass) =>
+        windowClass == menuClass &&
+        processName.Equals("explorer", StringComparison.OrdinalIgnoreCase);
 
     public static bool IsProtectedSurface(
         string processName,
         string windowClass,
         string rootWindowClass,
-        bool startMenuVisible = false)
+        bool startMenuVisible = false,
+        string? rootProcessName = null,
+        bool popupOutsideDesktop = false)
     {
-        if (OpenWithProcessNames.Contains(processName))
+        // A cross-process child inherits its Start or Search host's fallback.
+        if (IsStartHost(processName) || IsStartHost(rootProcessName) ||
+            OpenWithProcessNames.Contains(processName) ||
+            string.Equals(rootProcessName, WindowsSearchHost, StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
 
         var stackedStartPopupMenu =
-            startMenuVisible &&
-            processName.Equals(
-                "explorer",
-                StringComparison.OrdinalIgnoreCase)
-            && (windowClass.Equals(
-                    "#32768",
-                    StringComparison.OrdinalIgnoreCase)
-                || rootWindowClass.Equals(
-                    "#32768",
-                    StringComparison.OrdinalIgnoreCase));
+            (startMenuVisible &&
+             IsExplorerPopup(processName, windowClass, rootWindowClass, rootProcessName)) ||
+            (popupOutsideDesktop &&
+             IsExplorerXamlPopup(processName, windowClass, rootWindowClass, rootProcessName));
         var shellHostedOpenWith =
             ShellProcessNames.Contains(processName)
             && (windowClass.Contains(

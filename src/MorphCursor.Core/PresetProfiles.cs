@@ -60,6 +60,8 @@ public sealed class PresetProfiles
         {
             HideNativeCursor = globalSource.HideNativeCursor,
             ShellCursorFallback = globalSource.ShellCursorFallback,
+            PauseInFullscreen = globalSource.PauseInFullscreen,
+            ClickAnchorSnap = globalSource.ClickAnchorSnap,
             AutoStart = globalSource.AutoStart,
             ShowDiagnostics = globalSource.ShowDiagnostics
         };

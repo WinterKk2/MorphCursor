@@ -15,6 +15,31 @@ namespace MorphCursor.App.Rendering;
 
 internal sealed class CursorSurface : FrameworkElement
 {
+    private static readonly Typeface DiagnosticTypeface = new("Segoe UI");
+    private const double Sqrt2Over2 = 0.7071067811865476;
+
+    // 食指指尖精确锚定在热点 (0, 0)，其余控制点构成流畅圆润的极简指向手轮廓。
+    private static readonly (double X, double Y)[] HandBaseControlPoints =
+    [
+        (0.0, 0.0),
+        (-1.6, 1.0),
+        (-1.6, 11.0),
+        (-5.4, 8.6),
+        (-6.9, 10.3),
+        (-2.0, 18.8),
+        (0.8, 21.8),
+        (9.4, 21.8),
+        (11.3, 17.6),
+        (11.9, 11.2),
+        (9.8, 9.2),
+        (7.9, 9.8),
+        (7.4, 8.4),
+        (5.2, 8.2),
+        (4.7, 7.4),
+        (2.0, 7.3),
+        (1.6, 1.0)
+    ];
+
     private CursorSettings _settings = new();
     private Point _position;
     private CursorState _state = CursorState.Arrow;
@@ -22,9 +47,16 @@ internal sealed class CursorSurface : FrameworkElement
     private Vector2 _velocity;
     private readonly VisualInertia _visualInertia = new();
     private Vector2 _inertiaAmount;
+    private Vector2 _activeDragOffset;
     private double _transitionProgress = 1;
     private double _leftPressAmount;
     private double _rightPressAmount;
+    private double _middlePressAmount;
+    private double _releaseBounceAmount;
+    private bool _wasLeftPressed;
+    private bool _wasRightPressed;
+    private bool _wasMiddlePressed;
+    private double _forbiddenShakeRemaining;
     private double _stateFoldAmount;
     private double _animationSeconds;
     private bool _isVisible;
@@ -34,19 +66,41 @@ internal sealed class CursorSurface : FrameworkElement
     private Color _accent = Color.FromRgb(0x70, 0xF6, 0xD2);
     private Color _rightClick = Color.FromRgb(0xFF, 0x98, 0x7A);
     private Brush _accentBrush = Brushes.Aquamarine;
+    private Brush _opaqueAccentBrush = Brushes.Aquamarine;
     private Brush _leftPressGradientBrush = Brushes.Aquamarine;
     private Brush _rightPressGradientBrush = Brushes.Coral;
+    private Brush _middlePressBrush = Brushes.White;
     private Brush _diagnosticTextBrush = Brushes.White;
     private Brush _diagnosticBackgroundBrush = Brushes.Black;
     private Pen _accentPen = new(Brushes.Aquamarine, 2.2);
+    private Pen _opaqueAccentPen = new(Brushes.Aquamarine, 2.2);
     private Pen _leftPressGradientPen = new(Brushes.Aquamarine, 2.2);
     private Pen _rightPressGradientPen = new(Brushes.Coral, 2.2);
+    private Pen _middlePressPen = new(Brushes.White, 2.2);
     private Pen _outlinePen = new(Brushes.Black, 4);
     private Pen? _glowPen;
 
     internal double LeftPressAmount => _leftPressAmount;
 
     internal double RightPressAmount => _rightPressAmount;
+
+    internal double MiddlePressAmount => _middlePressAmount;
+
+    internal double TransitionProgress => _transitionProgress;
+
+    internal CursorState CurrentState => _state;
+
+    internal CursorState PreviousState => _previousState;
+
+    internal bool IsAnimating =>
+        _transitionProgress < 0.999
+        || !_visualInertia.IsSettled()
+        || _leftPressAmount > 0.004
+        || _rightPressAmount > 0.004
+        || _middlePressAmount > 0.004
+        || _releaseBounceAmount > 0.004
+        || _forbiddenShakeRemaining > 0.001
+        || _state is CursorState.Wait or CursorState.AppStarting;
 
     public void Configure(CursorSettings settings)
     {
@@ -76,6 +130,9 @@ internal sealed class CursorSurface : FrameworkElement
         {
             _visualInertia.Reset();
             _inertiaAmount = Vector2.Zero;
+            _activeDragOffset = Vector2.Zero;
+            _forbiddenShakeRemaining = 0;
+            _releaseBounceAmount = 0;
         }
 
         InvalidateVisual();
@@ -86,11 +143,37 @@ internal sealed class CursorSurface : FrameworkElement
         ApplySettings(_settings with { ShowDiagnostics = visible });
     }
 
+    public void TriggerForbiddenFeedback()
+    {
+        _forbiddenShakeRemaining = 0.18;
+    }
+
     public void UpdateCursor(
         Point position,
         CursorState state,
         bool leftPressed,
         bool rightPressed,
+        double deltaSeconds,
+        Vector2 velocity,
+        double framesPerSecond,
+        double updateMilliseconds) =>
+        UpdateCursor(
+            position,
+            state,
+            leftPressed,
+            rightPressed,
+            middlePressed: false,
+            deltaSeconds,
+            velocity,
+            framesPerSecond,
+            updateMilliseconds);
+
+    public void UpdateCursor(
+        Point position,
+        CursorState state,
+        bool leftPressed,
+        bool rightPressed,
+        bool middlePressed,
         double deltaSeconds,
         Vector2 velocity,
         double framesPerSecond,
@@ -103,6 +186,11 @@ internal sealed class CursorSurface : FrameworkElement
             velocity,
             (float)delta,
             _settings.InertiaSpeed);
+        _activeDragOffset = _settings.VelocityStretchStrength > 0.001
+            ? VisualInertia.ResolveAnchoredDrag(
+                _inertiaAmount,
+                _settings.VelocityStretchStrength)
+            : Vector2.Zero;
         _framesPerSecond = framesPerSecond;
         _updateMilliseconds = updateMilliseconds;
         _isVisible = true;
@@ -110,11 +198,20 @@ internal sealed class CursorSurface : FrameworkElement
 
         if (state != _state)
         {
-            _previousState = _transitionProgress < 0.5
-                ? _previousState
-                : _state;
-            _state = state;
-            _transitionProgress = 0;
+            // 若在过渡尚未完成时折返原状态（如快速扫过链接又移出），从当前进度无缝反转收回，避免折半跳帧。
+            if (state == _previousState && _transitionProgress < 1)
+            {
+                (_previousState, _state) = (_state, state);
+                _transitionProgress = Math.Clamp(1.0 - _transitionProgress, 0, 1);
+            }
+            else
+            {
+                _previousState = _transitionProgress < 0.5
+                    ? _previousState
+                    : _state;
+                _state = state;
+                _transitionProgress = 0;
+            }
         }
         else
         {
@@ -123,16 +220,43 @@ internal sealed class CursorSurface : FrameworkElement
                 _transitionProgress + delta * _settings.TransitionSpeed);
         }
 
+        var leftReleased = _wasLeftPressed && !leftPressed;
+        var rightReleased = _wasRightPressed && !rightPressed;
+        var middleReleased = _wasMiddlePressed && !middlePressed;
+        _wasLeftPressed = leftPressed;
+        _wasRightPressed = rightPressed;
+        _wasMiddlePressed = middlePressed;
+
+        if (leftReleased || rightReleased || middleReleased)
+        {
+            _releaseBounceAmount = 1.0;
+        }
+        else
+        {
+            _releaseBounceAmount *= Math.Exp(-delta * 20);
+            if (_releaseBounceAmount < 0.002)
+            {
+                _releaseBounceAmount = 0;
+            }
+        }
+
+        if (_forbiddenShakeRemaining > 0)
+        {
+            _forbiddenShakeRemaining = Math.Max(0, _forbiddenShakeRemaining - delta);
+        }
+
         var leftPressTarget = leftPressed ? 1d : 0d;
         var rightPressTarget = rightPressed ? 1d : 0d;
+        var middlePressTarget = middlePressed ? 1d : 0d;
         var leftResponse = leftPressTarget > _leftPressAmount ? 42 : 18;
         var rightResponse = rightPressTarget > _rightPressAmount ? 36 : 16;
-        var leftPressBlend = 1 - Math.Exp(-delta * leftResponse);
-        var rightPressBlend = 1 - Math.Exp(-delta * rightResponse);
+        var middleResponse = middlePressTarget > _middlePressAmount ? 38 : 18;
         _leftPressAmount +=
-            (leftPressTarget - _leftPressAmount) * leftPressBlend;
+            (leftPressTarget - _leftPressAmount) * (1 - Math.Exp(-delta * leftResponse));
         _rightPressAmount +=
-            (rightPressTarget - _rightPressAmount) * rightPressBlend;
+            (rightPressTarget - _rightPressAmount) * (1 - Math.Exp(-delta * rightResponse));
+        _middlePressAmount +=
+            (middlePressTarget - _middlePressAmount) * (1 - Math.Exp(-delta * middleResponse));
         InvalidateVisual();
     }
 
@@ -149,7 +273,6 @@ internal sealed class CursorSurface : FrameworkElement
 
     private void RenderContent(DrawingContext drawingContext)
     {
-
         if (_settings.ShowDiagnostics)
         {
             DrawDiagnostics(drawingContext);
@@ -160,20 +283,21 @@ internal sealed class CursorSurface : FrameworkElement
             return;
         }
 
-        var useStretch =
-            _settings.VelocityStretchStrength > 0.001
-            && _state != CursorState.Text;
-
-        if (useStretch)
+        var hasShake = _forbiddenShakeRemaining > 0.001 && _state == CursorState.Forbidden;
+        if (hasShake)
         {
-            drawingContext.PushTransform(CreateAnchoredInertiaTransform());
+            var elapsed = 0.18 - _forbiddenShakeRemaining;
+            var decay = _forbiddenShakeRemaining / 0.18;
+            var shakeX = Math.Sin(elapsed * Math.PI * 24) * 2.2 * decay;
+            drawingContext.PushTransform(new TranslateTransform(shakeX, 0));
         }
 
         var rightRotation = _settings.BaseStyle switch
         {
             CursorBaseStyle.CutArrow
                 or CursorBaseStyle.AdaptiveArrow
-                or CursorBaseStyle.WindowsArrow =>
+                or CursorBaseStyle.WindowsArrow when
+                _state is CursorState.Arrow or CursorState.Unknown =>
                 _rightPressAmount * 6,
             _ => 0
         };
@@ -185,25 +309,31 @@ internal sealed class CursorSurface : FrameworkElement
                 _position.Y));
         }
 
+        var bounceBoost = _releaseBounceAmount * 0.045;
         var pressScale = _settings.BaseStyle switch
         {
             CursorBaseStyle.Chevron when
                 _state is CursorState.Arrow
-                    or CursorState.Unknown => 1,
+                    or CursorState.Unknown =>
+                (1 - _middlePressAmount * 0.09) * (1 + bounceBoost),
             CursorBaseStyle.CutArrow
                 or CursorBaseStyle.AdaptiveArrow
                 or CursorBaseStyle.WindowsArrow when
                 _state is CursorState.Arrow
-                    or CursorState.Unknown => 1,
+                    or CursorState.Unknown =>
+                (1 - _middlePressAmount * 0.08) * (1 + bounceBoost),
+            _ when _state == CursorState.Link &&
+                   _settings.LinkStyle == LinkCursorStyle.Hand =>
+                (1 - _middlePressAmount * 0.07) * (1 + bounceBoost),
             CursorBaseStyle.Chevron =>
-                (1 - _leftPressAmount * 0.12)
-                * (1 + _rightPressAmount * 0.04),
+                (1 - _leftPressAmount * 0.12 - _middlePressAmount * 0.08)
+                * (1 + _rightPressAmount * 0.04 + bounceBoost),
             CursorBaseStyle.Dot =>
-                (1 - _leftPressAmount * 0.08)
-                * (1 + _rightPressAmount * 0.05),
+                (1 - _leftPressAmount * 0.08 - _middlePressAmount * 0.08)
+                * (1 + _rightPressAmount * 0.05 + bounceBoost),
             _ =>
-                (1 - _leftPressAmount * 0.08)
-                * (1 + _rightPressAmount * 0.04)
+                (1 - _leftPressAmount * 0.08 - _middlePressAmount * 0.08)
+                * (1 + _rightPressAmount * 0.04 + bounceBoost)
         };
         var transition = SmoothStep(_transitionProgress);
 
@@ -239,7 +369,7 @@ internal sealed class CursorSurface : FrameworkElement
             drawingContext.Pop();
         }
 
-        if (useStretch)
+        if (hasShake)
         {
             drawingContext.Pop();
         }
@@ -283,6 +413,14 @@ internal sealed class CursorSurface : FrameworkElement
         else if (from == CursorState.Link && IsArrowState(to))
         {
             DrawArrowLinkMorph(context, 1 - progress);
+        }
+        else if (from == CursorState.Link && to == CursorState.Text)
+        {
+            DrawLinkTextMorph(context, progress);
+        }
+        else if (from == CursorState.Text && to == CursorState.Link)
+        {
+            DrawLinkTextMorph(context, 1 - progress);
         }
         else if (IsArrowState(from) && to == CursorState.Crosshair)
         {
@@ -352,6 +490,16 @@ internal sealed class CursorSurface : FrameworkElement
         {
             DrawArrowAppStartingMorph(context, 1 - progress);
         }
+        else if (IsArrowState(from) &&
+                 to == CursorState.Help)
+        {
+            DrawArrowHelpMorph(context, progress);
+        }
+        else if (from == CursorState.Help &&
+                 IsArrowState(to))
+        {
+            DrawArrowHelpMorph(context, 1 - progress);
+        }
         else if (from == CursorState.Wait &&
                  to == CursorState.AppStarting)
         {
@@ -383,10 +531,22 @@ internal sealed class CursorSurface : FrameworkElement
         double linkAmount)
     {
         linkAmount = SmoothStep(linkAmount);
+        if (_settings.LinkStyle == LinkCursorStyle.Hand)
+        {
+            DrawArrowHandMorph(context, linkAmount);
+            return;
+        }
+
         if (_settings.BaseStyle == CursorBaseStyle.Dot)
         {
             var radius = Lerp(4, 8, linkAmount);
-            DrawRing(context, radius);
+            var ringGeometry = new StreamGeometry();
+            using (var shape = ringGeometry.Open())
+            {
+                AppendStretchedEllipseFigure(shape, radius, radius);
+            }
+            ringGeometry.Freeze();
+            DrawLayeredStrokeGeometry(context, ringGeometry);
             var fillRadius = 4 * (1 - linkAmount);
             if (fillRadius > 0.01)
             {
@@ -427,6 +587,105 @@ internal sealed class CursorSurface : FrameworkElement
         DrawFilledArrowLinkMorph(context, arrowPoints, linkAmount);
     }
 
+    private void DrawArrowHandMorph(
+        DrawingContext context,
+        double handAmount)
+    {
+        var handPoints = BuildHandContourPoints(
+            leftPress: 0,
+            rightPress: 0,
+            middlePress: 0);
+        const int samples = 48;
+        var morphPoints = new Point[samples];
+
+        if (_settings.BaseStyle == CursorBaseStyle.Chevron)
+        {
+            // V 形双翼先靠拢、向下舒展为手型轮廓，同时内部实心连续填满。
+            var chevronSpine = new[]
+            {
+                Offset(1, 1),
+                Offset(6, 16),
+                Offset(10, 13),
+                Offset(14, 10)
+            };
+            for (var index = 0; index < samples; index++)
+            {
+                var t = index / (double)samples;
+                var fromPoint = DeformTipPoint(SamplePolygon(chevronSpine, t));
+                var toPoint = SamplePolygon(handPoints, t);
+                morphPoints[index] = Lerp(fromPoint, toPoint, handAmount);
+            }
+
+            var geometry = CreatePolylineGeometry(morphPoints, isFilled: true, isClosed: true);
+            DrawGlow(context, geometry);
+            context.DrawGeometry(null, _outlinePen, geometry);
+            var fillScale = SmoothStep(Math.Clamp((handAmount - 0.12) / 0.88, 0, 1));
+            if (fillScale > 0.01)
+            {
+                context.PushOpacity(fillScale);
+                context.DrawGeometry(_accentBrush, null, geometry);
+                context.Pop();
+            }
+
+            if (handAmount < 0.99)
+            {
+                context.PushOpacity(1 - handAmount);
+                context.DrawGeometry(null, _accentPen, geometry);
+                context.Pop();
+            }
+            return;
+        }
+
+        IReadOnlyList<Point> basePolygon;
+        if (_settings.BaseStyle == CursorBaseStyle.Dot)
+        {
+            const int dotSamples = 24;
+            var dotPoints = new Point[dotSamples];
+            for (var index = 0; index < dotSamples; index++)
+            {
+                var angle = -Math.PI / 2 + index * (Math.PI * 2 / dotSamples);
+                dotPoints[index] = DeformRadialPoint(Offset(
+                    Math.Cos(angle) * 4.2,
+                    Math.Sin(angle) * 4.2));
+            }
+            basePolygon = dotPoints;
+        }
+        else
+        {
+            basePolygon = _settings.BaseStyle == CursorBaseStyle.WindowsArrow
+                ? new[]
+                {
+                    DeformTipPoint(Offset(0, 0)),
+                    DeformTipPoint(Offset(0.5, 20)),
+                    DeformTipPoint(Offset(5, 15)),
+                    DeformTipPoint(Offset(8, 22)),
+                    DeformTipPoint(Offset(12, 20)),
+                    DeformTipPoint(Offset(9, 13)),
+                    DeformTipPoint(Offset(17, 13))
+                }
+                : new[]
+                {
+                    DeformTipPoint(Offset(1, 1)),
+                    DeformTipPoint(Offset(5, 18)),
+                    DeformTipPoint(Offset(9, 11)),
+                    DeformTipPoint(Offset(17, 10))
+                };
+        }
+
+        for (var index = 0; index < samples; index++)
+        {
+            var t = index / (double)samples;
+            var fromPoint = SamplePolygon(basePolygon, t);
+            var toPoint = SamplePolygon(handPoints, t);
+            morphPoints[index] = Lerp(fromPoint, toPoint, handAmount);
+        }
+
+        var morphed = CreatePolylineGeometry(morphPoints, isFilled: true, isClosed: true);
+        DrawGlow(context, morphed);
+        context.DrawGeometry(null, _outlinePen, morphed);
+        context.DrawGeometry(_accentBrush, null, morphed);
+    }
+
     private void DrawChevronLinkMorph(
         DrawingContext context,
         double linkAmount)
@@ -445,12 +704,12 @@ internal sealed class CursorSurface : FrameworkElement
         {
             var amount = index / (double)samples;
             var chevronPoint = amount <= 0.5
-                ? Lerp(Offset(6, 16), Offset(1, 1), amount * 2)
-                : Lerp(Offset(1, 1), Offset(14, 10), (amount - 0.5) * 2);
+                ? Lerp(DeformTipPoint(Offset(6, 16)), DeformTipPoint(Offset(1, 1)), amount * 2)
+                : Lerp(DeformTipPoint(Offset(1, 1)), DeformTipPoint(Offset(14, 10)), (amount - 0.5) * 2);
             var angle = (start + sweep * amount) * Math.PI / 180;
-            var arcPoint = Offset(
+            var arcPoint = DeformRadialPoint(Offset(
                 Math.Cos(angle) * 8,
-                Math.Sin(angle) * 8);
+                Math.Sin(angle) * 8));
             points[index] = Lerp(
                 chevronPoint,
                 arcPoint,
@@ -461,9 +720,7 @@ internal sealed class CursorSurface : FrameworkElement
             points,
             isFilled: false,
             isClosed: false);
-        DrawGlow(context, geometry);
-        context.DrawGeometry(null, _outlinePen, geometry);
-        context.DrawGeometry(null, _accentPen, geometry);
+        DrawLayeredStrokeGeometry(context, geometry);
     }
 
     private void DrawFilledArrowLinkMorph(
@@ -478,11 +735,11 @@ internal sealed class CursorSurface : FrameworkElement
         for (var index = 0; index < samples; index++)
         {
             var amount = index / (double)samples;
-            var arrowPoint = SamplePolygon(arrowPoints, amount);
+            var arrowPoint = DeformTipPoint(SamplePolygon(arrowPoints, amount));
             var angle = startAngle + amount * Math.PI * 2;
-            var circlePoint = Offset(
+            var circlePoint = DeformRadialPoint(Offset(
                 Math.Cos(angle) * 8,
-                Math.Sin(angle) * 8);
+                Math.Sin(angle) * 8));
             outlinePoints[index] = Lerp(
                 arrowPoint,
                 circlePoint,
@@ -524,6 +781,88 @@ internal sealed class CursorSurface : FrameworkElement
             linkPen.Freeze();
             context.DrawGeometry(null, linkPen, outline);
         }
+    }
+
+    private void DrawLinkTextMorph(
+        DrawingContext context,
+        double textAmount)
+    {
+        var amount = SmoothStep(textAmount);
+        if (_settings.LinkStyle == LinkCursorStyle.Hand)
+        {
+            // 手型连续收拢为带微衬线的垂直工字梁：食指竖直拉长、其余部分向中心轴收敛。
+            var handPoints = BuildHandContourPoints(0, 0, 0);
+            var beamSpine = new[]
+            {
+                Offset(0, -11),
+                Offset(0, 11)
+            };
+            const int samples = 36;
+            var morphPoints = new Point[samples];
+            for (var index = 0; index < samples; index++)
+            {
+                var t = index / (double)samples;
+                var fromPoint = SamplePolygon(handPoints, t);
+                var toPoint = t <= 0.5
+                    ? Lerp(beamSpine[0], beamSpine[1], t * 2)
+                    : Lerp(beamSpine[1], beamSpine[0], (t - 0.5) * 2);
+                morphPoints[index] = Lerp(fromPoint, toPoint, amount);
+            }
+
+            if (amount < 0.72)
+            {
+                var handGeom = CreatePolylineGeometry(morphPoints, isFilled: true, isClosed: true);
+                DrawGlow(context, handGeom);
+                context.DrawGeometry(null, _outlinePen, handGeom);
+                var fillOpacity = 1 - SmoothStep(Math.Clamp(amount / 0.72, 0, 1));
+                if (fillOpacity > 0.01)
+                {
+                    context.PushOpacity(fillOpacity);
+                    context.DrawGeometry(_accentBrush, null, handGeom);
+                    context.Pop();
+                }
+            }
+
+            var lineOpacity = SmoothStep(Math.Clamp((amount - 0.35) / 0.65, 0, 1));
+            if (lineOpacity > 0.01)
+            {
+                var serifWidth = 2.4 * SmoothStep(Math.Clamp((amount - 0.55) / 0.45, 0, 1));
+                var topY = Lerp(0, -11, amount);
+                var bottomY = Lerp(20, 11, amount);
+                var beamGeom = CreateTextGeometry(topY, bottomY, serifWidth);
+                context.PushOpacity(lineOpacity);
+                DrawLayeredStrokeGeometry(context, beamGeom);
+                context.Pop();
+            }
+            return;
+        }
+
+        var rx = Lerp(8, 0, amount);
+        var ry = Lerp(8, 11, amount);
+        var serifHalfWidth = 2.4 * SmoothStep(Math.Clamp((amount - 0.55) / 0.45, 0, 1));
+        var geometry = new StreamGeometry();
+        using (var shape = geometry.Open())
+        {
+            if (rx > 0.4)
+            {
+                AppendStretchedEllipseFigure(shape, rx, ry);
+            }
+            else
+            {
+                shape.BeginFigure(Offset(0, -ry), false, false);
+                shape.LineTo(Offset(0, ry), true, false);
+            }
+
+            if (serifHalfWidth > 0.01)
+            {
+                shape.BeginFigure(Offset(-serifHalfWidth, -ry), false, false);
+                shape.LineTo(Offset(serifHalfWidth, -ry), true, false);
+                shape.BeginFigure(Offset(-serifHalfWidth, ry), false, false);
+                shape.LineTo(Offset(serifHalfWidth, ry), true, false);
+            }
+        }
+        geometry.Freeze();
+        DrawLayeredStrokeGeometry(context, geometry);
     }
 
     private static Point SamplePolygon(
@@ -630,7 +969,15 @@ internal sealed class CursorSurface : FrameworkElement
         DrawingContext context,
         double crosshairAmount)
     {
-        DrawRing(context, 4);
+        var geometry = new StreamGeometry();
+        using (var shape = geometry.Open())
+        {
+            AppendStretchedEllipseFigure(shape, 4, 4);
+            AppendCrosshairArms(shape, crosshairAmount);
+        }
+        geometry.Freeze();
+        DrawLayeredStrokeGeometry(context, geometry);
+
         if (crosshairAmount < 0.999)
         {
             context.PushOpacity(1 - crosshairAmount);
@@ -642,7 +989,6 @@ internal sealed class CursorSurface : FrameworkElement
                 4);
             context.Pop();
         }
-        DrawCrosshairArms(context, crosshairAmount);
     }
 
     private void DrawDotForbiddenMorph(
@@ -650,7 +996,15 @@ internal sealed class CursorSurface : FrameworkElement
         double forbiddenAmount)
     {
         var radius = Lerp(4, 9, forbiddenAmount);
-        DrawRing(context, radius);
+        var geometry = new StreamGeometry();
+        using (var shape = geometry.Open())
+        {
+            AppendStretchedEllipseFigure(shape, radius, radius);
+            AppendForbiddenSlash(shape, radius, forbiddenAmount);
+        }
+        geometry.Freeze();
+        DrawLayeredStrokeGeometry(context, geometry);
+
         if (forbiddenAmount < 0.999)
         {
             context.PushOpacity(1 - forbiddenAmount);
@@ -662,32 +1016,99 @@ internal sealed class CursorSurface : FrameworkElement
                 radius);
             context.Pop();
         }
-        DrawForbiddenSlash(context, forbiddenAmount);
     }
 
     private void DrawLinkCrosshairMorph(
         DrawingContext context,
         double crosshairAmount)
     {
-        DrawRing(context, Lerp(8, 4, crosshairAmount));
-        DrawCrosshairArms(context, crosshairAmount);
+        if (_settings.LinkStyle == LinkCursorStyle.Hand)
+        {
+            DrawHandRadialMorph(context, crosshairAmount, CursorState.Crosshair);
+            return;
+        }
+
+        var radius = Lerp(8, 4, crosshairAmount);
+        var geometry = new StreamGeometry();
+        using (var shape = geometry.Open())
+        {
+            AppendStretchedEllipseFigure(shape, radius, radius);
+            AppendCrosshairArms(shape, crosshairAmount);
+        }
+        geometry.Freeze();
+        DrawLayeredStrokeGeometry(context, geometry);
     }
 
     private void DrawLinkForbiddenMorph(
         DrawingContext context,
         double forbiddenAmount)
     {
-        DrawRing(context, Lerp(8, 9, forbiddenAmount));
-        DrawForbiddenSlash(context, forbiddenAmount);
+        if (_settings.LinkStyle == LinkCursorStyle.Hand)
+        {
+            DrawHandRadialMorph(context, forbiddenAmount, CursorState.Forbidden);
+            return;
+        }
+
+        var radius = Lerp(8, 9, forbiddenAmount);
+        var geometry = new StreamGeometry();
+        using (var shape = geometry.Open())
+        {
+            AppendStretchedEllipseFigure(shape, radius, radius);
+            AppendForbiddenSlash(shape, radius, forbiddenAmount);
+        }
+        geometry.Freeze();
+        DrawLayeredStrokeGeometry(context, geometry);
+    }
+
+    private void DrawHandRadialMorph(
+        DrawingContext context,
+        double radialAmount,
+        CursorState radialState)
+    {
+        if (radialAmount < 0.5)
+        {
+            var contraction = SmoothStep(radialAmount * 2);
+            context.PushTransform(new ScaleTransform(
+                Lerp(1, 0.14, contraction),
+                Lerp(1, 0.14, contraction),
+                _position.X,
+                _position.Y));
+            DrawHand(context);
+            context.Pop();
+            return;
+        }
+
+        var expansion = SmoothStep((radialAmount - 0.5) * 2);
+        context.PushTransform(new ScaleTransform(
+            Lerp(0.14, 1, expansion),
+            Lerp(0.14, 1, expansion),
+            _position.X,
+            _position.Y));
+        if (radialState == CursorState.Crosshair)
+        {
+            DrawCrosshair(context);
+        }
+        else
+        {
+            DrawForbidden(context);
+        }
+        context.Pop();
     }
 
     private void DrawCrosshairForbiddenMorph(
         DrawingContext context,
         double forbiddenAmount)
     {
-        DrawRing(context, Lerp(4, 9, forbiddenAmount));
-        DrawCrosshairArms(context, 1 - forbiddenAmount);
-        DrawForbiddenSlash(context, forbiddenAmount);
+        var radius = Lerp(4, 9, forbiddenAmount);
+        var geometry = new StreamGeometry();
+        using (var shape = geometry.Open())
+        {
+            AppendStretchedEllipseFigure(shape, radius, radius);
+            AppendCrosshairArms(shape, 1 - forbiddenAmount);
+            AppendForbiddenSlash(shape, radius, forbiddenAmount);
+        }
+        geometry.Freeze();
+        DrawLayeredStrokeGeometry(context, geometry);
     }
 
     private void DrawArrowAppStartingMorph(
@@ -703,10 +1124,31 @@ internal sealed class CursorSurface : FrameworkElement
         context.PushOpacity(appStartingAmount);
         DrawSpinningLine(
             context,
-            Offset(17, -4),
-            innerRadius: Lerp(1.5, 1.5, appStartingAmount),
+            DeformTipPoint(Offset(17, -4)),
+            innerRadius: 1.5,
             outerRadius: Lerp(1.8, 7, appStartingAmount),
             phaseDegrees: 35);
+        context.Pop();
+    }
+
+    private void DrawArrowHelpMorph(
+        DrawingContext context,
+        double helpAmount)
+    {
+        DrawBaseStyle(context);
+        if (helpAmount <= 0.001)
+        {
+            return;
+        }
+
+        context.PushOpacity(helpAmount);
+        context.PushTransform(new ScaleTransform(
+            helpAmount,
+            helpAmount,
+            _position.X + 17,
+            _position.Y - 4));
+        DrawHelpBadge(context);
+        context.Pop();
         context.Pop();
     }
 
@@ -727,52 +1169,70 @@ internal sealed class CursorSurface : FrameworkElement
 
         DrawSpinningLine(
             context,
-            Lerp(_position, Offset(17, -4), appStartingAmount),
+            Lerp(_position, DeformTipPoint(Offset(17, -4)), appStartingAmount),
             innerRadius: Lerp(2, 1.5, appStartingAmount),
             outerRadius: Lerp(11, 7, appStartingAmount),
             phaseDegrees: Lerp(0, 35, appStartingAmount));
     }
 
-    private void DrawRing(DrawingContext context, double radius)
+    private void AppendStretchedEllipseFigure(
+        StreamGeometryContext shape,
+        double radiusX,
+        double radiusY)
     {
-        DrawEllipseGlow(context, radius, radius);
-        context.DrawEllipse(
-            null,
-            _outlinePen,
-            _position,
-            radius,
-            radius);
-        context.DrawEllipse(
-            null,
-            _accentPen,
-            _position,
-            radius,
-            radius);
+        const int segments = 36;
+        var first = DeformRadialPoint(Offset(radiusX, 0));
+        shape.BeginFigure(first, isFilled: false, isClosed: true);
+        for (var index = 1; index < segments; index++)
+        {
+            var angle = index * (Math.PI * 2 / segments);
+            var raw = Offset(
+                Math.Cos(angle) * radiusX,
+                Math.Sin(angle) * radiusY);
+            shape.LineTo(DeformRadialPoint(raw), true, false);
+        }
     }
 
-    private void DrawCrosshairArms(
-        DrawingContext context,
+    private void AppendCrosshairArms(
+        StreamGeometryContext shape,
         double amount)
     {
-        var outer = Lerp(4, 10, amount);
-        DrawLine(context, Offset(-outer, 0), Offset(-4, 0));
-        DrawLine(context, Offset(4, 0), Offset(outer, 0));
-        DrawLine(context, Offset(0, -outer), Offset(0, -4));
-        DrawLine(context, Offset(0, 4), Offset(0, outer));
+        if (amount <= 0.005)
+        {
+            return;
+        }
+
+        var inner = Math.Max(3.2, 4 - _leftPressAmount * 0.8);
+        var outer = Lerp(inner, 10 + _rightPressAmount * 1.2, amount);
+        AppendRadialLine(shape, Offset(-outer, 0), Offset(-inner, 0));
+        AppendRadialLine(shape, Offset(inner, 0), Offset(outer, 0));
+        AppendRadialLine(shape, Offset(0, -outer), Offset(0, -inner));
+        AppendRadialLine(shape, Offset(0, inner), Offset(0, outer));
     }
 
-    private void DrawForbiddenSlash(
-        DrawingContext context,
+    private void AppendForbiddenSlash(
+        StreamGeometryContext shape,
+        double ringRadius,
         double amount)
     {
-        var extent = 6 * amount;
+        // 斜杠满幅端点精确落在圆环中心线上，与圆环共用一次外描边形成整体轮廓。
+        var extent = ringRadius * Sqrt2Over2 * amount;
         if (extent > 0.01)
         {
-            DrawLine(
-                context,
+            AppendRadialLine(
+                shape,
                 Offset(-extent, -extent),
                 Offset(extent, extent));
         }
+    }
+
+    private void AppendRadialLine(
+        StreamGeometryContext shape,
+        Point from,
+        Point to)
+    {
+        shape.BeginFigure(DeformRadialPoint(from), isFilled: false, isClosed: false);
+        shape.LineTo(DeformRadialPoint(to), isStroked: true, isSmoothJoin: false);
     }
 
     private static bool IsArrowState(CursorState state) =>
@@ -855,6 +1315,9 @@ internal sealed class CursorSurface : FrameworkElement
                 break;
             case CursorState.AppStarting:
                 DrawAppStarting(context);
+                break;
+            case CursorState.Help:
+                DrawHelp(context);
                 break;
             case CursorState.Forbidden:
                 DrawForbidden(context);
@@ -952,8 +1415,13 @@ internal sealed class CursorSurface : FrameworkElement
         var pressVisibility = 1 - _stateFoldAmount;
         var leftPress = _leftPressAmount * pressVisibility;
         var rightPress = _rightPressAmount * pressVisibility;
-        leftOuter = Lerp(leftOuter, alignedTip, leftPress * 0.3);
-        rightOuter = Lerp(rightOuter, alignedTip, rightPress * 0.3);
+        var middlePress = _middlePressAmount * pressVisibility;
+        leftOuter = Lerp(leftOuter, alignedTip, leftPress * 0.3 + middlePress * 0.18);
+        rightOuter = Lerp(rightOuter, alignedTip, rightPress * 0.3 + middlePress * 0.18);
+
+        alignedTip = DeformTipPoint(alignedTip);
+        leftOuter = DeformTipPoint(leftOuter);
+        rightOuter = DeformTipPoint(rightOuter);
 
         var geometry = new StreamGeometry();
         using (var shape = geometry.Open())
@@ -963,12 +1431,7 @@ internal sealed class CursorSurface : FrameworkElement
             shape.LineTo(rightOuter, true, false);
         }
         geometry.Freeze();
-        if (_glowPen is not null)
-        {
-            context.DrawGeometry(null, _glowPen, geometry);
-        }
-        context.DrawGeometry(null, _outlinePen, geometry);
-        context.DrawGeometry(null, _accentPen, geometry);
+        DrawLayeredStrokeGeometry(context, geometry);
 
         if (leftPress > 0.01)
         {
@@ -988,6 +1451,12 @@ internal sealed class CursorSurface : FrameworkElement
                 rightOuter);
             context.Pop();
         }
+        if (middlePress > 0.01)
+        {
+            context.PushOpacity(middlePress * 0.85);
+            context.DrawGeometry(null, _middlePressPen, geometry);
+            context.Pop();
+        }
     }
 
     private void DrawCutArrow(DrawingContext context)
@@ -996,52 +1465,61 @@ internal sealed class CursorSurface : FrameworkElement
         var pressVisibility = 1 - morph;
         var compression = _leftPressAmount * pressVisibility;
         var rightPress = _rightPressAmount * pressVisibility;
+        var middlePress = _middlePressAmount * pressVisibility;
+
         Point PressedOffset(double x, double y)
         {
-            const double centerX = 8;
-            const double centerY = 10;
-            var pressScale = 1 - compression * 0.12;
+            const double anchorX = 1;
+            const double anchorY = 1;
+            var pressScale = 1 - compression * 0.13 - middlePress * 0.08;
             return Offset(
-                centerX + (x - centerX) * pressScale,
-                centerY + (y - centerY) * pressScale
-                + compression * 0.8);
-        }
-        var points = new[]
-        {
-            Lerp(PressedOffset(1, 1), Offset(-0.8, -11), morph),
-            Lerp(
-                PressedOffset(5, 18),
-                Offset(-0.8, 11),
-                morph),
-            Lerp(
-                PressedOffset(9 + rightPress * 1.5, 11),
-                Offset(0.8, 11),
-                morph),
-            Lerp(
-                PressedOffset(17, 10 + rightPress * 1.5),
-                Offset(0.8, -11),
-                morph)
-        };
-        var geometry = new StreamGeometry();
-        using (var shape = geometry.Open())
-        {
-            shape.BeginFigure(points[0], true, true);
-            for (var index = 1; index < points.Length; index++)
-            {
-                shape.LineTo(points[index], true, false);
-            }
+                anchorX + (x - anchorX) * pressScale,
+                anchorY + (y - anchorY) * pressScale);
         }
 
-        geometry.Freeze();
+        var points = new[]
+        {
+            DeformTipPoint(Lerp(PressedOffset(1, 1), Offset(-0.8, -11), morph)),
+            DeformTipPoint(Lerp(
+                PressedOffset(5, 18),
+                Offset(-0.8, 11),
+                morph)),
+            DeformTipPoint(Lerp(
+                PressedOffset(9 + rightPress * 1.4, 11),
+                Offset(0.8, 11),
+                morph)),
+            DeformTipPoint(Lerp(
+                PressedOffset(17, 10 + rightPress * 1.4),
+                Offset(0.8, -11),
+                morph))
+        };
+        var geometry = CreatePolylineGeometry(points, isFilled: true, isClosed: true);
         DrawGlow(context, geometry);
         context.DrawGeometry(null, _outlinePen, geometry);
         context.DrawGeometry(_accentBrush, null, geometry);
-        if (_rightPressAmount * pressVisibility > 0.01)
+        if (compression > 0.01)
         {
-            context.PushOpacity(
-                rightPress * 0.9);
+            context.PushOpacity(compression * 0.45);
+            context.DrawGeometry(
+                _leftPressGradientBrush,
+                null,
+                geometry);
+            context.Pop();
+        }
+        if (rightPress > 0.01)
+        {
+            context.PushOpacity(rightPress * 0.9);
             context.DrawGeometry(
                 _rightPressGradientBrush,
+                null,
+                geometry);
+            context.Pop();
+        }
+        if (middlePress > 0.01)
+        {
+            context.PushOpacity(middlePress * 0.75);
+            context.DrawGeometry(
+                _middlePressBrush,
                 null,
                 geometry);
             context.Pop();
@@ -1050,32 +1528,33 @@ internal sealed class CursorSurface : FrameworkElement
 
     private void DrawDot(DrawingContext context)
     {
-        if (_glowPen is not null)
-        {
-            context.DrawEllipse(null, _glowPen, _position, 5, 5);
-        }
-
         var radius =
-            4 - _leftPressAmount * 1.25 + _rightPressAmount * 0.75;
+            4 - _leftPressAmount * 1.15 + _rightPressAmount * 0.75 - _middlePressAmount * 0.7;
         var morph = SmoothStep(_stateFoldAmount);
-        var radiusX = Lerp(radius, 0.8, morph);
-        var radiusY = Lerp(radius, 11, morph);
-        context.DrawEllipse(
-            _accentBrush,
-            _outlinePen,
-            _position,
-            radiusX,
-            radiusY);
+        var radiusX = Lerp(Math.Max(2.2, radius), 0.8, morph);
+        var radiusY = Lerp(Math.Max(2.2, radius), 11, morph);
+        var geometry = CreateStretchedEllipseGeometry(radiusX, radiusY);
+
+        DrawGlow(context, geometry);
+        context.DrawGeometry(_accentBrush, _outlinePen, geometry);
         if (_rightPressAmount * (1 - morph) > 0.01)
         {
             context.PushOpacity(
                 _rightPressAmount * (1 - morph) * 0.9);
-            context.DrawEllipse(
+            context.DrawGeometry(
                 _rightPressGradientBrush,
                 null,
-                _position,
-                radiusX,
-                radiusY);
+                geometry);
+            context.Pop();
+        }
+        if (_middlePressAmount * (1 - morph) > 0.01)
+        {
+            context.PushOpacity(
+                _middlePressAmount * (1 - morph) * 0.75);
+            context.DrawGeometry(
+                _middlePressBrush,
+                null,
+                geometry);
             context.Pop();
         }
     }
@@ -1085,46 +1564,37 @@ internal sealed class CursorSurface : FrameworkElement
         var morph = SmoothStep(_stateFoldAmount);
         var pressVisibility = 1 - morph;
         var compression = _leftPressAmount * pressVisibility;
+        var middlePress = _middlePressAmount * pressVisibility;
         Point PressedOffset(double x, double y)
         {
-            const double centerX = 8;
-            const double centerY = 11;
-            var pressScale = 1 - compression * 0.08;
+            const double anchorX = 0;
+            const double anchorY = 0;
+            var pressScale = 1 - compression * 0.11 - middlePress * 0.08;
             return Offset(
-                centerX + (x - centerX) * pressScale,
-                centerY + (y - centerY) * pressScale
-                + compression * 1.2);
+                anchorX + (x - anchorX) * pressScale,
+                anchorY + (y - anchorY) * pressScale);
         }
         var points = new[]
         {
-            Lerp(PressedOffset(0, 0), Offset(-0.8, -11), morph),
-            Lerp(
+            DeformTipPoint(Lerp(PressedOffset(0, 0), Offset(-0.8, -11), morph)),
+            DeformTipPoint(Lerp(
                 PressedOffset(0.5, 20),
                 Offset(-0.8, 11),
-                morph),
-            Lerp(PressedOffset(5, 15), Offset(-0.3, 11), morph),
-            Lerp(PressedOffset(8, 22), Offset(0, 11), morph),
-            Lerp(PressedOffset(12, 20), Offset(0.8, 11), morph),
-            Lerp(PressedOffset(9, 13), Offset(0.8, -11), morph),
-            Lerp(PressedOffset(17, 13), Offset(0.3, -11), morph)
+                morph)),
+            DeformTipPoint(Lerp(PressedOffset(5, 15), Offset(-0.3, 11), morph)),
+            DeformTipPoint(Lerp(PressedOffset(8, 22), Offset(0, 11), morph)),
+            DeformTipPoint(Lerp(PressedOffset(12, 20), Offset(0.8, 11), morph)),
+            DeformTipPoint(Lerp(PressedOffset(9, 13), Offset(0.8, -11), morph)),
+            DeformTipPoint(Lerp(PressedOffset(17, 13), Offset(0.3, -11), morph))
         };
 
-        var geometry = new StreamGeometry();
-        using (var shape = geometry.Open())
-        {
-            shape.BeginFigure(points[0], true, true);
-            for (var index = 1; index < points.Length; index++)
-            {
-                shape.LineTo(points[index], true, false);
-            }
-        }
-
-        geometry.Freeze();
+        var geometry = CreatePolylineGeometry(points, isFilled: true, isClosed: true);
+        DrawGlow(context, geometry);
         context.DrawGeometry(null, _outlinePen, geometry);
         context.DrawGeometry(_accentBrush, null, geometry);
         if (compression > 0.01)
         {
-            context.PushOpacity(compression * 0.42);
+            context.PushOpacity(compression * 0.45);
             context.DrawGeometry(
                 _leftPressGradientBrush,
                 null,
@@ -1141,29 +1611,226 @@ internal sealed class CursorSurface : FrameworkElement
                 geometry);
             context.Pop();
         }
+        if (middlePress > 0.01)
+        {
+            context.PushOpacity(middlePress * 0.75);
+            context.DrawGeometry(
+                _middlePressBrush,
+                null,
+                geometry);
+            context.Pop();
+        }
+    }
+
+    private StreamGeometry CreateStretchedEllipseGeometry(
+        double radiusX,
+        double radiusY)
+    {
+        const int segments = 36;
+        var points = new Point[segments];
+        for (var index = 0; index < segments; index++)
+        {
+            var angle = index * (Math.PI * 2 / segments);
+            var raw = Offset(
+                Math.Cos(angle) * radiusX,
+                Math.Sin(angle) * radiusY);
+            points[index] = DeformRadialPoint(raw);
+        }
+
+        return CreatePolylineGeometry(points, isFilled: true, isClosed: true);
     }
 
     private void DrawLink(DrawingContext context)
     {
-        DrawEllipseGlow(context, 8, 8);
-        context.DrawEllipse(null, _outlinePen, _position, 8, 8);
-        context.DrawEllipse(null, _accentPen, _position, 8, 8);
+        if (_settings.LinkStyle == LinkCursorStyle.Hand)
+        {
+            DrawHand(context);
+            return;
+        }
+
+        // 极简圆环：左键按下外环克制收紧且圆心浮现微核点，松开伴随柔和回弹。
+        var radius = Math.Max(5.8, 8.0 - _leftPressAmount * 1.45 - _middlePressAmount * 1.0 + _rightPressAmount * 0.5);
+        var geometry = new StreamGeometry();
+        using (var shape = geometry.Open())
+        {
+            AppendStretchedEllipseFigure(shape, radius, radius);
+        }
+        geometry.Freeze();
+
+        DrawLayeredStrokeGeometry(context, geometry);
+
+        if (_rightPressAmount > 0.01)
+        {
+            context.PushOpacity(_rightPressAmount * 0.9);
+            context.DrawGeometry(null, _rightPressGradientPen, geometry);
+            context.Pop();
+        }
+
+        if (_middlePressAmount > 0.01)
+        {
+            context.PushOpacity(_middlePressAmount * 0.85);
+            context.DrawGeometry(null, _middlePressPen, geometry);
+            context.Pop();
+        }
+
+        var coreRadius = Math.Max(_leftPressAmount, _middlePressAmount * 0.85) * 2.1;
+        if (coreRadius > 0.1)
+        {
+            var coreBrush = _middlePressAmount > _leftPressAmount
+                ? _middlePressBrush
+                : _accentBrush;
+            context.DrawEllipse(coreBrush, null, _position, coreRadius, coreRadius);
+        }
+    }
+
+    private void DrawHand(DrawingContext context)
+    {
+        // 食指尖精确锁定在热点 _position：左键按下手掌向指尖压紧、右键微倾并染色、中键居中微缩。
+        var rightTilt = _rightPressAmount * 5.0;
+        var hasRightTilt = rightTilt > 0.05;
+        if (hasRightTilt)
+        {
+            context.PushTransform(new RotateTransform(rightTilt, _position.X, _position.Y));
+        }
+
+        var points = BuildHandContourPoints(_leftPressAmount, _rightPressAmount, _middlePressAmount);
+        var geometry = CreatePolylineGeometry(points, isFilled: true, isClosed: true);
+        DrawGlow(context, geometry);
+        context.DrawGeometry(null, _outlinePen, geometry);
+        context.DrawGeometry(_accentBrush, null, geometry);
+
+        if (_leftPressAmount > 0.01)
+        {
+            context.PushOpacity(_leftPressAmount * 0.45);
+            context.DrawGeometry(_leftPressGradientBrush, null, geometry);
+            context.Pop();
+        }
+        if (_rightPressAmount > 0.01)
+        {
+            context.PushOpacity(_rightPressAmount * 0.9);
+            context.DrawGeometry(_rightPressGradientBrush, null, geometry);
+            context.Pop();
+        }
+        if (_middlePressAmount > 0.01)
+        {
+            context.PushOpacity(_middlePressAmount * 0.78);
+            context.DrawGeometry(_middlePressBrush, null, geometry);
+            context.Pop();
+        }
+
+        if (hasRightTilt)
+        {
+            context.Pop();
+        }
+    }
+
+    private IReadOnlyList<Point> BuildHandContourPoints(
+        double leftPress,
+        double rightPress,
+        double middlePress)
+    {
+        var raw = new Point[HandBaseControlPoints.Length];
+        var palmPressScaleY = 1.0 - leftPress * 0.14 - middlePress * 0.09;
+        var palmPressScaleX = 1.0 - leftPress * 0.07 - middlePress * 0.08 + rightPress * 0.05;
+
+        for (var i = 0; i < HandBaseControlPoints.Length; i++)
+        {
+            var (x, y) = HandBaseControlPoints[i];
+            if (i == 0)
+            {
+                raw[i] = _position;
+                continue;
+            }
+
+            // 拇指（索引 3-5）在右键按压时略张、左键按压时略收。
+            var thumbExtraX = i is >= 3 and <= 5 ? (-rightPress * 0.8 + leftPress * 0.6) : 0;
+            var scaledX = x * palmPressScaleX + thumbExtraX;
+            var scaledY = y * palmPressScaleY;
+            raw[i] = Offset(scaledX, scaledY);
+        }
+
+        // 单轮 Chaikin 圆角平滑（锚点 index 0 固定在食指尖不钝化），呈现流畅圆润的极简手感。
+        var smoothed = new List<Point>(raw.Length * 2);
+        smoothed.Add(DeformTipPoint(raw[0]));
+        for (var i = 1; i < raw.Length; i++)
+        {
+            var current = raw[i];
+            var next = raw[(i + 1) % raw.Length];
+            var prev = raw[i - 1];
+            var q = i == 1 ? Lerp(prev, current, 0.45) : Lerp(prev, current, 0.75);
+            var r = i == raw.Length - 1 ? Lerp(current, next, 0.55) : Lerp(current, next, 0.25);
+            smoothed.Add(DeformTipPoint(q));
+            smoothed.Add(DeformTipPoint(r));
+        }
+
+        return smoothed;
     }
 
     private void DrawText(DrawingContext context)
     {
-        DrawLine(context, Offset(0, -11), Offset(0, 11));
+        // 精致极简工字梁：合并为单个 StreamGeometry 分层描边，彻底消除衬线与竖杆交点处被黑边切割成 3 段的问题。
+        var tiltDegrees = Math.Clamp(_velocity.X / 260.0, -4.2, 4.2);
+        var hasTilt = Math.Abs(tiltDegrees) > 0.15;
+        if (hasTilt)
+        {
+            context.PushTransform(new RotateTransform(
+                tiltDegrees,
+                _position.X,
+                _position.Y));
+        }
+
+        var halfHeight = 11.0 - _leftPressAmount * 1.2;
+        var serifHalfWidth = 2.4 - _leftPressAmount * 0.6;
+        var geometry = CreateTextGeometry(-halfHeight, halfHeight, serifHalfWidth);
+        DrawLayeredStrokeGeometry(
+            context,
+            geometry,
+            leftPressOpacity: _leftPressAmount * 0.65,
+            rightPressOpacity: _rightPressAmount * 0.85);
+
+        if (hasTilt)
+        {
+            context.Pop();
+        }
+    }
+
+    private StreamGeometry CreateTextGeometry(
+        double topY,
+        double bottomY,
+        double serifHalfWidth)
+    {
+        var geometry = new StreamGeometry();
+        using (var shape = geometry.Open())
+        {
+            shape.BeginFigure(Offset(0, topY), false, false);
+            shape.LineTo(Offset(0, bottomY), true, false);
+            if (serifHalfWidth > 0.01)
+            {
+                shape.BeginFigure(Offset(-serifHalfWidth, topY), false, false);
+                shape.LineTo(Offset(serifHalfWidth, topY), true, false);
+                shape.BeginFigure(Offset(-serifHalfWidth, bottomY), false, false);
+                shape.LineTo(Offset(serifHalfWidth, bottomY), true, false);
+            }
+        }
+        geometry.Freeze();
+        return geometry;
     }
 
     private void DrawCrosshair(DrawingContext context)
     {
-        DrawEllipseGlow(context, 4, 4);
-        context.DrawEllipse(null, _outlinePen, _position, 4, 4);
-        context.DrawEllipse(null, _accentPen, _position, 4, 4);
-        DrawLine(context, Offset(-10, 0), Offset(-4, 0));
-        DrawLine(context, Offset(4, 0), Offset(10, 0));
-        DrawLine(context, Offset(0, -10), Offset(0, -4));
-        DrawLine(context, Offset(0, 4), Offset(0, 10));
+        var centerRadius = Math.Max(2.8, 4 - _leftPressAmount * 0.9);
+        var geometry = new StreamGeometry();
+        using (var shape = geometry.Open())
+        {
+            AppendStretchedEllipseFigure(shape, centerRadius, centerRadius);
+            AppendCrosshairArms(shape, 1);
+        }
+        geometry.Freeze();
+        DrawLayeredStrokeGeometry(
+            context,
+            geometry,
+            leftPressOpacity: _leftPressAmount * 0.55,
+            rightPressOpacity: _rightPressAmount * 0.8);
     }
 
     private void DrawWait(DrawingContext context)
@@ -1181,10 +1848,39 @@ internal sealed class CursorSurface : FrameworkElement
         DrawBaseStyle(context);
         DrawSpinningLine(
             context,
-            Offset(17, -4),
+            DeformTipPoint(Offset(17, -4)),
             innerRadius: 1.5,
             outerRadius: 7,
             phaseDegrees: 35);
+    }
+
+    private void DrawHelp(DrawingContext context)
+    {
+        DrawBaseStyle(context);
+        DrawHelpBadge(context);
+    }
+
+    private void DrawHelpBadge(DrawingContext context)
+    {
+        var center = DeformTipPoint(Offset(17, -4));
+        const int arcSamples = 14;
+        var arcPoints = new Point[arcSamples + 2];
+        for (var i = 0; i <= arcSamples; i++)
+        {
+            var angle = (-205 + 245.0 * i / arcSamples) * Math.PI / 180.0;
+            arcPoints[i] = new Point(
+                center.X + Math.Cos(angle) * 3.1,
+                center.Y - 1.5 + Math.Sin(angle) * 3.1);
+        }
+        arcPoints[arcSamples + 1] = new Point(center.X, center.Y + 2.1);
+
+        var arcGeometry = CreatePolylineGeometry(arcPoints, isFilled: false, isClosed: false);
+        DrawLayeredStrokeGeometry(context, arcGeometry);
+
+        var dotCenter = new Point(center.X, center.Y + 4.9);
+        var dotRadius = Math.Max(0.95, _accentPen.Thickness * 0.55);
+        context.DrawEllipse(_outlinePen.Brush, null, dotCenter, dotRadius + 0.85, dotRadius + 0.85);
+        context.DrawEllipse(_accentBrush, null, dotCenter, dotRadius, dotRadius);
     }
 
     private void DrawSpinningLine(
@@ -1202,47 +1898,120 @@ internal sealed class CursorSurface : FrameworkElement
             angle,
             center.X,
             center.Y));
-        DrawLine(
-            context,
-            new Point(center.X, center.Y - halfLength),
-            new Point(center.X, center.Y + halfLength));
+        var geometry = new StreamGeometry();
+        using (var shape = geometry.Open())
+        {
+            shape.BeginFigure(new Point(center.X, center.Y - halfLength), false, false);
+            shape.LineTo(new Point(center.X, center.Y + halfLength), true, false);
+        }
+        geometry.Freeze();
+        DrawLayeredStrokeGeometry(context, geometry);
         context.Pop();
     }
 
     private void DrawForbidden(DrawingContext context)
     {
-        DrawEllipseGlow(context, 9, 9);
-        context.DrawEllipse(null, _outlinePen, _position, 9, 9);
-        context.DrawEllipse(null, _accentPen, _position, 9, 9);
-        DrawLine(context, Offset(-6, -6), Offset(6, 6));
+        // 禁止图标合并进同一个 StreamGeometry 分层描边，消除斜杠两端黑边切入圆环造成的 3 段割裂感。
+        var geometry = new StreamGeometry();
+        using (var shape = geometry.Open())
+        {
+            AppendStretchedEllipseFigure(shape, 9, 9);
+            AppendForbiddenSlash(shape, 9, 1);
+        }
+        geometry.Freeze();
+        DrawLayeredStrokeGeometry(context, geometry);
     }
 
     private void DrawMove(DrawingContext context)
     {
-        DrawResize(context, 0);
-        DrawResize(context, 90);
+        var geometry = new StreamGeometry();
+        using (var shape = geometry.Open())
+        {
+            AppendResizeArrows(shape, 0);
+            AppendResizeArrows(shape, 90);
+        }
+        geometry.Freeze();
+        DrawLayeredStrokeGeometry(
+            context,
+            geometry,
+            leftPressOpacity: _leftPressAmount * 0.75);
     }
 
     private void DrawResize(DrawingContext context, double angle)
     {
-        context.PushTransform(new RotateTransform(angle, _position.X, _position.Y));
-        DrawLine(context, Offset(-10, 0), Offset(10, 0));
-        DrawLine(context, Offset(-10, 0), Offset(-6, -3));
-        DrawLine(context, Offset(-10, 0), Offset(-6, 3));
-        DrawLine(context, Offset(10, 0), Offset(6, -3));
-        DrawLine(context, Offset(10, 0), Offset(6, 3));
-        context.Pop();
+        var geometry = new StreamGeometry();
+        using (var shape = geometry.Open())
+        {
+            AppendResizeArrows(shape, angle);
+        }
+        geometry.Freeze();
+        DrawLayeredStrokeGeometry(
+            context,
+            geometry,
+            leftPressOpacity: _leftPressAmount * 0.75);
     }
 
-    private void DrawLine(DrawingContext context, Point from, Point to)
+    private void AppendResizeArrows(StreamGeometryContext shape, double angleDegrees)
     {
-        if (_glowPen is not null)
+        var tension = _leftPressAmount * 1.6;
+        var extent = 10 + tension;
+        var headBack = 6 + tension;
+        var rad = angleDegrees * Math.PI / 180.0;
+        var cos = Math.Cos(rad);
+        var sin = Math.Sin(rad);
+
+        Point RotateLocal(double x, double y) =>
+            DeformRadialPoint(Offset(x * cos - y * sin, x * sin + y * cos));
+
+        var leftTip = RotateLocal(-extent, 0);
+        var rightTip = RotateLocal(extent, 0);
+
+        shape.BeginFigure(leftTip, false, false);
+        shape.LineTo(rightTip, true, false);
+
+        shape.BeginFigure(RotateLocal(-headBack, -3), false, false);
+        shape.LineTo(leftTip, true, false);
+        shape.LineTo(RotateLocal(-headBack, 3), true, false);
+
+        shape.BeginFigure(RotateLocal(headBack, -3), false, false);
+        shape.LineTo(rightTip, true, false);
+        shape.LineTo(RotateLocal(headBack, 3), true, false);
+    }
+
+    private void DrawLayeredStrokeGeometry(
+        DrawingContext context,
+        Geometry geometry,
+        double leftPressOpacity = 0,
+        double rightPressOpacity = 0)
+    {
+        DrawGlow(context, geometry);
+        context.DrawGeometry(null, _outlinePen, geometry);
+
+        if (_accent.A < 255)
         {
-            context.DrawLine(_glowPen, from, to);
+            // 若主色含半透明通道，先在独立不透明度层绘制不透明内芯，避免连接交点颜色变深。
+            context.PushOpacity(_accent.A / 255.0);
+            context.DrawGeometry(null, _opaqueAccentPen, geometry);
+            context.Pop();
+        }
+        else
+        {
+            context.DrawGeometry(null, _accentPen, geometry);
         }
 
-        context.DrawLine(_outlinePen, from, to);
-        context.DrawLine(_accentPen, from, to);
+        if (leftPressOpacity > 0.01)
+        {
+            context.PushOpacity(leftPressOpacity);
+            context.DrawGeometry(null, _leftPressGradientPen, geometry);
+            context.Pop();
+        }
+
+        if (rightPressOpacity > 0.01)
+        {
+            context.PushOpacity(rightPressOpacity);
+            context.DrawGeometry(null, _rightPressGradientPen, geometry);
+            context.Pop();
+        }
     }
 
     private void DrawGlow(DrawingContext context, Geometry geometry)
@@ -1253,59 +2022,34 @@ internal sealed class CursorSurface : FrameworkElement
         }
     }
 
-    private void DrawEllipseGlow(
-        DrawingContext context,
-        double radiusX,
-        double radiusY)
+    private Point DeformTipPoint(Point point)
     {
-        if (_glowPen is not null)
+        if (_activeDragOffset.LengthSquared() < 0.000001f)
         {
-            context.DrawEllipse(
-                null,
-                _glowPen,
-                _position,
-                radiusX,
-                radiusY);
+            return point;
         }
+
+        var deformed = VisualInertia.ApplyAnchoredDrag(
+            new Vector2((float)point.X, (float)point.Y),
+            new Vector2((float)_position.X, (float)_position.Y),
+            _activeDragOffset);
+        return new Point(deformed.X, deformed.Y);
     }
 
-    private Transform CreateAnchoredInertiaTransform()
+    private Point DeformRadialPoint(Point point)
     {
-        var drag = VisualInertia.ResolveAnchoredDrag(
-            _inertiaAmount,
-            _settings.VelocityStretchStrength);
-        if (drag.LengthSquared() < 0.000001f)
+        if (_settings.VelocityStretchStrength <= 0.001 ||
+            _inertiaAmount.LengthSquared() < 0.000001f)
         {
-            return Transform.Identity;
+            return point;
         }
 
-        // A rank-one signed drag matrix moves geometry farther from the
-        // hotspot more strongly while mapping the hotspot to itself exactly.
-        // Unlike axis scaling, opposite cursor directions produce opposite
-        // visual displacement.
-        const double inverseLeverLength = 1.0 / 22.0;
-        var bodyX = 1 / Math.Sqrt(2);
-        var bodyY = bodyX;
-        var m11 = 1 + drag.X * bodyX * inverseLeverLength;
-        var m21 = drag.X * bodyY * inverseLeverLength;
-        var m12 = drag.Y * bodyX * inverseLeverLength;
-        var m22 = 1 + drag.Y * bodyY * inverseLeverLength;
-        var offsetX =
-            _position.X
-            - _position.X * m11
-            - _position.Y * m21;
-        var offsetY =
-            _position.Y
-            - _position.X * m12
-            - _position.Y * m22;
-        var matrix = new Matrix(
-            m11,
-            m12,
-            m21,
-            m22,
-            offsetX,
-            offsetY);
-        return new MatrixTransform(matrix);
+        var deformed = VisualInertia.ApplyRadialStretch(
+            new Vector2((float)point.X, (float)point.Y),
+            new Vector2((float)_position.X, (float)_position.Y),
+            _inertiaAmount,
+            _settings.VelocityStretchStrength);
+        return new Point(deformed.X, deformed.Y);
     }
 
     private void DrawDiagnostics(DrawingContext context)
@@ -1317,7 +2061,7 @@ internal sealed class CursorSurface : FrameworkElement
             text,
             CultureInfo.InvariantCulture,
             System.Windows.FlowDirection.LeftToRight,
-            new Typeface("Segoe UI"),
+            DiagnosticTypeface,
             12,
             _diagnosticTextBrush,
             VisualTreeHelper.GetDpi(this).PixelsPerDip);
@@ -1338,14 +2082,27 @@ internal sealed class CursorSurface : FrameworkElement
     private void BuildResources()
     {
         _accentBrush = Freeze(new SolidColorBrush(_accent));
+        _opaqueAccentBrush = Freeze(new SolidColorBrush(
+            Color.FromRgb(_accent.R, _accent.G, _accent.B)));
         _leftPressGradientBrush = Freeze(CreatePressGradient(
             new Point(0, 1),
             new Point(1, 0)));
         _rightPressGradientBrush = Freeze(CreatePressGradient(
             new Point(0, 0),
             new Point(1, 1)));
+        _middlePressBrush = Freeze(new SolidColorBrush(
+            BlendColor(_accent, _rightClick, 0.5)));
+
         _accentPen = Freeze(new Pen(
             _accentBrush,
+            _settings.StrokeWidth)
+        {
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round,
+            LineJoin = PenLineJoin.Round
+        });
+        _opaqueAccentPen = Freeze(new Pen(
+            _opaqueAccentBrush,
             _settings.StrokeWidth)
         {
             StartLineCap = PenLineCap.Round,
@@ -1362,6 +2119,14 @@ internal sealed class CursorSurface : FrameworkElement
         });
         _rightPressGradientPen = Freeze(new Pen(
             _rightPressGradientBrush,
+            _settings.StrokeWidth)
+        {
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round,
+            LineJoin = PenLineJoin.Round
+        });
+        _middlePressPen = Freeze(new Pen(
+            _middlePressBrush,
             _settings.StrokeWidth)
         {
             StartLineCap = PenLineCap.Round,
@@ -1405,7 +2170,6 @@ internal sealed class CursorSurface : FrameworkElement
             Color.FromArgb(235, 245, 248, 250)));
         _diagnosticBackgroundBrush = Freeze(new SolidColorBrush(
             Color.FromArgb(205, 15, 20, 26)));
-
     }
 
     private LinearGradientBrush CreatePressGradient(
@@ -1459,5 +2223,4 @@ internal sealed class CursorSurface : FrameworkElement
         freezable.Freeze();
         return freezable;
     }
-
 }

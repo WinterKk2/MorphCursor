@@ -6,7 +6,8 @@ var tests = new (string Name, Action Run)[]
     ("Settings are clamped", SettingsAreClamped),
     ("Invalid color uses fallback", InvalidColorUsesFallback),
     ("Link style defaults to circle", LinkStyleDefaultsToCircle),
-    ("Legacy hand themes normalize to circle", LegacyHandNormalizesToCircle),
+    ("Hand link style is preserved", HandLinkStyleIsPreserved),
+    ("Preset profiles remember link style", PresetProfilesRememberLinkStyle),
     ("Shell fallback is enabled by default", ShellFallbackIsEnabledByDefault),
     ("Auto start is opt-in", AutoStartIsOptIn),
     ("Native cursor hiding is enabled by default", NativeCursorHidingIsEnabledByDefault),
@@ -16,8 +17,17 @@ var tests = new (string Name, Action Run)[]
     ("Preset profiles survive JSON round-trip", PresetProfilesRoundTrip),
     ("Preset reset preserves global behavior", PresetResetPreservesGlobals),
     ("Taskbar classifier covers preview surfaces", TaskbarClassifierCoversPreviews),
+    ("Task switcher surfaces use native fallback", TaskSwitcherSurfacesUseFallback),
     ("Quick Settings surfaces use native fallback", QuickSettingsSurfacesUseFallback),
+    ("Win+S search uses the native fallback", SearchPanelUsesFallback),
+    ("Win+S fallback respects user settings and exit", SearchPanelFallbackTransitions),
+    ("Only search-hosted WebViews get the search fallback", SearchHostedChildUsesFallback),
     ("Stacked Start context menu uses native fallback", StackedStartContextMenuUsesFallback),
+    ("Start menu children use their real shell host", StartMenuChildrenUseFallback),
+    ("Explorer popup classification follows the current menu stack", ExplorerPopupStackTransitions),
+    ("WinX host identity stays scoped to the popup", PopupHostIdentity),
+    ("WinX XAML menu uses fallback above Start even if both are unlisted", XamlWinXStack),
+    ("WinX XAML fallback excludes other apps", OtherXamlPopupsStayAnimated),
     ("Open With surfaces use native fallback", OpenWithSurfacesUseFallback),
     ("Custom cursors yield to native visuals", CustomCursorsYieldToNativeVisuals),
     ("Every known cursor state yields to Shell fallback", EveryCursorStateYieldsToShellFallback),
@@ -31,6 +41,7 @@ var tests = new (string Name, Action Run)[]
     ("Anchored drag follows four directions", AnchoredDragFollowsFourDirections),
     ("Anchored drag keeps hotspot fixed", AnchoredDragKeepsHotspotFixed),
     ("Anchored drag remains restrained", AnchoredDragRemainsRestrained),
+    ("Expanded inertia range exceeds legacy maximum", ExpandedInertiaRangeExceedsLegacyMaximum),
     ("Anchored drag rebounds after stopping", AnchoredDragReboundsAfterStop),
     ("Visual inertia returns to rest", VisualInertiaReturnsToRest),
     ("Visual inertia survives long frames", VisualInertiaSurvivesLongFrames),
@@ -41,7 +52,22 @@ var tests = new (string Name, Action Run)[]
     ("Theme import normalizes unsafe values", ThemeImportNormalizesValues),
     ("Unknown theme schema is rejected", UnknownThemeSchemaIsRejected),
     ("Spring converges", SpringConverges),
-    ("Spring survives long frames", SpringSurvivesLongFrames)
+    ("Spring survives long frames", SpringSurvivesLongFrames),
+    ("Anchored drag avoids collapse at 5x southeast travel", AnchoredDragAvoidsCollapseAtFiveX),
+    ("Radial stretch is symmetric across four directions", RadialStretchIsSymmetricAcrossDirections),
+    ("Elevated and fullscreen windows yield overlay", ElevatedAndFullscreenWindowsYieldOverlay),
+    ("Taskmgr is classified as protected surface", TaskmgrIsProtectedSurface),
+    ("Legacy settings preserve new safety defaults", LegacySettingsPreserveSafetyDefaults),
+    ("Help state and middle button snapshot work", HelpStateAndMiddleButtonSnapshotWork),
+    ("Spring snap toward target reduces overshoot", SpringSnapReducesOvershoot),
+    ("Motion settles for idle sleep", MotionSettlesForIdleSleep),
+    ("Theme codec preserves fullscreen and snap flags", ThemeCodecPreservesFullscreenAndSnapFlags),
+    ("Preset reset preserves new global flags", PresetResetPreservesNewGlobalFlags),
+    ("Anchored drag preserves geometry across all diagonals", AnchoredDragPreservesGeometryAcrossAllDiagonals),
+    ("Radial stretch keeps center invariant", RadialStretchKeepsCenterInvariant),
+    ("Help state renders in normal desktop and yields in shell", HelpStateRendersInNormalDesktopAndYieldsInShell),
+    ("Spring snap handles uninitialized state", SpringSnapHandlesUninitializedState),
+    ("Visual inertia settles after rebound", VisualInertiaSettlesAfterRebound)
 };
 
 var failures = new List<string>();
@@ -97,13 +123,32 @@ static void LinkStyleDefaultsToCircle()
     Assert(settings.LinkStyle == LinkCursorStyle.Circle, "link style");
 }
 
-static void LegacyHandNormalizesToCircle()
+static void HandLinkStyleIsPreserved()
 {
     var settings = new CursorSettings
     {
         LinkStyle = LinkCursorStyle.Hand
     }.Normalize();
-    Assert(settings.LinkStyle == LinkCursorStyle.Circle, "legacy hand migration");
+    Assert(settings.LinkStyle == LinkCursorStyle.Hand, "hand link style preserved");
+
+    var invalid = new CursorSettings
+    {
+        LinkStyle = (LinkCursorStyle)999
+    }.Normalize();
+    Assert(invalid.LinkStyle == LinkCursorStyle.Circle, "invalid link style falls back to circle");
+}
+
+static void PresetProfilesRememberLinkStyle()
+{
+    var active = PresetCatalog.Create(CursorPreset.VibeMinimal);
+    var profiles = new PresetProfiles(active);
+    profiles.Remember(PresetCatalog.Create(CursorPreset.SoftDot) with
+    {
+        LinkStyle = LinkCursorStyle.Hand
+    });
+
+    var restored = profiles.Get(CursorPreset.SoftDot, active);
+    Assert(restored.LinkStyle == LinkCursorStyle.Hand, "preset remembers hand link style");
 }
 
 static void ShellFallbackIsEnabledByDefault()
@@ -297,6 +342,77 @@ static void QuickSettingsSurfacesUseFallback()
         "non-shell control center lookalike");
 }
 
+static void SearchPanelUsesFallback()
+{
+    const string bridge = "Windows.UI.Composition.DesktopWindowContentBridge";
+    const string root = "Windows.UI.Core.CoreWindow";
+    Assert(
+        ProtectedShellClassifier.IsProtectedSurface("SearchHost", root, root),
+        "Win+S search root");
+    Assert(
+        ProtectedShellClassifier.IsProtectedSurface("searchhost", bridge, root),
+        "Win+S XAML child with case-insensitive host name");
+    Assert(
+        !ProtectedShellClassifier.IsProtectedSurface("MySearchHost", bridge, root),
+        "a similar name and the same window classes are insufficient");
+}
+
+static void SearchHostedChildUsesFallback()
+{
+    static bool Classify(string rootProcessName) =>
+        ProtectedShellClassifier.IsProtectedSurface(
+            "msedgewebview2",
+            "Chrome_RenderWidgetHostHWND",
+            "Windows.UI.Core.CoreWindow",
+            rootProcessName: rootProcessName);
+
+    Assert(Classify("SearchHost"), "search results inside Windows Search");
+    Assert(!Classify("msedge"), "ordinary browser content");
+    Assert(!Classify("MySearchHost"), "unrelated root with similar name");
+}
+
+static void SearchPanelFallbackTransitions()
+{
+    var search = ProtectedShellClassifier.IsProtectedSurface(
+        "SearchHost", "SearchBox", "SearchPanel");
+    var desktop = ProtectedShellClassifier.IsProtectedSurface(
+        "explorer", "DirectUIHWND", "CabinetWClass");
+    foreach (var state in new[] { CursorState.Arrow, CursorState.Text, CursorState.Link })
+    {
+        Assert(
+            !CursorVisibilityPolicy.ShouldRenderOverlay(state, true, search),
+            $"{state} yields while over Windows Search");
+        Assert(
+            CursorVisibilityPolicy.ShouldRenderOverlay(state, false, search),
+            $"{state} stays animated when Shell fallback is disabled");
+        Assert(
+            CursorVisibilityPolicy.ShouldRenderOverlay(state, true, desktop),
+            $"{state} resumes outside Windows Search");
+    }
+}
+
+static void TaskSwitcherSurfacesUseFallback()
+{
+    Assert(
+        ProtectedShellClassifier.IsProtectedSurface(
+            "explorer",
+            "MultitaskingViewFrame",
+            "MultitaskingViewFrame"),
+        "classic Ctrl+Alt+Tab switcher");
+    Assert(
+        ProtectedShellClassifier.IsProtectedSurface(
+            "explorer",
+            "TaskSwitcherWnd",
+            "TaskSwitcherWnd"),
+        "legacy task switcher");
+    Assert(
+        ProtectedShellClassifier.IsProtectedSurface(
+            "explorer",
+            "Windows.UI.Composition.DesktopWindowContentBridge",
+            "XamlExplorerHostIslandWindow"),
+        "Windows 11 XAML task switcher");
+}
+
 static void StackedStartContextMenuUsesFallback()
 {
     Assert(
@@ -327,6 +443,79 @@ static void StackedStartContextMenuUsesFallback()
             "#32770",
             startMenuVisible: true),
         "unrelated Explorer dialog");
+}
+
+static void StartMenuChildrenUseFallback()
+{
+    static bool Classify(string root) =>
+        ProtectedShellClassifier.IsProtectedSurface(
+            "SomeChildProcess",
+            "Windows.UI.Composition.DesktopWindowContentBridge",
+            "Windows.UI.Core.CoreWindow",
+            rootProcessName: root);
+
+    Assert(Classify("StartMenuExperienceHost"), "Start-hosted child window");
+    Assert(!Classify("OtherStartMenuExperienceHost"), "ordinary child window");
+    Assert(ProtectedShellClassifier.IsProtectedSurface(
+        "StartMenuExperienceHost", "Panel", "Panel"), "Start host itself");
+}
+
+static void XamlWinXStack()
+{
+    const string menu = "Xaml_WindowedPopupClass";
+    Assert(ProtectedShellClassifier.IsExplorerPopup("explorer", menu, menu),
+        "Explorer XAML popups need periodic rechecks");
+    Assert(!ProtectedShellClassifier.IsProtectedSurface("explorer", menu, menu),
+        "ordinary Win+X keeps animation");
+    Assert(ProtectedShellClassifier.IsProtectedSurface(
+        "explorer", menu, menu, startMenuVisible: true), "both menus enumerated");
+    Assert(ProtectedShellClassifier.IsProtectedSurface(
+        "explorer", menu, menu, startMenuVisible: false, popupOutsideDesktop: true),
+        "observed Win+X hit with no matching desktop popup or visible Start host");
+    Assert(ProtectedShellClassifier.IsProtectedSurface(
+        "Widget", "InputSite", menu, rootProcessName: "explorer", popupOutsideDesktop: true),
+        "hosted child of a stacked Explorer menu");
+}
+
+static void OtherXamlPopupsStayAnimated()
+{
+    const string menu = "Xaml_WindowedPopupClass";
+    Assert(!ProtectedShellClassifier.IsProtectedSurface(
+        "ThirdParty", menu, menu, startMenuVisible: true, popupOutsideDesktop: true),
+        "matching window class from another app");
+    Assert(!ProtectedShellClassifier.IsProtectedSurface(
+        "explorer", "DirectUIHWND", "CabinetWClass", popupOutsideDesktop: true),
+        "unrelated Explorer window");
+    Assert(!ProtectedShellClassifier.IsProtectedSurface(
+        "explorer", "#32768", "#32768", popupOutsideDesktop: true),
+        "classic menus still require visible Start");
+}
+
+static void PopupHostIdentity()
+{
+    Assert(ProtectedShellClassifier.IsProtectedSurface(
+        "OtherProcess", "Child", "#32768", true, "explorer"),
+        "child inside Explorer popup");
+    Assert(!ProtectedShellClassifier.IsProtectedSurface(
+        "OtherProcess", "#32768", "CabinetWClass", true, "explorer"),
+        "a third-party popup does not inherit Explorer identity");
+    Assert(!ProtectedShellClassifier.IsProtectedSurface(
+        "explorer", "MenuChild", "#32768", true, "OtherProcess"),
+        "a third-party root does not inherit the child identity");
+}
+
+static void ExplorerPopupStackTransitions()
+{
+    foreach (bool visible in new[] { false, true, true, false })
+    {
+        var hit = ProtectedShellClassifier.IsProtectedSurface(
+            "EXPLORER", "MenuChild", "#32768", startMenuVisible: visible);
+        Assert(hit == visible, "only the stacked popup gets fallback");
+        Assert(CursorVisibilityPolicy.ShouldRenderOverlay(CursorState.Arrow, true, hit)
+            == !visible, "resume animation after closing Start");
+        Assert(CursorVisibilityPolicy.ShouldRenderOverlay(CursorState.Arrow, false, hit),
+            "honor disabled Shell fallback");
+    }
 }
 
 static void OpenWithSurfacesUseFallback()
@@ -458,7 +647,7 @@ static void AnimationSettingsAreClamped()
     }.Normalize();
 
     Assert(settings.TransitionSpeed == 30, "transition speed");
-    Assert(settings.VelocityStretchStrength == 1.5, "stretch");
+    Assert(settings.VelocityStretchStrength == 5, "stretch");
     Assert(settings.InertiaSpeed == 30, "inertia speed");
     Assert(settings.ClickPulseDuration == 0.1, "pulse duration");
     Assert(settings.ClickPulseSize == 64, "pulse size");
@@ -600,6 +789,23 @@ static void AnchoredDragReboundsAfterStop()
     Assert(crossedAnchor, "visual mass crosses the anchor during rebound");
 }
 
+static void ExpandedInertiaRangeExceedsLegacyMaximum()
+{
+    var legacyMaximum = VisualInertia.ResolveAnchoredDrag(
+        new Vector2(-1, 0),
+        1.5);
+    var expandedMaximum = VisualInertia.ResolveAnchoredDrag(
+        new Vector2(-1, 0),
+        5);
+
+    Assert(
+        expandedMaximum.Length() > legacyMaximum.Length() * 1.8f,
+        "5x strength produces meaningfully larger drag");
+    Assert(
+        expandedMaximum.Length() < 22.1f,
+        "5x strength remains bounded");
+}
+
 static void VisualInertiaSurvivesLongFrames()
 {
     var inertia = new VisualInertia();
@@ -690,7 +896,7 @@ static void ThemeFilesRoundTrip()
 
     Assert(imported.Name == "Round Trip", "theme name");
     Assert(imported.Settings.Preset == CursorPreset.NeonTrail, "theme preset");
-    Assert(imported.Settings.LinkStyle == LinkCursorStyle.Circle, "theme link style");
+    Assert(imported.Settings.LinkStyle == LinkCursorStyle.Hand, "theme link style");
     Assert(!imported.Settings.HideNativeCursor, "theme native cursor mode");
     Assert(
         Math.Abs(imported.Settings.CursorSize - 1.17) < 0.0001,
@@ -755,6 +961,237 @@ static void SpringSurvivesLongFrames()
     spring.Reset(Vector2.Zero);
     var result = spring.Step(new Vector2(100, 100), 5, 20, 0.92f);
     Assert(float.IsFinite(result.X) && float.IsFinite(result.Y), "finite result");
+}
+
+static void AnchoredDragAvoidsCollapseAtFiveX()
+{
+    var anchor = Vector2.Zero;
+    var tail = new Vector2(17, 13);
+    // 向右下满速移动时，拖尾向量指向左上 (-1, -1)，旧版秩一矩阵会把箭头压扁到几乎为零。
+    var lagAmount = Vector2.Normalize(new Vector2(-1, -1));
+    var drag = VisualInertia.ResolveAnchoredDrag(lagAmount, 5.0);
+    var deformed = VisualInertia.ApplyAnchoredDrag(tail, anchor, drag);
+    var restLength = tail.Length();
+    var deformedProjection = Vector2.Dot(deformed, Vector2.Normalize(tail));
+    Assert(
+        deformedProjection >= restLength * 0.45f,
+        $"5x southeast drag collapsed projection to {deformedProjection}");
+    Assert(
+        VisualInertia.ApplyAnchoredDrag(anchor, anchor, drag) == anchor,
+        "hotspot stays fixed at 5x");
+}
+
+static void RadialStretchIsSymmetricAcrossDirections()
+{
+    var center = new Vector2(128, 128);
+    var rightPoint = center + new Vector2(8, 0);
+    var leftPoint = center + new Vector2(-8, 0);
+    var downPoint = center + new Vector2(0, 8);
+    var upPoint = center + new Vector2(0, -8);
+
+    var rightLag = VisualInertia.ApplyRadialStretch(
+        rightPoint, center, new Vector2(1, 0), 1.5);
+    var leftLag = VisualInertia.ApplyRadialStretch(
+        leftPoint, center, new Vector2(-1, 0), 1.5);
+    var downLag = VisualInertia.ApplyRadialStretch(
+        downPoint, center, new Vector2(0, 1), 1.5);
+    var upLag = VisualInertia.ApplyRadialStretch(
+        upPoint, center, new Vector2(0, -1), 1.5);
+
+    var dRight = Vector2.Distance(center, rightLag);
+    var dLeft = Vector2.Distance(center, leftLag);
+    var dDown = Vector2.Distance(center, downLag);
+    var dUp = Vector2.Distance(center, upLag);
+    Assert(dRight > 8.4f, "radial stretch elongates along travel axis");
+    Assert(Math.Abs(dRight - dLeft) < 0.001f, "horizontal radial symmetry");
+    Assert(Math.Abs(dRight - dDown) < 0.001f, "vertical radial symmetry");
+    Assert(Math.Abs(dDown - dUp) < 0.001f, "all-quadrant symmetry");
+}
+
+static void ElevatedAndFullscreenWindowsYieldOverlay()
+{
+    Assert(
+        !CursorVisibilityPolicy.ShouldRenderOverlay(
+            CursorState.Arrow,
+            shellFallbackEnabled: false,
+            pointerOverProtectedShell: false,
+            pointerOverElevatedWindow: true,
+            fullscreenYieldActive: false),
+        "elevated window yields even if shell fallback disabled");
+    Assert(
+        !CursorVisibilityPolicy.ShouldRenderOverlay(
+            CursorState.Arrow,
+            shellFallbackEnabled: true,
+            pointerOverProtectedShell: false,
+            pointerOverElevatedWindow: false,
+            fullscreenYieldActive: true),
+        "fullscreen app yields overlay");
+}
+
+static void TaskmgrIsProtectedSurface()
+{
+    Assert(
+        ProtectedShellClassifier.IsProtectedSurface(
+            "Taskmgr",
+            "TaskManagerWindow",
+            "TaskManagerWindow"),
+        "Task Manager recognized as protected");
+}
+
+static void LegacySettingsPreserveSafetyDefaults()
+{
+    const string legacyJson = """
+        {
+          "preset": "VibeMinimal",
+          "cursorSize": 0.9
+        }
+        """;
+    var loaded = System.Text.Json.JsonSerializer.Deserialize<CursorSettings>(
+        legacyJson,
+        new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+    Assert(loaded.PauseInFullscreen, "legacy config defaults PauseInFullscreen true");
+    Assert(loaded.ClickAnchorSnap, "legacy config defaults ClickAnchorSnap true");
+
+    var explicitFalse = System.Text.Json.JsonSerializer.Deserialize<CursorSettings>(
+        """{"pauseInFullscreen":false,"clickAnchorSnap":false}""",
+        new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+    Assert(!explicitFalse.PauseInFullscreen, "explicit false preserved");
+    Assert(!explicitFalse.ClickAnchorSnap, "explicit false preserved for snap");
+}
+
+static void HelpStateAndMiddleButtonSnapshotWork()
+{
+    var snapshot = new CursorSnapshot(
+        10,
+        20,
+        CursorState.Help,
+        IsVisible: true,
+        IsLeftButtonDown: false,
+        IsRightButtonDown: false,
+        Handle: 123,
+        IsMiddleButtonDown: true);
+    Assert(snapshot.State == CursorState.Help, "help state");
+    Assert(snapshot.IsMiddleButtonDown, "middle button snapshot");
+}
+
+static void SpringSnapReducesOvershoot()
+{
+    var spring = new SpringMotion();
+    spring.Reset(new Vector2(0, 0));
+    var target = new Vector2(100, 0);
+    spring.SnapToward(target, positionBlend: 0.72f, velocityRetention: 0.35f);
+    Assert(
+        Math.Abs(spring.Position.X - 72f) < 0.01f,
+        "snap moves position 72% toward target");
+}
+
+static void MotionSettlesForIdleSleep()
+{
+    var spring = new SpringMotion();
+    spring.Reset(new Vector2(50, 50));
+    Assert(spring.IsSettled(new Vector2(50, 50)), "spring settled at target");
+
+    var inertia = new VisualInertia();
+    Assert(inertia.IsSettled(), "fresh inertia settled");
+    inertia.Step(new Vector2(1200, 0), 1f / 144f, 12);
+    Assert(!inertia.IsSettled(), "moving inertia not settled");
+}
+
+static void ThemeCodecPreservesFullscreenAndSnapFlags()
+{
+    var original = PresetCatalog.Create(CursorPreset.VibeMinimal) with
+    {
+        PauseInFullscreen = false,
+        ClickAnchorSnap = false
+    };
+    var json = CursorThemeCodec.Serialize(original, "Flags RoundTrip");
+    var restored = CursorThemeCodec.Deserialize(json);
+    Assert(!restored.Settings.PauseInFullscreen, "fullscreen flag round-trip");
+    Assert(!restored.Settings.ClickAnchorSnap, "anchor snap flag round-trip");
+}
+
+static void PresetResetPreservesNewGlobalFlags()
+{
+    var global = PresetCatalog.Create(CursorPreset.VibeMinimal) with
+    {
+        PauseInFullscreen = false,
+        ClickAnchorSnap = false
+    };
+    var profiles = new PresetProfiles(global);
+    var reset = profiles.Reset(CursorPreset.SoftDot, global);
+    Assert(!reset.PauseInFullscreen, "reset preserves PauseInFullscreen");
+    Assert(!reset.ClickAnchorSnap, "reset preserves ClickAnchorSnap");
+}
+
+static void AnchoredDragPreservesGeometryAcrossAllDiagonals()
+{
+    var anchor = Vector2.Zero;
+    var tail = new Vector2(17, 13);
+    var diagonals = new[]
+    {
+        Vector2.Normalize(new Vector2(1, 1)),
+        Vector2.Normalize(new Vector2(-1, 1)),
+        Vector2.Normalize(new Vector2(1, -1)),
+        Vector2.Normalize(new Vector2(-1, -1))
+    };
+    foreach (var dir in diagonals)
+    {
+        var drag = VisualInertia.ResolveAnchoredDrag(dir, 5.0);
+        var deformed = VisualInertia.ApplyAnchoredDrag(tail, anchor, drag);
+        var projection = Vector2.Dot(deformed, Vector2.Normalize(tail));
+        Assert(projection >= tail.Length() * 0.45f, $"diagonal {dir} did not collapse");
+    }
+}
+
+static void RadialStretchKeepsCenterInvariant()
+{
+    var center = new Vector2(128, 128);
+    var result = VisualInertia.ApplyRadialStretch(
+        center,
+        center,
+        new Vector2(1, -1),
+        5.0);
+    Assert(result == center, "radial stretch keeps center invariant");
+}
+
+static void HelpStateRendersInNormalDesktopAndYieldsInShell()
+{
+    Assert(
+        CursorVisibilityPolicy.ShouldRenderOverlay(
+            CursorState.Help,
+            shellFallbackEnabled: true,
+            pointerOverProtectedShell: false),
+        "Help renders normally on desktop");
+    Assert(
+        !CursorVisibilityPolicy.ShouldRenderOverlay(
+            CursorState.Help,
+            shellFallbackEnabled: true,
+            pointerOverProtectedShell: true),
+        "Help yields over protected shell");
+}
+
+static void SpringSnapHandlesUninitializedState()
+{
+    var spring = new SpringMotion();
+    var target = new Vector2(320, 240);
+    spring.SnapToward(target);
+    Assert(spring.Position == target, "uninitialized snap initializes at target");
+}
+
+static void VisualInertiaSettlesAfterRebound()
+{
+    var inertia = new VisualInertia();
+    for (var i = 0; i < 60; i++)
+    {
+        inertia.Step(new Vector2(1200, -400), 1f / 144f, 12);
+    }
+
+    for (var i = 0; i < 360; i++)
+    {
+        inertia.Step(Vector2.Zero, 1f / 144f, 12);
+    }
+
+    Assert(inertia.IsSettled(), "inertia settles back to idle threshold");
 }
 
 static void Assert(bool condition, string label)

@@ -5,7 +5,11 @@ namespace MorphCursor.App.Interop;
 
 internal static class NativeMethods
 {
+    internal const int GwlStyle = -16;
     internal const int GwlExStyle = -20;
+    internal const nint WsThickFrame = 0x00040000;
+    internal const nint WsCaption = 0x00C00000;
+    internal const nint WsMaximize = 0x01000000;
     internal const nint WsExTransparent = 0x00000020;
     internal const nint WsExToolWindow = 0x00000080;
     internal const nint WsExLayered = 0x00080000;
@@ -21,7 +25,13 @@ internal static class NativeMethods
     internal const uint CursorShowing = 0x00000001;
     internal const int VkLButton = 0x01;
     internal const int VkRButton = 0x02;
+    internal const int VkMButton = 0x04;
     internal const uint SpiSetCursors = 0x0057;
+    internal const uint EventSystemDesktopSwitch = 0x0020;
+    internal const uint WinEventOutOfContext = 0x0000;
+    internal const uint WinEventSkipOwnProcess = 0x0002;
+    internal const uint DesktopReadObjects = 0x0001;
+    internal const int UoiName = 2;
     internal const int WmHotKey = 0x0312;
     internal const uint ModAlt = 0x0001;
     internal const uint ModControl = 0x0002;
@@ -30,8 +40,22 @@ internal static class NativeMethods
     internal const uint GaRoot = 2;
     internal const uint GwHwndNext = 2;
     internal const uint DwmwaCloaked = 14;
+    internal const uint MonitorDefaultToNearest = 0x00000002;
+    internal const int MdtEffectiveDpi = 0;
+    internal const uint ProcessQueryLimitedInformation = 0x1000;
+    internal const uint TokenQuery = 0x0008;
+    internal const int TokenIntegrityLevel = 25;
+    internal const int QunsRunningD3dFullScreen = 3;
 
     internal delegate bool EnumWindowsProc(nint window, nint parameter);
+    internal delegate void WinEventProc(
+        nint hook,
+        uint eventType,
+        nint window,
+        int objectId,
+        int childId,
+        uint eventThread,
+        uint eventTime);
 
     internal const int IdcArrow = 32512;
     internal const int IdcIBeam = 32513;
@@ -46,6 +70,7 @@ internal static class NativeMethods
     internal const int IdcNo = 32648;
     internal const int IdcHand = 32649;
     internal const int IdcAppStarting = 32650;
+    internal const int IdcHelp = 32651;
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct Point
@@ -61,6 +86,28 @@ internal static class NativeMethods
         internal int Top;
         internal int Right;
         internal int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MonitorInfo
+    {
+        internal int Size;
+        internal Rect MonitorBounds;
+        internal Rect WorkBounds;
+        internal uint Flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SidAndAttributes
+    {
+        internal nint Sid;
+        internal uint Attributes;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct TokenMandatoryLabel
+    {
+        internal SidAndAttributes Label;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -89,6 +136,13 @@ internal static class NativeMethods
 
     [DllImport("user32.dll", EntryPoint = "LoadCursorW", SetLastError = true)]
     internal static extern nint LoadCursor(nint instance, nint cursorName);
+
+    [DllImport(
+        "user32.dll",
+        EntryPoint = "LoadCursorFromFileW",
+        CharSet = CharSet.Unicode,
+        SetLastError = true)]
+    internal static extern nint LoadCursorFromFile(string fileName);
 
     [DllImport("user32.dll")]
     internal static extern short GetAsyncKeyState(int virtualKey);
@@ -159,6 +213,9 @@ internal static class NativeMethods
     internal static extern nint GetAncestor(nint window, uint flags);
 
     [DllImport("user32.dll")]
+    internal static extern nint GetTopWindow(nint parent);
+
+    [DllImport("user32.dll")]
     internal static extern nint GetWindow(nint window, uint command);
 
     [DllImport("user32.dll")]
@@ -215,9 +272,113 @@ internal static class NativeMethods
         int height,
         uint flags);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern nint SetWinEventHook(
+        uint eventMinimum,
+        uint eventMaximum,
+        nint eventHookModule,
+        WinEventProc eventHookProcedure,
+        uint processId,
+        uint threadId,
+        uint flags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool UnhookWinEvent(nint eventHook);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern nint OpenInputDesktop(
+        uint flags,
+        [MarshalAs(UnmanagedType.Bool)] bool inherit,
+        uint desiredAccess);
+
+    [DllImport(
+        "user32.dll",
+        EntryPoint = "GetUserObjectInformationW",
+        CharSet = CharSet.Unicode,
+        SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetUserObjectInformation(
+        nint userObject,
+        int index,
+        StringBuilder information,
+        uint informationLength,
+        out uint requiredLength);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool CloseDesktop(nint desktop);
+
     [DllImport("winmm.dll")]
     internal static extern uint timeBeginPeriod(uint periodMilliseconds);
 
     [DllImport("winmm.dll")]
     internal static extern uint timeEndPeriod(uint periodMilliseconds);
+
+    [DllImport("user32.dll")]
+    internal static extern nint GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    internal static extern nint MonitorFromPoint(Point point, uint flags);
+
+    [DllImport("user32.dll")]
+    internal static extern nint MonitorFromWindow(nint window, uint flags);
+
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo monitorInfo);
+
+    [DllImport("shcore.dll")]
+    internal static extern int GetDpiForMonitor(
+        nint monitor,
+        int dpiType,
+        out uint dpiX,
+        out uint dpiY);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern nint OpenProcess(
+        uint desiredAccess,
+        [MarshalAs(UnmanagedType.Bool)] bool inheritHandle,
+        uint processId);
+
+    [DllImport(
+        "kernel32.dll",
+        EntryPoint = "QueryFullProcessImageNameW",
+        CharSet = CharSet.Unicode,
+        SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool QueryFullProcessImageName(
+        nint process,
+        uint flags,
+        StringBuilder executableName,
+        ref int size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool CloseHandle(nint handle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool OpenProcessToken(
+        nint processHandle,
+        uint desiredAccess,
+        out nint tokenHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetTokenInformation(
+        nint tokenHandle,
+        int tokenInformationClass,
+        nint tokenInformation,
+        int tokenInformationLength,
+        out int returnLength);
+
+    [DllImport("advapi32.dll")]
+    internal static extern nint GetSidSubAuthorityCount(nint sid);
+
+    [DllImport("advapi32.dll")]
+    internal static extern nint GetSidSubAuthority(nint sid, uint subAuthority);
+
+    [DllImport("shell32.dll")]
+    internal static extern int SHQueryUserNotificationState(out int state);
 }

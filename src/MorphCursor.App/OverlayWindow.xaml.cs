@@ -17,31 +17,57 @@ public partial class OverlayWindow : Window
     private const int EmergencyHotkeyId = 0x4D43;
     private const double OverlaySize = 256;
     private const double CursorAnchor = OverlaySize / 2;
+    private const int ActiveTimerPeriodMs = 2;
+    private const int IdleTimerPeriodMs = 16;
+
     private CursorSettings _settings;
     private readonly CursorTracker _tracker = new();
     private readonly SpringMotion _motion = new();
     private readonly FramePacer _framePacer = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private System.Threading.Timer? _renderTimer;
+    private Func<nint>? _ownSettingsWindowHandleProvider;
+
     private long _renderLoopStartTicks;
     private long _lastRenderTicks;
     private long _lastTopmostTicks;
     private long _lastProtectedShellCheckTicks;
+    private long _lastFullscreenCheckTicks;
+    private long _settledSinceTicks;
     private long _renderedFrames;
     private long _totalUpdateTicks;
     private double _smoothedFrameMilliseconds;
     private double _lastUpdateMilliseconds;
     private nint _windowHandle;
     private HwndSource? _windowSource;
+
     private bool _pointerOverProtectedShell;
+    private bool _pointerOverElevatedWindow;
+    private bool _fullscreenYieldActive;
     private uint _protectedShellDpi = 96;
     private bool _highResolutionTimerActive;
     private int _renderCallbackPending;
     private bool _isClosing;
+    private volatile bool _isPaused;
+    private volatile bool _isIdle;
+    private volatile bool _wakeJustTriggered;
+
+    private CursorSnapshot _lastSnapshot;
+    private bool _hasLastSnapshot;
+    private bool _previousLeftDown;
+    private bool _previousRightDown;
+    private bool _previousMiddleDown;
+
+    private int _lastOverlayX = int.MinValue;
+    private int _lastOverlayY = int.MinValue;
+    private int _lastOverlayWidth = -1;
+    private int _lastOverlayHeight = -1;
 
     public event EventHandler? EmergencyToggleRequested;
 
-    public event Action<bool, uint>? ProtectedShellChanged;
+    public event Action<bool, bool, uint>? ProtectedShellChanged;
+
+    public event Action<bool>? FullscreenYieldChanged;
 
     public bool IsEmergencyHotkeyRegistered { get; private set; }
 
@@ -61,16 +87,58 @@ public partial class OverlayWindow : Window
         Closed += OnClosed;
     }
 
+    internal void SetOwnSettingsWindowHandleProvider(Func<nint> provider)
+    {
+        _ownSettingsWindowHandleProvider = provider;
+    }
+
     public void ApplySettings(CursorSettings settings)
     {
         _settings = settings.Normalize();
         Surface.ApplySettings(_settings);
+        if (!_settings.PauseInFullscreen && _fullscreenYieldActive)
+        {
+            _fullscreenYieldActive = false;
+            FullscreenYieldChanged?.Invoke(false);
+        }
+
+        WakeFromIdle();
     }
 
     public void SetDiagnostics(bool visible)
     {
         _settings = _settings with { ShowDiagnostics = visible };
         Surface.SetDiagnostics(visible);
+        WakeFromIdle();
+    }
+
+    internal void SetPaused(bool paused)
+    {
+        if (_isPaused == paused)
+        {
+            return;
+        }
+
+        _isPaused = paused;
+        if (paused)
+        {
+            _isIdle = true;
+            _settledSinceTicks = 0;
+            _renderTimer?.Change(
+                System.Threading.Timeout.Infinite,
+                System.Threading.Timeout.Infinite);
+            SetHighResolutionTimer(false);
+            Surface.SetVisible(false);
+            return;
+        }
+
+        _hasLastSnapshot = false;
+        _lastOverlayX = int.MinValue;
+        _lastRenderTicks = 0;
+        _isIdle = false;
+        _wakeJustTriggered = true;
+        SetHighResolutionTimer(true);
+        _renderTimer?.Change(0, ActiveTimerPeriodMs);
     }
 
     internal RendererMetrics GetMetrics()
@@ -88,7 +156,7 @@ public partial class OverlayWindow : Window
               / _renderedFrames;
 
         return new RendererMetrics(
-            "WPF compact layered renderer / high-resolution cursor loop",
+            "WPF compact layered renderer / adaptive idle-aware loop",
             _renderedFrames,
             elapsedSeconds,
             _renderedFrames / elapsedSeconds,
@@ -129,13 +197,16 @@ public partial class OverlayWindow : Window
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _renderLoopStartTicks = _clock.ElapsedTicks;
-        _highResolutionTimerActive =
-            NativeMethods.timeBeginPeriod(1) == 0;
+        if (!_isPaused)
+        {
+            SetHighResolutionTimer(true);
+        }
+
         _renderTimer = new System.Threading.Timer(
             QueueRenderFrame,
             null,
-            dueTime: 0,
-            period: 2);
+            dueTime: _isPaused ? System.Threading.Timeout.Infinite : 0,
+            period: ActiveTimerPeriodMs);
     }
 
     private void OnClosed(object? sender, EventArgs e)
@@ -143,11 +214,7 @@ public partial class OverlayWindow : Window
         _isClosing = true;
         _renderTimer?.Dispose();
         _renderTimer = null;
-        if (_highResolutionTimerActive)
-        {
-            NativeMethods.timeEndPeriod(1);
-            _highResolutionTimerActive = false;
-        }
+        SetHighResolutionTimer(false);
         if (IsEmergencyHotkeyRegistered &&
             _windowHandle != nint.Zero)
         {
@@ -161,25 +228,90 @@ public partial class OverlayWindow : Window
         IsEmergencyHotkeyRegistered = false;
     }
 
-    private void QueueRenderFrame(object? state)
+    private void SetHighResolutionTimer(bool enabled)
     {
-        var now = _clock.ElapsedTicks;
-        var schedulingRefreshRate = Math.Min(
-            240,
-            _settings.RefreshRate + 2);
+        if (enabled == _highResolutionTimerActive)
+        {
+            return;
+        }
+
+        if (enabled)
+        {
+            _highResolutionTimerActive =
+                NativeMethods.timeBeginPeriod(1) == 0;
+        }
+        else
+        {
+            NativeMethods.timeEndPeriod(1);
+            _highResolutionTimerActive = false;
+        }
+    }
+
+    private void WakeFromIdle()
+    {
+        if (_isPaused || !_isIdle)
+        {
+            return;
+        }
+
+        _isIdle = false;
+        _wakeJustTriggered = true;
+        _settledSinceTicks = 0;
+        SetHighResolutionTimer(true);
         lock (_framePacer)
         {
-            if (!_framePacer.ShouldRender(
-                    now,
-                    Stopwatch.Frequency,
-                    schedulingRefreshRate))
+            _framePacer.Reset();
+        }
+        _renderTimer?.Change(0, ActiveTimerPeriodMs);
+    }
+
+    private void QueueRenderFrame(object? state)
+    {
+        if (_isClosing || _isPaused)
+        {
+            return;
+        }
+
+        var now = _clock.ElapsedTicks;
+        if (_isIdle)
+        {
+            // 休眠模式下仅做极轻量输入和环境变化探测，未发生变化则不唤醒 UI Dispatcher。
+            if (_tracker.TryGetSnapshot(out var probe))
             {
-                return;
+                var inputChanged =
+                    !_hasLastSnapshot ||
+                    !SnapshotsEqual(probe, _lastSnapshot);
+                var periodicEnvCheckDue =
+                    now - _lastProtectedShellCheckTicks >= Stopwatch.Frequency / 4;
+                if (!inputChanged && !periodicEnvCheckDue)
+                {
+                    return;
+                }
+
+                if (inputChanged)
+                {
+                    WakeFromIdle();
+                }
+            }
+        }
+        else
+        {
+            var schedulingRefreshRate = Math.Min(
+                240,
+                _settings.RefreshRate + 2);
+            lock (_framePacer)
+            {
+                if (!_framePacer.ShouldRender(
+                        now,
+                        Stopwatch.Frequency,
+                        schedulingRefreshRate))
+                {
+                    return;
+                }
             }
         }
 
-        if (_isClosing ||
-            Interlocked.CompareExchange(
+        if (Interlocked.CompareExchange(
                 ref _renderCallbackPending,
                 1,
                 0) != 0)
@@ -213,21 +345,23 @@ public partial class OverlayWindow : Window
 
     private void RenderFrame()
     {
-        if (_isClosing)
+        if (_isClosing || _isPaused)
         {
             return;
         }
 
         var now = _clock.ElapsedTicks;
-        if (now - _lastTopmostTicks >= Stopwatch.Frequency / 20)
+        float deltaSeconds;
+        if (_lastRenderTicks == 0 || _wakeJustTriggered)
         {
-            EnsureTopmost();
-            _lastTopmostTicks = now;
+            deltaSeconds = 1f / _settings.RefreshRate;
+            _wakeJustTriggered = false;
+        }
+        else
+        {
+            deltaSeconds = (float)(now - _lastRenderTicks) / Stopwatch.Frequency;
         }
 
-        var deltaSeconds = _lastRenderTicks == 0
-            ? 1f / _settings.RefreshRate
-            : (float)(now - _lastRenderTicks) / Stopwatch.Frequency;
         _lastRenderTicks = now;
         var frameMilliseconds = deltaSeconds * 1_000d;
         _smoothedFrameMilliseconds = _smoothedFrameMilliseconds == 0
@@ -238,9 +372,14 @@ public partial class OverlayWindow : Window
         if (!_tracker.TryGetSnapshot(out var snapshot) || !snapshot.IsVisible)
         {
             Surface.SetVisible(false);
+            _hasLastSnapshot = false;
             RecordUpdateTime(frameStart);
             return;
         }
+
+        var inputChanged =
+            !_hasLastSnapshot ||
+            !SnapshotsEqual(snapshot, _lastSnapshot);
 
         if (now - _lastProtectedShellCheckTicks >= Stopwatch.Frequency / 60)
         {
@@ -250,36 +389,91 @@ public partial class OverlayWindow : Window
                     (int)Math.Round(snapshot.ScreenY),
                     _windowHandle);
             if (protectedShell.IsProtected != _pointerOverProtectedShell ||
+                protectedShell.IsElevated != _pointerOverElevatedWindow ||
                 protectedShell.Dpi != _protectedShellDpi)
             {
                 _pointerOverProtectedShell = protectedShell.IsProtected;
+                _pointerOverElevatedWindow = protectedShell.IsElevated;
                 _protectedShellDpi = protectedShell.Dpi;
                 ProtectedShellChanged?.Invoke(
                     protectedShell.IsProtected,
+                    protectedShell.IsElevated,
                     protectedShell.Dpi);
+                inputChanged = true;
             }
 
             _lastProtectedShellCheckTicks = now;
         }
 
-        // Unknown handles are application-defined cursors such as zoom,
-        // brush, pen, crop, and canvas tools. Their native cursor remains
-        // visible, so the overlay must yield instead of drawing a second
-        // generic arrow over it.
-        if (!CursorVisibilityPolicy.ShouldRenderOverlay(
-                snapshot.State,
-                _settings.ShellCursorFallback,
-                _pointerOverProtectedShell))
+        if (_settings.PauseInFullscreen &&
+            now - _lastFullscreenCheckTicks >= Stopwatch.Frequency / 10)
         {
-            Surface.SetVisible(false);
-            RecordUpdateTime(frameStart);
+            var settingsHandle = _ownSettingsWindowHandleProvider?.Invoke() ?? nint.Zero;
+            var fullscreen = FullscreenDetector.IsFullscreenForegroundActive(
+                _windowHandle,
+                settingsHandle);
+            if (fullscreen != _fullscreenYieldActive)
+            {
+                _fullscreenYieldActive = fullscreen;
+                FullscreenYieldChanged?.Invoke(fullscreen);
+                inputChanged = true;
+            }
+
+            _lastFullscreenCheckTicks = now;
+        }
+
+        if (_isIdle && !inputChanged && !Surface.IsAnimating)
+        {
             return;
         }
 
+        if (!CursorVisibilityPolicy.ShouldRenderOverlay(
+                snapshot.State,
+                _settings.ShellCursorFallback,
+                _pointerOverProtectedShell,
+                _pointerOverElevatedWindow,
+                _settings.PauseInFullscreen && _fullscreenYieldActive))
+        {
+            Surface.SetVisible(false);
+            _lastSnapshot = snapshot;
+            _hasLastSnapshot = true;
+            _previousLeftDown = snapshot.IsLeftButtonDown;
+            _previousRightDown = snapshot.IsRightButtonDown;
+            _previousMiddleDown = snapshot.IsMiddleButtonDown;
+            RecordUpdateTime(frameStart);
+            TryTransitionToIdle(now, inputChanged: false, canSleep: true);
+            return;
+        }
+
+        if (now - _lastTopmostTicks >= Stopwatch.Frequency / 20)
+        {
+            EnsureTopmost();
+            _lastTopmostTicks = now;
+        }
+
+        var target = new Vector2(
+            (float)snapshot.ScreenX,
+            (float)snapshot.ScreenY);
+
+        var leftRising = snapshot.IsLeftButtonDown && !_previousLeftDown;
+        var rightRising = snapshot.IsRightButtonDown && !_previousRightDown;
+        var middleRising = snapshot.IsMiddleButtonDown && !_previousMiddleDown;
+        if ((leftRising || rightRising || middleRising) && _settings.ClickAnchorSnap)
+        {
+            _motion.SnapToward(target);
+        }
+
+        if (leftRising && snapshot.State == CursorState.Forbidden)
+        {
+            Surface.TriggerForbiddenFeedback();
+        }
+
+        _previousLeftDown = snapshot.IsLeftButtonDown;
+        _previousRightDown = snapshot.IsRightButtonDown;
+        _previousMiddleDown = snapshot.IsMiddleButtonDown;
+
         var smoothed = _motion.Step(
-            new Vector2(
-                (float)snapshot.ScreenX,
-                (float)snapshot.ScreenY),
+            target,
             deltaSeconds,
             (float)_settings.FollowFrequency,
             (float)_settings.DampingRatio);
@@ -290,13 +484,55 @@ public partial class OverlayWindow : Window
             snapshot.State,
             snapshot.IsLeftButtonDown,
             snapshot.IsRightButtonDown,
+            snapshot.IsMiddleButtonDown,
             deltaSeconds,
             _motion.Velocity,
             _smoothedFrameMilliseconds <= 0
                 ? 0
                 : 1_000 / _smoothedFrameMilliseconds,
             _lastUpdateMilliseconds);
+
+        _lastSnapshot = snapshot;
+        _hasLastSnapshot = true;
         RecordUpdateTime(frameStart);
+
+        var canSleep =
+            !inputChanged &&
+            _motion.IsSettled(target) &&
+            !Surface.IsAnimating;
+        TryTransitionToIdle(now, inputChanged, canSleep);
+    }
+
+    private void TryTransitionToIdle(long now, bool inputChanged, bool canSleep)
+    {
+        if (inputChanged || !canSleep)
+        {
+            _settledSinceTicks = 0;
+            if (_isIdle)
+            {
+                WakeFromIdle();
+            }
+
+            return;
+        }
+
+        if (_isIdle)
+        {
+            return;
+        }
+
+        if (_settledSinceTicks == 0)
+        {
+            _settledSinceTicks = now;
+            return;
+        }
+
+        if (now - _settledSinceTicks >= Stopwatch.Frequency / 8)
+        {
+            _isIdle = true;
+            SetHighResolutionTimer(false);
+            _renderTimer?.Change(IdleTimerPeriodMs, IdleTimerPeriodMs);
+        }
     }
 
     private void MoveOverlay(Vector2 screenPosition)
@@ -306,23 +542,73 @@ public partial class OverlayWindow : Window
             return;
         }
 
-        var dpi = VisualTreeHelper.GetDpi(this);
-        var x = (int)Math.Round(
-            screenPosition.X - CursorAnchor * dpi.DpiScaleX);
-        var y = (int)Math.Round(
-            screenPosition.Y - CursorAnchor * dpi.DpiScaleY);
+        var (dpiScaleX, dpiScaleY) = ResolveMonitorDpiScale(
+            (int)Math.Round(screenPosition.X),
+            (int)Math.Round(screenPosition.Y));
+        var widthPx = Math.Max(1, (int)Math.Round(OverlaySize * dpiScaleX));
+        var heightPx = Math.Max(1, (int)Math.Round(OverlaySize * dpiScaleY));
+        var x = (int)Math.Round(screenPosition.X - CursorAnchor * dpiScaleX);
+        var y = (int)Math.Round(screenPosition.Y - CursorAnchor * dpiScaleY);
+
+        var sizeChanged = widthPx != _lastOverlayWidth || heightPx != _lastOverlayHeight;
+        var posChanged = x != _lastOverlayX || y != _lastOverlayY;
+        if (!sizeChanged && !posChanged)
+        {
+            return;
+        }
+
+        var flags = NativeMethods.SwpNoActivate
+                    | NativeMethods.SwpNoOwnerZOrder;
+        if (!sizeChanged)
+        {
+            flags |= NativeMethods.SwpNoSize | NativeMethods.SwpNoSendChanging;
+        }
+
         NativeMethods.SetWindowPos(
             _windowHandle,
             NativeMethods.HwndTopmost,
             x,
             y,
-            0,
-            0,
-            NativeMethods.SwpNoSize
-            | NativeMethods.SwpNoActivate
-            | NativeMethods.SwpNoOwnerZOrder
-            | NativeMethods.SwpNoSendChanging);
+            widthPx,
+            heightPx,
+            flags);
+        _lastOverlayX = x;
+        _lastOverlayY = y;
+        _lastOverlayWidth = widthPx;
+        _lastOverlayHeight = heightPx;
     }
+
+    private (double ScaleX, double ScaleY) ResolveMonitorDpiScale(int screenX, int screenY)
+    {
+        var monitor = NativeMethods.MonitorFromPoint(
+            new NativeMethods.Point { X = screenX, Y = screenY },
+            NativeMethods.MonitorDefaultToNearest);
+        if (monitor != nint.Zero &&
+            NativeMethods.GetDpiForMonitor(
+                monitor,
+                NativeMethods.MdtEffectiveDpi,
+                out var dpiX,
+                out var dpiY) == 0 &&
+            dpiX > 0 &&
+            dpiY > 0)
+        {
+            return (dpiX / 96d, dpiY / 96d);
+        }
+
+        var dpi = VisualTreeHelper.GetDpi(this);
+        return (dpi.DpiScaleX, dpi.DpiScaleY);
+    }
+
+    private static bool SnapshotsEqual(
+        CursorSnapshot left,
+        CursorSnapshot right) =>
+        Math.Abs(left.ScreenX - right.ScreenX) < 0.01 &&
+        Math.Abs(left.ScreenY - right.ScreenY) < 0.01 &&
+        left.Handle == right.Handle &&
+        left.IsVisible == right.IsVisible &&
+        left.IsLeftButtonDown == right.IsLeftButtonDown &&
+        left.IsRightButtonDown == right.IsRightButtonDown &&
+        left.IsMiddleButtonDown == right.IsMiddleButtonDown;
 
     private nint WindowMessageHook(
         nint window,

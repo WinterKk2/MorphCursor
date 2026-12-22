@@ -379,9 +379,17 @@
                                 <ComboBoxItem Content="柔和圆点" />
                                 <ComboBoxItem Content="Windows 经典动态" />
                             </ComboBox>
+                            <TextBlock Style="{StaticResource FieldLabel}"
+                                       Margin="0,14,0,6"
+                                       Text="链接指针样式" />
+                            <ComboBox x:Name="LinkStyleBox"
+                                      SelectionChanged="LinkStyleBox_OnSelectionChanged">
+                                <ComboBoxItem Content="极简圆环" />
+                                <ComboBoxItem Content="灵动手型" />
+                            </ComboBox>
                             <TextBlock Style="{StaticResource SectionNote}"
                                        Margin="0,12,0,0"
-                                       Text="每套预设会分别记住尺寸、颜色与运动参数。" />
+                                       Text="每套预设会分别记住尺寸、链接样式、颜色与运动参数。" />
                         </StackPanel>
                     </Border>
 
@@ -401,6 +409,16 @@
                                       ToolTip="进入开始菜单、任务栏和通知区域时隐藏动态覆盖层，改用同步外观与大小的系统指针。"
                                       Checked="AnyControl_OnChanged"
                                       Unchecked="AnyControl_OnChanged" />
+                            <CheckBox x:Name="PauseInFullscreenBox"
+                                      Content="全屏游戏与视频时自动避让"
+                                      ToolTip="检测到独占全屏或无边框全屏游戏/视频时自动让出系统指针，退出全屏后立即恢复。"
+                                      Checked="AnyControl_OnChanged"
+                                      Unchecked="AnyControl_OnChanged" />
+                            <CheckBox x:Name="ClickAnchorSnapBox"
+                                      Content="点击瞬间热点吸附防偏"
+                                      ToolTip="在低阻尼或快速甩动时按下鼠标瞬间将视觉位置快速吸附回真实热点，保证小按钮点击精准。"
+                                      Checked="AnyControl_OnChanged"
+                                      Unchecked="AnyControl_OnChanged" />
                             <CheckBox x:Name="AutoStartBox"
                                       Content="登录 Windows 后自动启动"
                                       ToolTip="使用当前程序位置，并以最小化方式启动到系统托盘。"
@@ -410,6 +428,112 @@
                                       Content="显示性能信息"
                                       Checked="AnyControl_OnChanged"
                                       Unchecked="AnyControl_OnChanged" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource SectionCard}">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource SectionIndex}"
+                                       Text="05  /  PLAYGROUND" />
+                            <TextBlock Style="{StaticResource SectionTitle}"
+                                       Text="交互试验场" />
+                            <TextBlock Style="{StaticResource SectionNote}"
+                                       Margin="0,0,0,10"
+                                       Text="调节右侧滑块时可在此直接试手感。" />
+
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="PlaygroundLinkButton"
+                                        Grid.Column="0"
+                                        Margin="0"
+                                        Cursor="Hand"
+                                        Content="链接反馈"
+                                        ToolTip="测试普通↔链接平滑变形，以及左/中/右键点击微核。"
+                                        PreviewMouseDown="PlaygroundLinkButton_OnPreviewMouseDown" />
+                                <Border Grid.Column="2"
+                                        Background="{StaticResource CanvasBrush}"
+                                        BorderBrush="{StaticResource HairlineBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="10"
+                                        Padding="10,7"
+                                        Cursor="No"
+                                        ToolTip="点击此区域可体验禁止态克制水平微震反馈。"
+                                        MouseLeftButtonDown="PlaygroundForbidden_OnMouseLeftButtonDown">
+                                    <TextBlock Text="禁止区 (点我)"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource MutedBrush}"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
+                                </Border>
+                            </Grid>
+
+                            <TextBox x:Name="PlaygroundTextBox"
+                                     Margin="0,0,0,8"
+                                     Cursor="IBeam"
+                                     Text="拖拽选中这段文字，测试工字梁与倾斜反馈"
+                                     ToolTip="测试横扫倾斜角及拖拽选字时微衬线紧缩感。"
+                                     PreviewMouseLeftButtonDown="PlaygroundTextBox_OnPreviewMouseLeftButtonDown"
+                                     PreviewQueryContinueDrag="PlaygroundTextBox_OnPreviewQueryContinueDrag" />
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="6" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="6" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0"
+                                        Background="{StaticResource CanvasBrush}"
+                                        BorderBrush="{StaticResource HairlineBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="6,7"
+                                        Cursor="SizeWE"
+                                        ToolTip="按住拖动可测试水平缩放张力反馈。">
+                                    <TextBlock Text="↔ 缩放"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               HorizontalAlignment="Center" />
+                                </Border>
+                                <Border Grid.Column="2"
+                                        Background="{StaticResource CanvasBrush}"
+                                        BorderBrush="{StaticResource HairlineBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="6,7"
+                                        Cursor="Cross"
+                                        ToolTip="测试十字准星与各向对称速度拉伸。">
+                                    <TextBlock Text="┼ 准星"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               HorizontalAlignment="Center" />
+                                </Border>
+                                <Border Grid.Column="4"
+                                        Background="{StaticResource CanvasBrush}"
+                                        BorderBrush="{StaticResource HairlineBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="6,7"
+                                        Cursor="Help"
+                                        ToolTip="测试问号帮助指针形态。">
+                                    <TextBlock Text="? 帮助"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               HorizontalAlignment="Center" />
+                                </Border>
+                            </Grid>
+
+                            <TextBlock x:Name="PlaygroundFeedbackText"
+                                       Style="{StaticResource SectionNote}"
+                                       Margin="0,9,0,0"
+                                       Foreground="{StaticResource AccentDarkBrush}"
+                                       Text="悬停或点击上方小组件即可即时体验。" />
                         </StackPanel>
                     </Border>
 
@@ -563,8 +687,8 @@
                                                Text="锚定甩动强度" />
                                     <Slider x:Name="StretchSlider"
                                             Minimum="0"
-                                            Maximum="1.5"
-                                            TickFrequency="0.02"
+                                            Maximum="5"
+                                            TickFrequency="0.05"
                                             ValueChanged="AnyControl_OnChanged" />
                                 </StackPanel>
                                 <Border Grid.Column="1"

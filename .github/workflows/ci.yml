@@ -41,23 +41,16 @@ jobs:
           -p:DebugType=None
           -o artifacts/MorphCursor
 
-      - name: Add distribution files
+      - name: Package
+        id: package
         shell: pwsh
-        run: |
-          Copy-Item README.md,README.zh-CN.md,LICENSE,CHANGELOG.md,Install.cmd,Uninstall.cmd -Destination artifacts/MorphCursor
-          Copy-Item SUPPORT.md,SUPPORT.zh-CN.md,SECURITY.md,SECURITY.zh-CN.md -Destination artifacts/MorphCursor
-          Copy-Item assets -Destination artifacts/MorphCursor/assets -Recurse
-          Copy-Item tools -Destination artifacts/MorphCursor/tools -Recurse
-          Copy-Item docs/RELEASE-7.1.6-REVIEW.md -Destination artifacts/MorphCursor
-          Compress-Archive -Path artifacts/MorphCursor -DestinationPath artifacts/MorphCursor-7.1.6-win-x64.zip
-          $hash = (Get-FileHash artifacts/MorphCursor-7.1.6-win-x64.zip -Algorithm SHA256).Hash
-          "$hash  MorphCursor-7.1.6-win-x64.zip" |
-            Set-Content artifacts/MorphCursor-7.1.6-SHA256.txt
+        run: ./.github/scripts/Package-Windows.ps1
 
       - name: Upload package
         uses: actions/upload-artifact@v7
         with:
-          name: MorphCursor-7.1.6-win-x64
+          name: ${{ steps.package.outputs.name }}
           path: |
-            artifacts/MorphCursor-7.1.6-win-x64.zip
-            artifacts/MorphCursor-7.1.6-SHA256.txt
+            ${{ steps.package.outputs.zip }}
+            ${{ steps.package.outputs.checksum }}
+          if-no-files-found: error

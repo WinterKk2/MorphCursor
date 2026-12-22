@@ -7,4 +7,5 @@ public readonly record struct CursorSnapshot(
     bool IsVisible,
     bool IsLeftButtonDown,
     bool IsRightButtonDown,
-    nint Handle);
+    nint Handle,
+    bool IsMiddleButtonDown = false);

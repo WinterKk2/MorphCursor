@@ -21,15 +21,16 @@ namespace MorphCursor.App;
 public partial class SettingsWindow : Window
 {
     private static readonly Brush NormalBorderBrush =
-        new SolidColorBrush(Color.FromRgb(216, 220, 213));
+        CreateFrozenBrush(Color.FromRgb(216, 220, 213));
     private static readonly Brush ErrorBorderBrush =
-        new SolidColorBrush(Color.FromRgb(198, 83, 83));
+        CreateFrozenBrush(Color.FromRgb(198, 83, 83));
 
     private readonly Action<CursorSettings> _settingsChanged;
     private readonly Func<bool, bool> _autoStartChanged;
     private readonly Func<CursorPreset, CursorSettings> _getPresetSettings;
     private CursorSettings _settings;
     private bool _isLoading = true;
+    private int _playgroundClicks;
 
     public SettingsWindow(
         CursorSettings settings,
@@ -44,6 +45,11 @@ public partial class SettingsWindow : Window
         _getPresetSettings = getPresetSettings;
         _settingsChanged = settingsChanged;
         InitializeComponent();
+#if MORPHCURSOR_PREVIEW
+        Title = $"MorphCursor {GetType().Assembly.GetName().Version?.ToString(3)} 试用版";
+        AutoStartBox.IsEnabled = false;
+        AutoStartBox.Content = "试用版保留原有开机启动设置";
+#endif
         SettingsPathText.Text =
             $"当前配置：{settingsPath}\n" +
             $"预设记忆：{Path.Combine(
@@ -73,6 +79,8 @@ public partial class SettingsWindow : Window
             CursorPreset.WindowsClassic => 3,
             _ => 0
         };
+        LinkStyleBox.SelectedIndex =
+            settings.LinkStyle == LinkCursorStyle.Hand ? 1 : 0;
         RefreshRateSlider.Value = settings.RefreshRate;
         FollowFrequencySlider.Value = settings.FollowFrequency;
         DampingSlider.Value = settings.DampingRatio;
@@ -87,6 +95,8 @@ public partial class SettingsWindow : Window
         RightClickColorBox.BorderBrush = NormalBorderBrush;
         HideNativeCursorBox.IsChecked = settings.HideNativeCursor;
         ShellFallbackBox.IsChecked = settings.ShellCursorFallback;
+        PauseInFullscreenBox.IsChecked = settings.PauseInFullscreen;
+        ClickAnchorSnapBox.IsChecked = settings.ClickAnchorSnap;
         AutoStartBox.IsChecked = settings.AutoStart;
         DiagnosticsBox.IsChecked = settings.ShowDiagnostics;
         UpdateColorSwatches();
@@ -113,6 +123,21 @@ public partial class SettingsWindow : Window
 
         UpdateSettings(presetSettings);
         ApplyCurrentControls("已应用预设并自动保存。");
+    }
+
+    private void LinkStyleBox_OnSelectionChanged(
+        object sender,
+        SelectionChangedEventArgs e)
+    {
+        if (_isLoading)
+        {
+            return;
+        }
+
+        ApplyCurrentControls(
+            LinkStyleBox.SelectedIndex == 1
+                ? "链接反馈已切换为“灵动手型”。"
+                : "链接反馈已切换为“极简圆环”。");
     }
 
     private void AnyControl_OnChanged(object sender, RoutedEventArgs e)
@@ -192,8 +217,12 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        target.Text =
-            $"#{dialog.Color.R:X2}{dialog.Color.G:X2}{dialog.Color.B:X2}";
+        var alphaPrefix = target.Text.Length == 9 && IsHexColor(target.Text)
+            ? target.Text.Substring(1, 2).ToUpperInvariant()
+            : string.Empty;
+        target.Text = alphaPrefix is { Length: 2 } && alphaPrefix != "FF"
+            ? $"#{alphaPrefix}{dialog.Color.R:X2}{dialog.Color.G:X2}{dialog.Color.B:X2}"
+            : $"#{dialog.Color.R:X2}{dialog.Color.G:X2}{dialog.Color.B:X2}";
         ValidateAndApplyColors();
     }
 
@@ -234,7 +263,9 @@ public partial class SettingsWindow : Window
                 3 => CursorPreset.WindowsClassic,
                 _ => CursorPreset.VibeMinimal
             },
-            LinkStyle = LinkCursorStyle.Circle,
+            LinkStyle = LinkStyleBox.SelectedIndex == 1
+                ? LinkCursorStyle.Hand
+                : LinkCursorStyle.Circle,
             RefreshRate = (int)Math.Round(RefreshRateSlider.Value),
             FollowFrequency = FollowFrequencySlider.Value,
             DampingRatio = DampingSlider.Value,
@@ -251,6 +282,8 @@ public partial class SettingsWindow : Window
                 : _settings.RightClickColor,
             HideNativeCursor = HideNativeCursorBox.IsChecked == true,
             ShellCursorFallback = ShellFallbackBox.IsChecked == true,
+            PauseInFullscreen = PauseInFullscreenBox.IsChecked == true,
+            ClickAnchorSnap = ClickAnchorSnapBox.IsChecked == true,
             AutoStart = AutoStartBox.IsChecked == true,
             ShowDiagnostics = DiagnosticsBox.IsChecked == true
         }).Normalize();
@@ -265,7 +298,7 @@ public partial class SettingsWindow : Window
         FollowFrequencyValue.Text = $"{FollowFrequencySlider.Value:0.0}";
         DampingValue.Text = $"{DampingSlider.Value:0.00}";
         CursorSizeValue.Text = $"{CursorSizeSlider.Value:0.00}×";
-        StretchValue.Text = $"{StretchSlider.Value:0.00}";
+        StretchValue.Text = $"{StretchSlider.Value:0.00}×";
         InertiaSpeedValue.Text = $"{InertiaSpeedSlider.Value:0.0}";
         TransitionValue.Text = $"{TransitionSlider.Value:0.0}";
         StrokeWidthValue.Text = $"{StrokeWidthSlider.Value:0.0} px";
@@ -370,6 +403,64 @@ public partial class SettingsWindow : Window
 
     private void CloseButton_OnClick(object sender, RoutedEventArgs e) =>
         Close();
+
+    private void PlaygroundLinkButton_OnPreviewMouseDown(
+        object sender,
+        MouseButtonEventArgs e)
+    {
+        _playgroundClicks++;
+        var buttonName = e.ChangedButton switch
+        {
+            MouseButton.Left => "左键",
+            MouseButton.Right => "右键",
+            MouseButton.Middle => "中键",
+            _ => "按键"
+        };
+        PlaygroundFeedbackText.Text =
+            $"链接按钮已响应{buttonName}点击 #{_playgroundClicks}（观察圆环收紧与微核）。";
+    }
+
+    private void PlaygroundForbidden_OnMouseLeftButtonDown(
+        object sender,
+        MouseButtonEventArgs e)
+    {
+        PlaygroundFeedbackText.Text = "禁止区域已触发水平阻尼微震反馈。";
+    }
+
+    private void PlaygroundTextBox_OnPreviewMouseLeftButtonDown(
+        object sender,
+        MouseButtonEventArgs e)
+    {
+        if (PlaygroundTextBox.SelectionLength > 0 &&
+            (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
+        {
+            var point = e.GetPosition(PlaygroundTextBox);
+            var charIndex = PlaygroundTextBox.GetCharacterIndexFromPoint(
+                point,
+                snapToText: true);
+            if (charIndex >= PlaygroundTextBox.SelectionStart &&
+                charIndex <= PlaygroundTextBox.SelectionStart + PlaygroundTextBox.SelectionLength)
+            {
+                // 二次从已有选区内拖拽时先收起选区，避免触发 WPF 内部 OLE 拖放切回默认拖拽光标。
+                PlaygroundTextBox.SelectionLength = 0;
+            }
+        }
+    }
+
+    private void PlaygroundTextBox_OnPreviewQueryContinueDrag(
+        object sender,
+        System.Windows.QueryContinueDragEventArgs e)
+    {
+        e.Action = System.Windows.DragAction.Cancel;
+        e.Handled = true;
+    }
+
+    private static Brush CreateFrozenBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
 
     private static bool IsHexColor(string value)
     {

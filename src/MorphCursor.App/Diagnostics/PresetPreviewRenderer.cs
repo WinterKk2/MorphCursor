@@ -16,7 +16,7 @@ namespace MorphCursor.App.Diagnostics;
 internal static class PresetPreviewRenderer
 {
     private const int Width = 1280;
-    private const int Height = 890;
+    private const int Height = 1120;
 
     internal static void Save(string outputPath)
     {
@@ -69,7 +69,7 @@ internal static class PresetPreviewRenderer
             ShellCursorFallback = false,
             HideNativeCursor = false
         };
-        var panel = new Rect(left + 12, 12, 296, 866);
+        var panel = new Rect(left + 12, 12, 296, 1096);
         context.DrawRoundedRectangle(
             new SolidColorBrush(Color.FromRgb(26, 31, 38)),
             new Pen(
@@ -230,6 +230,42 @@ internal static class PresetPreviewRenderer
                 new Point(left + 46 + index * 46, 832),
                 inertiaDirections[index]);
         }
+
+        DrawLabel(
+            context,
+            "禁止(整体)   手型(常态/点击)   →手型过渡",
+            new Point(left + 30, 888),
+            Color.FromRgb(144, 155, 166),
+            12);
+        DrawState(
+            settings,
+            context,
+            new Point(left + 54, 960),
+            CursorState.Forbidden);
+        var handSettings = settings with { LinkStyle = LinkCursorStyle.Hand };
+        DrawState(
+            handSettings,
+            context,
+            new Point(left + 118, 954),
+            CursorState.Link);
+        DrawState(
+            handSettings,
+            context,
+            new Point(left + 178, 954),
+            CursorState.Link,
+            leftPressed: true);
+        DrawTransitionFrame(
+            handSettings,
+            context,
+            new Point(left + 232, 954),
+            0.45,
+            CursorState.Link);
+        DrawTransitionFrame(
+            handSettings,
+            context,
+            new Point(left + 276, 954),
+            0.8,
+            CursorState.Link);
     }
 
     private static void DrawInertiaFrame(

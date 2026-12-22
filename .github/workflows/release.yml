@@ -15,7 +15,6 @@ jobs:
     env:
       CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
       CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-      GH_TOKEN: ${{ github.token }}
 
     steps:
       - name: Checkout
@@ -28,6 +27,7 @@ jobs:
 
       - name: Build and test
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           dotnet restore MorphCursor.sln
           dotnet build MorphCursor.sln -c Release --no-restore
           dotnet run --project tests/MorphCursor.SmokeTests/MorphCursor.SmokeTests.csproj -c Release --no-build
@@ -60,29 +60,23 @@ jobs:
           Remove-Item -LiteralPath $certificatePath -Force
 
       - name: Package
+        id: package
         shell: pwsh
-        run: |
-          Copy-Item README.md,README.zh-CN.md,LICENSE,CHANGELOG.md,Install.cmd,Uninstall.cmd -Destination artifacts/MorphCursor
-          Copy-Item SUPPORT.md,SUPPORT.zh-CN.md,SECURITY.md,SECURITY.zh-CN.md -Destination artifacts/MorphCursor
-          Copy-Item assets -Destination artifacts/MorphCursor/assets -Recurse
-          Copy-Item tools -Destination artifacts/MorphCursor/tools -Recurse
-          Copy-Item docs/RELEASE-7.1.6-REVIEW.md -Destination artifacts/MorphCursor
-          Compress-Archive -Path artifacts/MorphCursor -DestinationPath artifacts/MorphCursor-7.1.6-win-x64.zip
-          $hash = (Get-FileHash artifacts/MorphCursor-7.1.6-win-x64.zip -Algorithm SHA256).Hash
-          "$hash  MorphCursor-7.1.6-win-x64.zip" |
-            Set-Content artifacts/MorphCursor-7.1.6-SHA256.txt
+        run: ./.github/scripts/Package-Windows.ps1 -Tag $env:GITHUB_REF_NAME
 
       - name: Attest package provenance
         uses: actions/attest@v4
         with:
-          subject-path: artifacts/MorphCursor-7.1.6-win-x64.zip
+          subject-path: ${{ steps.package.outputs.zip }}
 
       - name: Publish GitHub release
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZIP: ${{ steps.package.outputs.zip }}
+          CHECKSUM: ${{ steps.package.outputs.checksum }}
+          NOTES: ${{ steps.package.outputs.notes }}
         run: |
-          $tag = $env:GITHUB_REF_NAME
-          gh release create $tag `
-            artifacts/MorphCursor-7.1.6-win-x64.zip `
-            artifacts/MorphCursor-7.1.6-SHA256.txt `
-            --generate-notes `
-            --verify-tag
+          gh release create $env:GITHUB_REF_NAME $env:ZIP $env:CHECKSUM `
+            --verify-tag --title "MorphCursor $env:GITHUB_REF_NAME" `
+            --notes-file $env:NOTES --latest

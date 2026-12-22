@@ -12,7 +12,10 @@ internal sealed class TrayIconService : IDisposable
     private readonly ToolStripMenuItem _neonItem;
     private readonly ToolStripMenuItem _dotItem;
     private readonly ToolStripMenuItem _windowsItem;
+    private readonly ToolStripMenuItem _linkCircleItem;
+    private readonly ToolStripMenuItem _linkHandItem;
     private readonly ToolStripMenuItem _shellFallbackItem;
+    private readonly ToolStripMenuItem _fullscreenPauseItem;
     private readonly ToolStripMenuItem _diagnosticsItem;
     private readonly ToolStripMenuItem _toggleItem;
     private bool _isSynchronizing;
@@ -23,8 +26,12 @@ internal sealed class TrayIconService : IDisposable
         bool initialCursorModeActive,
         Action<CursorPreset> setPreset,
         CursorPreset initialPreset,
+        Action<LinkCursorStyle> setLinkStyle,
+        LinkCursorStyle initialLinkStyle,
         Action<bool> setShellFallback,
         bool initialShellFallback,
+        Action<bool> setFullscreenPause,
+        bool initialFullscreenPause,
         Action<bool> setDiagnostics,
         bool initialDiagnostics,
         Action exitApplication)
@@ -87,6 +94,30 @@ internal sealed class TrayIconService : IDisposable
             presetItem.DropDownItems.Add(item.MenuItem);
         }
 
+        var linkStyleItem = new ToolStripMenuItem("链接样式");
+        _linkCircleItem = new ToolStripMenuItem("极简圆环")
+        {
+            Checked = initialLinkStyle == LinkCursorStyle.Circle
+        };
+        _linkHandItem = new ToolStripMenuItem("灵动手型")
+        {
+            Checked = initialLinkStyle == LinkCursorStyle.Hand
+        };
+        _linkCircleItem.Click += (_, _) =>
+        {
+            _linkCircleItem.Checked = true;
+            _linkHandItem.Checked = false;
+            setLinkStyle(LinkCursorStyle.Circle);
+        };
+        _linkHandItem.Click += (_, _) =>
+        {
+            _linkCircleItem.Checked = false;
+            _linkHandItem.Checked = true;
+            setLinkStyle(LinkCursorStyle.Hand);
+        };
+        linkStyleItem.DropDownItems.Add(_linkCircleItem);
+        linkStyleItem.DropDownItems.Add(_linkHandItem);
+
         _shellFallbackItem = new ToolStripMenuItem(
             "开始菜单与任务栏系统备用指针")
         {
@@ -98,6 +129,20 @@ internal sealed class TrayIconService : IDisposable
             if (!_isSynchronizing)
             {
                 setShellFallback(_shellFallbackItem.Checked);
+            }
+        };
+
+        _fullscreenPauseItem = new ToolStripMenuItem(
+            "全屏游戏与视频时自动避让")
+        {
+            Checked = initialFullscreenPause,
+            CheckOnClick = true
+        };
+        _fullscreenPauseItem.CheckedChanged += (_, _) =>
+        {
+            if (!_isSynchronizing)
+            {
+                setFullscreenPause(_fullscreenPauseItem.Checked);
             }
         };
 
@@ -120,7 +165,9 @@ internal sealed class TrayIconService : IDisposable
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_toggleItem);
         menu.Items.Add(presetItem);
+        menu.Items.Add(linkStyleItem);
         menu.Items.Add(_shellFallbackItem);
+        menu.Items.Add(_fullscreenPauseItem);
         menu.Items.Add(_diagnosticsItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(exitItem);
@@ -167,8 +214,14 @@ internal sealed class TrayIconService : IDisposable
                 settings.Preset == CursorPreset.SoftDot;
             _windowsItem.Checked =
                 settings.Preset == CursorPreset.WindowsClassic;
+            _linkCircleItem.Checked =
+                settings.LinkStyle == LinkCursorStyle.Circle;
+            _linkHandItem.Checked =
+                settings.LinkStyle == LinkCursorStyle.Hand;
             _shellFallbackItem.Checked =
                 settings.ShellCursorFallback;
+            _fullscreenPauseItem.Checked =
+                settings.PauseInFullscreen;
             _diagnosticsItem.Checked =
                 settings.ShowDiagnostics;
         }

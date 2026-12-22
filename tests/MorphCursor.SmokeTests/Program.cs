@@ -67,7 +67,20 @@ var tests = new (string Name, Action Run)[]
     ("Radial stretch keeps center invariant", RadialStretchKeepsCenterInvariant),
     ("Help state renders in normal desktop and yields in shell", HelpStateRendersInNormalDesktopAndYieldsInShell),
     ("Spring snap handles uninitialized state", SpringSnapHandlesUninitializedState),
-    ("Visual inertia settles after rebound", VisualInertiaSettlesAfterRebound)
+    ("Visual inertia settles after rebound", VisualInertiaSettlesAfterRebound),
+    ("Legacy and invalid bindings use original animations", ButtonAnimationDefaults),
+    ("Bindings survive preset switches and theme export", ButtonAnimationPersistence),
+    ("Every button combination drives the assigned motions", ButtonAnimationCombinations),
+    ("Shared motions wait for the final release", SharedAnimationRelease),
+    ("Release energy is bounded and saved per preset", ReleaseEnergyIsPersisted),
+    ("Release oscillates with decreasing peaks until idle", ReleaseOscillatesAndSettles),
+    ("Spring energy and timing are frame independent", ReleaseEnergyAndTiming),
+    ("Middle press contracts, holds and restores with bounce off", MiddleFeedbackWithoutBounce),
+    ("Chords, rapid taps and visibility changes do not stack impulses", ClicksDoNotStack),
+    ("Rebound stays on the pressed part and scales with displacement", ReboundTracksDeformation),
+    ("A release cannot migrate across pointer shapes", ReleaseCannotChangeShapes),
+    ("Cut arrow folds the corner on the pressed side", CutArrowMirrorsCornerMotion),
+    ("Windows left folds only wings and right still tilts", WindowsWingsStayIndependent)
 };
 
 var failures = new List<string>();
@@ -1192,6 +1205,365 @@ static void VisualInertiaSettlesAfterRebound()
     }
 
     Assert(inertia.IsSettled(), "inertia settles back to idle threshold");
+}
+
+static void ButtonAnimationDefaults()
+{
+    var original = CursorThemeCodec.Deserialize("""{"settings":{}}""").Settings;
+    var invalid = original with
+    {
+        LeftButtonAnimation = (ButtonAnimation)(-1),
+        MiddleButtonAnimation = (ButtonAnimation)99,
+        RightButtonAnimation = (ButtonAnimation)404
+    };
+    Assert(invalid.Normalize() == original, "invalid animations restore their own defaults");
+    foreach (var preset in Enum.GetValues<CursorPreset>())
+    {
+        var defaults = PresetCatalog.Create(preset);
+        Assert(defaults.LeftButtonAnimation == ButtonAnimation.Primary &&
+            defaults.MiddleButtonAnimation == ButtonAnimation.Squeeze &&
+            defaults.RightButtonAnimation == ButtonAnimation.Secondary, "original mapping");
+        Assert(original.LeftButtonAnimation == defaults.LeftButtonAnimation &&
+            original.MiddleButtonAnimation == defaults.MiddleButtonAnimation &&
+            original.RightButtonAnimation == defaults.RightButtonAnimation, "legacy theme");
+    }
+}
+
+static void ButtonAnimationPersistence()
+{
+    var current = PresetCatalog.Create(CursorPreset.WindowsClassic) with
+    {
+        LeftButtonAnimation = ButtonAnimation.None,
+        MiddleButtonAnimation = ButtonAnimation.Primary,
+        RightButtonAnimation = ButtonAnimation.Primary
+    };
+    var profile = new PresetProfiles(current);
+    var other = profile.Get(CursorPreset.SoftDot, current);
+    Assert(other == PresetCatalog.Create(CursorPreset.SoftDot), "another preset keeps its bindings");
+    Assert(profile.Get(current.Preset, other) == current, "restore disabled and repeated bindings");
+    var theme = CursorThemeCodec.Deserialize(CursorThemeCodec.Serialize(current));
+    Assert(theme.Settings == current, "button bindings survive theme export");
+    Assert(profile.Reset(current.Preset, current) == PresetCatalog.Create(current.Preset),
+        "profile reset restores bindings");
+}
+
+static void ButtonAnimationCombinations()
+{
+    var options = Enum.GetValues<ButtonAnimation>();
+    foreach (var preset in Enum.GetValues<CursorPreset>())
+    foreach (var left in options)
+    foreach (var middle in options)
+    foreach (var right in options)
+    {
+        var defaults = PresetCatalog.Create(preset);
+        var settings = defaults with
+        {
+            LeftButtonAnimation = left,
+            MiddleButtonAnimation = middle,
+            RightButtonAnimation = right
+        };
+        var expected = new ClickFeedback();
+        var actual = new ClickFeedback();
+        // Each possible chord, including overlapping holds and rolling releases.
+        foreach (int mask in new[] { 1, 3, 2, 6, 7, 5, 4, 0 })
+        {
+            var held = new HashSet<ButtonAnimation>();
+            if ((mask & 1) != 0) held.Add(left);
+            if ((mask & 2) != 0) held.Add(middle);
+            if ((mask & 4) != 0) held.Add(right);
+
+            for (int frame = 0; frame < (mask == 0 ? 120 : 15); frame++)
+            {
+                actual.Step((mask & 1) != 0, (mask & 4) != 0, (mask & 2) != 0, 0.01, settings);
+                expected.Step(held.Contains(ButtonAnimation.Primary), held.Contains(ButtonAnimation.Secondary),
+                    held.Contains(ButtonAnimation.Squeeze), 0.01, defaults);
+
+                Assert(actual.Left == expected.Left && actual.Right == expected.Right &&
+                    actual.Middle == expected.Middle && actual.LeftDeformation == expected.LeftDeformation &&
+                    actual.RightDeformation == expected.RightDeformation && actual.MiddleScale == expected.MiddleScale &&
+                    actual.IsAnimating == expected.IsAnimating, "remapped hold, tint and rebound");
+            }
+        }
+        Assert(!actual.IsAnimating, "all combinations settle");
+    }
+}
+
+static void SharedAnimationRelease()
+{
+    var settings = PresetCatalog.Create(CursorPreset.WindowsClassic) with
+    {
+        LeftButtonAnimation = ButtonAnimation.None,
+        MiddleButtonAnimation = ButtonAnimation.Primary,
+        RightButtonAnimation = ButtonAnimation.Primary
+    };
+    var f = new ClickFeedback();
+    f.Step(true, false, false, 0.05, settings);
+    Assert(!f.IsAnimating && f.Left == 0 && f.Right == 0 && f.Middle == 0, "disabled key stays idle");
+    for (int i = 0; i < 10; i++)
+        f.Step(false, true, false, 0.02, settings);
+    f.Step(false, true, true, 0.04, settings);
+    f.Step(false, false, true, 0.04, settings);
+    Assert(f.WindowsWingFold == 0.5 && f.Left == 1 && !f.IsAnimating, "second button keeps wings folded");
+    f.Step(true, false, false, 0.04, settings);
+    Assert(f.WindowsWingFold < 0 && f.ArrowDeflection == 0 && f.MiddleScale == 1,
+        "just the folded wings rebound on the last release");
+}
+
+static void ReleaseEnergyIsPersisted()
+{
+    var original = CursorThemeCodec.Deserialize("""{"settings":{}}""").Settings;
+    Assert(original.ReleaseBounceEnergy == 1, "legacy themes get the default");
+    foreach (var (raw, expected) in new[] { (-1d, 0d), (6d, 4d), (double.NaN, 1d), (2.35, 2.35) })
+    {
+        var normalized = (original with { ReleaseBounceEnergy = raw }).Normalize();
+        Assert(normalized.ReleaseBounceEnergy == expected, "energy limits");
+        var imported = CursorThemeCodec.Deserialize(CursorThemeCodec.Serialize(normalized));
+        Assert(imported.Settings.ReleaseBounceEnergy == expected, "theme round trip");
+    }
+    var profiles = new PresetProfiles(original);
+    profiles.Remember(original with { ReleaseBounceEnergy = 0 });
+    var dot = profiles.Get(CursorPreset.SoftDot, original);
+    Assert(dot.ReleaseBounceEnergy == 1, "other presets keep their own setting");
+    profiles.Remember(dot with { ReleaseBounceEnergy = 3 });
+    var restored = new PresetProfiles(original with { ReleaseBounceEnergy = 0 }, profiles.Snapshot());
+    Assert(restored.Get(CursorPreset.SoftDot, original).ReleaseBounceEnergy == 3, "restore saved value");
+    Assert(restored.Reset(CursorPreset.SoftDot, original).ReleaseBounceEnergy == 1, "preset reset");
+}
+
+static void ReleaseOscillatesAndSettles()
+{
+    foreach (var preset in Enum.GetValues<CursorPreset>())
+    foreach (var hz in new[] { 30, 60, 144, 240 })
+    foreach (var button in new[] { 0, 1, 2 })
+    {
+        var settings = PresetCatalog.Create(preset);
+        var click = new ClickFeedback();
+        double dt = 1d / hz;
+        for (int frame = 0; frame < hz; frame++)
+            click.Step(button == 0, button == 2, button == 1, dt, settings);
+
+        Assert(!click.IsAnimating, "stationary hold can sleep");
+        int sign = -1, reversals = 0;
+        double peak = 0, lastPeak = 1, opacity = 1;
+        for (int frame = 0; frame < hz; frame++)
+        {
+            click.Step(false, false, false, dt, settings);
+            double displacement = button switch
+            {
+                0 => click.LeftDeformation,
+                1 => (1 - click.MiddleScale) / 0.18,
+                _ => click.RightDeformation
+            };
+            double paint = click.Left + click.Middle + click.Right;
+            Assert(paint >= 0 && paint <= opacity, "release colour never flashes again");
+            opacity = paint;
+            if (button != 1)
+                Assert(click.MiddleScale == 1, "no global pulse for side buttons");
+
+            // At 30 Hz the first frame is already near peak extension.
+            if (displacement < 0 || peak > 0)
+            {
+                if (displacement * sign < 0)
+                {
+                    Assert(peak > 0 && peak < lastPeak, $"damped half cycles {preset} {hz} button={button} frame={frame} peak={peak} previous={lastPeak}");
+                    lastPeak = peak;
+                    peak = 0;
+                    sign = -sign;
+                    reversals++;
+                }
+                peak = Math.Max(peak, Math.Abs(displacement));
+            }
+            if (!click.IsAnimating)
+                break;
+        }
+        Assert(reversals >= 5, "repeated oscillations");
+        Assert(!click.IsAnimating && click.MiddleScale == 1 &&
+            click.LeftDeformation == 0 && click.RightDeformation == 0, "returns to rest");
+    }
+}
+
+static void ReleaseEnergyAndTiming()
+{
+    double Sample(double energy, int steps)
+    {
+        var settings = PresetCatalog.Create(CursorPreset.VibeMinimal) with { ReleaseBounceEnergy = energy };
+        var click = new ClickFeedback();
+        for (int i = 0; i < 20; i++)
+            click.Step(true, false, false, 0.01, settings);
+        for (int i = 0; i < steps; i++)
+            click.Step(false, false, false, 0.04 / steps, settings);
+        return -click.LeftDeformation;
+    }
+    double normal = Sample(1, 1);
+    Assert(normal > 0.70 && normal < 0.71, "opposite excursion of the compressed wing");
+    Assert(Sample(0, 4) == 0, "disabled spring");
+    Assert(Math.Abs(Sample(1, 10) - normal) < 1e-12, "same time, different frame sizes");
+    Assert(Math.Abs(Sample(4, 6) - 2 * normal) < 1e-12, "amplitude follows square root of energy");
+    Assert(Math.Abs(Sample(0.25, 2) - normal / 2) < 1e-12, "low energy");
+}
+
+static void MiddleFeedbackWithoutBounce()
+{
+    var settings = new CursorSettings { ReleaseBounceEnergy = 0 };
+    var click = new ClickFeedback();
+    click.Step(false, false, true, 0.01, settings);
+    double startScale = click.MiddleScale;
+    for (int i = 0; i < 99; i++)
+        click.Step(false, false, true, 0.01, settings);
+    Assert(Math.Abs(click.MiddleScale - 0.82) < 1e-10 && click.MiddleScale < startScale, "contracts");
+    Assert(!click.IsAnimating && click.Middle == 1, "stable hold");
+    click.Step(false, false, false, 0.01, settings);
+    Assert(click.MiddleScale > 0.82 && click.MiddleScale < 1, "smooth release without overshoot");
+    click.Step(false, false, false, 0.03, settings);
+    for (int i = 0; i < 20; i++)
+    {
+        click.Step(false, false, false, 0.01, settings);
+        Assert(click.MiddleScale == 1, "no oscillation");
+    }
+    Assert(click.Middle == 0 && !click.IsAnimating, "settled without extra effects");
+}
+
+static void ClicksDoNotStack()
+{
+    var settings = new CursorSettings { ReleaseBounceEnergy = 4 };
+    var click = new ClickFeedback();
+    click.Step(true, false, true, 0.02, settings);
+    click.Step(true, false, false, 0.04, settings);
+    Assert(click.LeftDeformation > 0 && click.MiddleScale > 1, "independent release during chord");
+    click.Step(false, false, false, 0.04, settings);
+    Assert(click.LeftDeformation < 0, "left release");
+    for (int i = 0; i < 250; i++)
+    {
+        click.Step(false, i % 7 == 0, i % 11 == 0, 0.009, settings);
+        Assert(Math.Abs(click.RightDeformation) < 2 &&
+            click.MiddleScale is >= 0.82 and <= 1.36, "bounded energy on repeated taps");
+    }
+    click.Step(false, false, true, 0.02, settings);
+    click.Reset();
+    click.Step(false, false, false, 0.02, settings);
+    Assert(click.MiddleScale == 1 && !click.IsAnimating, "no ghost release");
+}
+
+static void ReboundTracksDeformation()
+{
+    var settings = PresetCatalog.Create(CursorPreset.VibeMinimal);
+    var tap = new ClickFeedback();
+    var hold = new ClickFeedback();
+    for (int i = 0; i < 30; i++)
+        hold.Step(true, false, false, 0.01, settings);
+    tap.Step(true, false, false, 0.01, settings);
+    var depth = tap.LeftDeformation;
+    tap.Step(false, false, false, 0.04, settings);
+    hold.Step(false, false, false, 0.04, settings);
+    Assert(tap.LeftDeformation < 0 && depth < 0.5 &&
+        Math.Abs(tap.LeftDeformation - hold.LeftDeformation * depth) < 1e-9, "actual depth drives amplitude");
+    Assert(tap.RightDeformation == 0 && hold.RightDeformation == 0, "unpressed wing stays fixed");
+
+    var arrow = PresetCatalog.Create(CursorPreset.NeonTrail);
+    var twist = new ClickFeedback();
+    for (int i = 0; i < 30; i++)
+        twist.Step(false, true, false, 0.01, arrow);
+    for (int i = 0; i < 2; i++)
+        twist.Step(false, false, false, 0.05, arrow);
+    hold.Step(false, false, false, 0.03, settings);
+    hold.Step(false, false, false, 0.03, settings);
+    Assert(twist.LeftDeformation == 0 && twist.RightDeformation < 0 && hold.LeftDeformation > 0,
+        "twist settles more slowly than a wing");
+}
+
+static void CutArrowMirrorsCornerMotion()
+{
+    const CursorPreset preset = CursorPreset.NeonTrail;
+    foreach (var hz in new[] { 30, 60, 144, 240 })
+    foreach (double energy in new[] { 0d, 1d, 4d })
+    {
+        var settings = PresetCatalog.Create(preset) with { ReleaseBounceEnergy = energy };
+        var left = new ClickFeedback();
+        var right = new ClickFeedback();
+        var middle = new ClickFeedback();
+        var both = new ClickFeedback();
+        bool swungBack = false;
+        for (int i = 0; i < 2 * hz; i++)
+        {
+            bool down = i < hz / 2;
+            double dt = 1d / hz;
+            left.Step(down, false, false, dt, settings);
+            right.Step(false, down, false, dt, settings);
+            middle.Step(false, false, down, dt, settings);
+            both.Step(down, down, false, dt, settings);
+            Assert(left.ArrowDeflection == -right.ArrowDeflection, "opposite throughout press and release");
+            Assert(left.CutCornerOffsets.Right == 0 && right.CutCornerOffsets.Left == 0,
+                "one corner per button, including on overshoot");
+            Assert(left.CutCornerOffsets.Left == right.CutCornerOffsets.Right &&
+                left.CutCornerOffsets.Left == -1.4 * left.ArrowDeflection, "equal mirrored insets");
+            Assert(both.CutCornerOffsets == (left.CutCornerOffsets.Left, right.CutCornerOffsets.Right),
+                "both corners fold when tilts cancel");
+            Assert(middle.CutCornerOffsets == (0, 0), "middle does not pull either corner");
+            Assert(left.ArrowCompression == 0 && left.MiddleScale == 1, "left does not shrink the arrow");
+            Assert(both.ArrowDeflection == 0 && middle.ArrowDeflection == 0, "no twist on chord or middle");
+            if (down)
+                Assert(left.ArrowDeflection < 0 && middle.MiddleScale < 1, "tilt and squeeze are distinct");
+            else
+                swungBack |= left.ArrowDeflection > 0;
+        }
+        Assert(swungBack == (energy > 0), "opposite recoil follows energy setting");
+        Assert(!left.IsAnimating && !right.IsAnimating && !both.IsAnimating, "returns to neutral");
+        left.Step(true, false, false, 0.04, settings, CursorState.Link);
+        Assert(left.ArrowCompression > 0 && left.ArrowDeflection == 0, "link behaviour stays separate");
+    }
+}
+
+static void WindowsWingsStayIndependent()
+{
+    foreach (var hz in new[] { 30, 60, 144, 240 })
+    foreach (double energy in new[] { 0d, 1d, 4d })
+    {
+        var settings = PresetCatalog.Create(CursorPreset.WindowsClassic) with { ReleaseBounceEnergy = energy };
+        var left = new ClickFeedback();
+        var right = new ClickFeedback();
+        var middle = new ClickFeedback();
+        var both = new ClickFeedback();
+        bool opened = false;
+        for (int i = 0; i < hz * 2; i++)
+        {
+            var down = i < hz / 2;
+            var dt = 1d / hz;
+            left.Step(down, false, false, dt, settings);
+            right.Step(false, down, false, dt, settings);
+            middle.Step(false, false, down, dt, settings);
+            both.Step(down, down, false, dt, settings);
+            Assert(left.ArrowCompression == 0 && left.ArrowDeflection == 0 &&
+                left.MiddleScale == 1, "no rotation or whole shape squeeze");
+            Assert(middle.WindowsWingFold == 0 && middle.ArrowDeflection == 0, "middle only scales");
+            Assert(left.WindowsWingFold == left.LeftDeformation * 0.5,
+                "both compression and outward recoil are at half travel");
+            Assert(right.WindowsWingFold == 0 && right.ArrowDeflection == right.RightDeformation,
+                "right still rotates");
+            Assert(both.WindowsWingFold == left.WindowsWingFold &&
+                both.ArrowDeflection == right.ArrowDeflection, "independent springs");
+            if (down)
+                Assert(left.WindowsWingFold > 0 && left.WindowsWingFold <= 0.5, "small inward fold");
+            else
+                opened |= left.WindowsWingFold < 0;
+        }
+        Assert(opened == (energy > 0), "only overshoot when enabled");
+        Assert(!both.IsAnimating && both.WindowsWingFold == 0 && both.ArrowDeflection == 0, "restored");
+        left.Step(true, false, false, 0.04, settings, CursorState.Link);
+        Assert(left.WindowsWingFold == 0 && left.ArrowCompression > 0, "no wing effect on a link");
+    }
+}
+
+static void ReleaseCannotChangeShapes()
+{
+    var settings = new CursorSettings();
+    var click = new ClickFeedback();
+    click.Step(true, true, false, 0.04, settings);
+    click.Step(true, false, false, 0.04, settings);
+    click.OnShapeChanged();
+    Assert(click.RightDeformation == 0 && click.Right == 0 && click.LeftDeformation > 0,
+        "cancel only unheld motion");
+    click.Step(true, false, false, 0.01, settings, CursorState.Link);
+    Assert(click.RightDeformation == 0, "no ghost twist");
 }
 
 static void Assert(bool condition, string label)

@@ -1,7 +1,7 @@
 <h1 align="center">MorphCursor</h1>
 
 <p align="center">
-  A Windows pointer that stretches as you move and changes shape over text, links, and window edges.
+  A Windows pointer that stretches as you move, changes shape over links, and springs back when you release a button.
 </p>
 
 <p align="center">
@@ -24,6 +24,14 @@
 
 **Press `Ctrl+Alt+M` to restore the Windows pointer.** Press it again to resume. Closing Settings keeps MorphCursor running. Double-click the tray icon to reopen Settings or right-click it and choose **退出** to quit.
 
+## Assign button animations
+
+Open **按键动效** and choose a preset. Each button can use any of that preset’s three animations or **无动效** (off). In the Cut Arrow example below, the left button folds the left corner, the middle button folds the right corner, and the right button squeezes the whole pointer. The assignments only affect how the pointer looks.
+
+![Cut Arrow with a separate animation for the left, middle and right mouse buttons](assets/button-animations.png)
+
+Hold a button over the preview to test it. If two buttons share a motion, release both to see it rebound. **恢复默认动效** resets only the current preset’s button assignments.
+
 ## Tune the pointer
 
 The settings window and tray menu are in Simplified Chinese. Changes take effect immediately and save automatically.
@@ -31,6 +39,8 @@ The settings window and tray menu are in Simplified Chinese. Changes take effect
 | Setting | What to try |
 | --- | --- |
 | Preset · 预设外观 | Choose Chevron, Cut Arrow, Soft Dot, or Windows Classic. Each remembers its own size, colors, stroke, link style, and motion. |
+| Colors · 指针配色 | Set the base color (**主色**) and button effect color (**按键动效色**) separately. |
+| Rebound · 运动手感 → 回弹势能 | Try the same press at 0, 1× and 4×. Zero disables the bounce. At equal press depth, 4× energy gives about twice the default amplitude. |
 | Link style · 链接指针样式 | Choose a ring (**极简圆环**) or a hand (**灵动手型**) with any preset. You can also switch from the tray. |
 | Inertia · 锚定甩动强度 | Try `0×` for no stretch, then increase it up to `5×`. The pointer body bends opposite the direction of travel. Windows still determines where clicks land. |
 | Motion · 运动与刷新 | Adjust follow speed and damping, then set a refresh cap between 30 and 240 Hz. |
@@ -88,6 +98,8 @@ Exported themes use a versioned JSON wrapper. This example selects the hand curs
 ```
 
 `linkStyle` accepts `Circle` or `Hand`. The legacy preset ID `NeonTrail` means Cut Arrow. Older trail settings are ignored.
+
+Themes also store `leftButtonAnimation`, `middleButtonAnimation`, `rightButtonAnimation`, and `releaseBounceEnergy`. Older themes default to `Primary`, `Squeeze`, `Secondary`, and `1` respectively. Set a button to `None` to disable its animation.
 
 Enable **登录 Windows 后自动启动** to start in the tray at sign-in. If you move a portable copy, open it again from the new location to refresh the startup entry. You can also launch it with `MorphCursor.exe --start-minimized`.
 

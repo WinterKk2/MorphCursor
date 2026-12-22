@@ -22,6 +22,12 @@ public sealed record CursorSettings
 
     public LinkCursorStyle LinkStyle { get; init; } = LinkCursorStyle.Circle;
 
+    public ButtonAnimation LeftButtonAnimation { get; init; } = ButtonAnimation.Primary;
+
+    public ButtonAnimation MiddleButtonAnimation { get; init; } = ButtonAnimation.Squeeze;
+
+    public ButtonAnimation RightButtonAnimation { get; init; } = ButtonAnimation.Secondary;
+
     public bool HideNativeCursor { get; init; } = true;
 
     public bool ShellCursorFallback { get; init; } = true;
@@ -40,6 +46,8 @@ public sealed record CursorSettings
 
     public double InertiaSpeed { get; init; } = 12;
 
+    public double ReleaseBounceEnergy { get; init; } = 1;
+
     public double ClickPulseDuration { get; init; } = 0.42;
 
     public double ClickPulseSize { get; init; } = 32;
@@ -53,6 +61,9 @@ public sealed record CursorSettings
         LinkStyle = Enum.IsDefined(LinkStyle)
             ? LinkStyle
             : LinkCursorStyle.Circle,
+        LeftButtonAnimation = Enum.IsDefined(LeftButtonAnimation) ? LeftButtonAnimation : ButtonAnimation.Primary,
+        MiddleButtonAnimation = Enum.IsDefined(MiddleButtonAnimation) ? MiddleButtonAnimation : ButtonAnimation.Squeeze,
+        RightButtonAnimation = Enum.IsDefined(RightButtonAnimation) ? RightButtonAnimation : ButtonAnimation.Secondary,
         AnimationRevision = Math.Max(AnimationRevision, 3),
         RefreshRate = Math.Clamp(RefreshRate, 30, 240),
         FollowFrequency = Math.Clamp(FollowFrequency, 1, 60),
@@ -68,6 +79,9 @@ public sealed record CursorSettings
         TransitionSpeed = Math.Clamp(TransitionSpeed, 1, 30),
         VelocityStretchStrength = Math.Clamp(VelocityStretchStrength, 0, 5.0),
         InertiaSpeed = Math.Clamp(InertiaSpeed, 1, 30),
+        ReleaseBounceEnergy = double.IsFinite(ReleaseBounceEnergy)
+            ? Math.Clamp(ReleaseBounceEnergy, 0, 4)
+            : 1,
         ClickPulseDuration = Math.Clamp(ClickPulseDuration, 0.1, 1.2),
         ClickPulseSize = Math.Clamp(ClickPulseSize, 10, 64),
         GlowStrength = Math.Clamp(GlowStrength, 0, 2),

@@ -1,12 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
   <title id="title">MorphCursor</title>
-  <desc id="desc">A minimal mint V on a dark rounded square.</desc>
-  <rect x="12" y="12" width="232" height="232" rx="54" fill="#101317"/>
-  <path
-    d="M64 72 L128 178 L192 72"
-    fill="none"
-    stroke="#70F6D2"
-    stroke-width="30"
-    stroke-linecap="round"
-    stroke-linejoin="round"/>
+  <desc id="desc">A folded ivory pointer and a clay-colored dot on a spruce tile.</desc>
+  <path fill="#30423D" d="M128 6 C191 6 213 7 233 28 C250 46 250 74 250 128 C250 192 248 215 229 233 C211 250 182 250 128 250 C66 250 43 248 25 230 C6 211 6 186 6 128 C6 68 7 43 27 24 C46 6 73 6 128 6 Z"/>
+  <path fill="#FDF7E9" d="M52 65 C49 55 57 48 67 53 L204 120 C216 126 214 138 201 140 L147 147 Q142 148 139 154 L112 205 C106 216 94 214 91 202 Z"/>
+  <path fill="#A3BAAC" d="M58 57 Q59 56 61 58 L148 147 Q142 148 139 154 L112 205 Q109 211 103 211 L122 149 Q124 144 120 139 Z"/>
+  <path fill="#E8A584" d="M203 69 A21 21 0 1 1 161 69 A21 21 0 1 1 203 69 Z"/>
 </svg>

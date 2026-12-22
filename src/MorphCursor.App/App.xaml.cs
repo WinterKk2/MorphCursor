@@ -72,16 +72,26 @@ public partial class App : System.Windows.Application
         });
 
         var source = new SettingsStore();
-        _settingsStore = source;
 #if MORPHCURSOR_PREVIEW
-        // Seed the trial from the installed preferences, then save only its own copy.
-        _settingsStore = new SettingsStore(
-            Path.Combine(Path.GetDirectoryName(source.UserSettingsPath)!, "Preview", "settings.json"),
-            source.UserSettingsPath);
-        if (File.Exists(_settingsStore.UserSettingsPath))
+        // Inherit the most recent trial once, without writing its settings.
+        var trials = Path.Combine(Path.GetDirectoryName(source.UserSettingsPath)!, "Preview");
+        var bundled = Path.Combine(AppContext.BaseDirectory, "settings.json");
+        _settingsStore = new SettingsStore(Path.Combine(trials, "ButtonMotion", "settings.json"), bundled);
+        source = _settingsStore;
+        if (!File.Exists(source.UserSettingsPath))
         {
-            source = _settingsStore;
+            foreach (var folder in new[] { "CornerMotion", "OpposedTilt", "ShapeRebound", "Rebound", "Warm" })
+            {
+                var path = Path.Combine(trials, folder, "settings.json");
+                if (!File.Exists(path))
+                    continue;
+
+                source = new SettingsStore(path, bundled);
+                break;
+            }
         }
+#else
+        _settingsStore = source;
 #endif
         _settings = ApplyCommandLineOverrides(source.Load(), e.Args);
         _presetProfiles = new PresetProfiles(_settings, source.LoadProfiles());

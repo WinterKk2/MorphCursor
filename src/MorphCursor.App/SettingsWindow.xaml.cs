@@ -21,7 +21,7 @@ namespace MorphCursor.App;
 public partial class SettingsWindow : Window
 {
     private static readonly Brush NormalBorderBrush =
-        CreateFrozenBrush(Color.FromRgb(216, 220, 213));
+        CreateFrozenBrush(Color.FromRgb(222, 222, 215));
     private static readonly Brush ErrorBorderBrush =
         CreateFrozenBrush(Color.FromRgb(198, 83, 83));
 
@@ -45,8 +45,15 @@ public partial class SettingsWindow : Window
         _getPresetSettings = getPresetSettings;
         _settingsChanged = settingsChanged;
         InitializeComponent();
+        PopulatePalette(AccentPalette, AccentColorBox);
+        PopulatePalette(RightClickPalette, RightClickColorBox);
+        AppearanceTab.IsChecked = true;
+        var workArea = SystemParameters.WorkArea;
+        Height = Math.Min(Height, workArea.Height);
+        Width = Math.Min(Width, workArea.Width);
 #if MORPHCURSOR_PREVIEW
         Title = $"MorphCursor {GetType().Assembly.GetName().Version?.ToString(3)} 试用版";
+        EditionText.Text = "按键动效版";
         AutoStartBox.IsEnabled = false;
         AutoStartBox.Content = "试用版保留原有开机启动设置";
 #endif
@@ -56,8 +63,8 @@ public partial class SettingsWindow : Window
                 Path.GetDirectoryName(settingsPath) ?? string.Empty,
                 "preset-profiles.json")}";
         HotkeyText.Text = hotkeyRegistered
-            ? "紧急开关：Ctrl + Alt + M（随时恢复或重新启用系统指针）"
-            : "警告：Ctrl + Alt + M 注册失败，请使用托盘菜单切换。";
+            ? "Ctrl + Alt + M    暂停或继续"
+            : "快捷键不可用，请从托盘切换";
         LoadControls(_settings);
         _isLoading = false;
     }
@@ -70,6 +77,116 @@ public partial class SettingsWindow : Window
         _isLoading = false;
     }
 
+    private static readonly (string Name, string Color)[] Palette =
+    [
+        ("暖白", "#FFF8EC"), ("鼠尾草绿", "#92B4A0"), ("雾蓝", "#8FAEC8"),
+        ("丁香紫", "#B1A4CE"), ("陶土红", "#DA9176"), ("麦芽金", "#E3BC77")
+    ];
+
+    private static readonly Brush SelectionBrush = CreateFrozenBrush(Color.FromRgb(62, 87, 76));
+
+    private void PopulatePalette(System.Windows.Controls.Primitives.UniformGrid panel, WpfTextBox target)
+    {
+        foreach (var (name, hex) in Palette)
+        {
+            var swatch = new System.Windows.Controls.Button
+            {
+                Background = CreateFrozenBrush((Color)WpfColorConverter.ConvertFromString(hex)),
+                Style = (Style)FindResource("DotButton"),
+                ToolTip = $"{name}  {hex}",
+                Tag = hex
+            };
+            System.Windows.Automation.AutomationProperties.SetName(swatch,
+                (target == AccentColorBox ? "主色" : "按键动效色") + name);
+            swatch.Click += (_, _) =>
+            {
+                target.Text = hex;
+                ValidateAndApplyColors();
+                if (target == RightClickColorBox)
+                    LivePointer.PreviewColor();
+            };
+            panel.Children.Add(swatch);
+        }
+    }
+
+    private void UpdateSamples()
+    {
+        LivePointer.Configure(_settings, large: true);
+        PreviewLabel.Text = GetPresetDisplayName(_settings.Preset);
+        PointerSample[] samples = [Sample0, Sample1, Sample2, Sample3];
+        for (int i = 0; i < samples.Length; i++)
+        {
+            var preset = (CursorPreset)i;
+            samples[i].Configure(preset == _settings.Preset ? _settings : _getPresetSettings(preset));
+        }
+        foreach (var (panel, hex) in new[] { (AccentPalette, _settings.AccentColor), (RightClickPalette, _settings.RightClickColor) })
+        {
+            foreach (System.Windows.Controls.Button button in panel.Children)
+            {
+                button.BorderBrush = string.Equals((string)button.Tag, hex, StringComparison.OrdinalIgnoreCase)
+                    ? SelectionBrush : System.Windows.Media.Brushes.Transparent;
+            }
+        }
+    }
+
+    private void Page_OnChecked(object sender, RoutedEventArgs e)
+    {
+        PresetHeader.Visibility = sender == AppearanceTab || sender == ButtonTab
+            ? Visibility.Visible : Visibility.Collapsed;
+        ResetPreset.Visibility = AppearancePane.Visibility =
+            sender == AppearanceTab ? Visibility.Visible : Visibility.Collapsed;
+        ResetAnimations.Visibility = ButtonPane.Visibility =
+            sender == ButtonTab ? Visibility.Visible : Visibility.Collapsed;
+        MotionPane.Visibility = sender == MotionTab ? Visibility.Visible : Visibility.Collapsed;
+        SystemPane.Visibility = sender == SystemTab ? Visibility.Visible : Visibility.Collapsed;
+        PageScroll.ScrollToTop();
+    }
+
+    private void Demo_OnClick(object sender, RoutedEventArgs e) =>
+        LivePointer.Press(int.Parse((string)((FrameworkElement)sender).Tag));
+
+    private void Preview_OnMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton == MouseButton.Left &&
+            (DemoLeft.IsMouseOver || DemoMiddle.IsMouseOver || DemoRight.IsMouseOver))
+            return;
+        if (e.ChangedButton is not (MouseButton.Left or MouseButton.Middle or MouseButton.Right)
+            || (!PreviewCanvas.IsMouseCaptured && !PreviewCanvas.CaptureMouse()))
+            return;
+
+        LivePointer.Press((int)e.ChangedButton, hold: true);
+        e.Handled = true;
+    }
+
+    private void Preview_OnMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!PreviewCanvas.IsMouseCaptured ||
+            e.ChangedButton is not (MouseButton.Left or MouseButton.Middle or MouseButton.Right))
+            return;
+
+        LivePointer.Release((int)e.ChangedButton);
+        if (!LivePointer.IsHolding)
+            PreviewCanvas.ReleaseMouseCapture();
+        e.Handled = true;
+    }
+
+    private void Preview_OnLostCapture(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (e.OriginalSource == PreviewCanvas)
+            LivePointer.Release();
+    }
+
+    private void Minimize_OnClick(object sender, RoutedEventArgs e) =>
+        SystemCommands.MinimizeWindow(this);
+
+    private void Maximize_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (WindowState == WindowState.Maximized)
+            SystemCommands.RestoreWindow(this);
+        else
+            SystemCommands.MaximizeWindow(this);
+    }
+
     private void LoadControls(CursorSettings settings)
     {
         PresetBox.SelectedIndex = settings.Preset switch
@@ -79,6 +196,7 @@ public partial class SettingsWindow : Window
             CursorPreset.WindowsClassic => 3,
             _ => 0
         };
+        LoadButtonAnimations(settings);
         LinkStyleBox.SelectedIndex =
             settings.LinkStyle == LinkCursorStyle.Hand ? 1 : 0;
         RefreshRateSlider.Value = settings.RefreshRate;
@@ -88,6 +206,7 @@ public partial class SettingsWindow : Window
         StretchSlider.Value = settings.VelocityStretchStrength;
         InertiaSpeedSlider.Value = settings.InertiaSpeed;
         TransitionSlider.Value = settings.TransitionSpeed;
+        BounceSlider.Value = settings.ReleaseBounceEnergy;
         StrokeWidthSlider.Value = settings.StrokeWidth;
         AccentColorBox.Text = settings.AccentColor;
         RightClickColorBox.Text = settings.RightClickColor;
@@ -99,8 +218,95 @@ public partial class SettingsWindow : Window
         ClickAnchorSnapBox.IsChecked = settings.ClickAnchorSnap;
         AutoStartBox.IsChecked = settings.AutoStart;
         DiagnosticsBox.IsChecked = settings.ShowDiagnostics;
-        UpdateColorSwatches();
         UpdateValueLabels();
+        UpdateSamples();
+    }
+
+    private sealed record AnimationChoice(ButtonAnimation Animation, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    private void LoadButtonAnimations(CursorSettings settings)
+    {
+        var (primary, secondary) = settings.BaseStyle switch
+        {
+            CursorBaseStyle.Chevron => ("左臂收短", "右臂收短"),
+            CursorBaseStyle.CutArrow => ("左角收拢", "右角收拢"),
+            CursorBaseStyle.WindowsArrow => ("两翼合拢", "顺时针偏转"),
+            CursorBaseStyle.Dot => ("原色缩小", "放大变色"),
+            _ => ("箭头压缩", "顺时针偏转")
+        };
+        AnimationChoice[] choices =
+        [
+            new(ButtonAnimation.Primary, primary),
+            new(ButtonAnimation.Squeeze, settings.BaseStyle == CursorBaseStyle.Dot ? "缩小变色" : "整体收缩"),
+            new(ButtonAnimation.Secondary, secondary),
+            new(ButtonAnimation.None, "无动效")
+        ];
+
+        void Select(System.Windows.Controls.ListBox box, ButtonAnimation animation)
+        {
+            box.ItemsSource = choices;
+            box.SelectedItem = choices.First(choice => choice.Animation == animation);
+        }
+
+        Select(LeftAnimationBox, settings.LeftButtonAnimation);
+        Select(MiddleAnimationBox, settings.MiddleButtonAnimation);
+        Select(RightAnimationBox, settings.RightButtonAnimation);
+    }
+
+    private int ButtonIndex(object box) => box == LeftAnimationBox ? 0 : box == MiddleAnimationBox ? 1 : 2;
+
+    private void AnimationBox_OnPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        // Replay an already selected animation without saving a second time.
+        if (sender is System.Windows.Controls.ListBox box && e.OriginalSource is DependencyObject source &&
+            ItemsControl.ContainerFromElement(box, source) is ListBoxItem { IsSelected: true })
+            LivePointer.Press(ButtonIndex(box));
+    }
+
+    private void AnimationBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoading || sender is not System.Windows.Controls.ListBox box)
+            return;
+
+        if (box.SelectedItem is not AnimationChoice choice)
+        {
+            // Ctrl-click can deselect the current item. Only "无动效" disables a button.
+            if (e.RemovedItems.Count > 0)
+                box.SelectedItem = e.RemovedItems[0];
+            return;
+        }
+
+        int button = ButtonIndex(box);
+        var next = button switch
+        {
+            0 => _settings with { LeftButtonAnimation = choice.Animation },
+            1 => _settings with { MiddleButtonAnimation = choice.Animation },
+            _ => _settings with { RightButtonAnimation = choice.Animation }
+        };
+        if (next == _settings)
+            return;
+
+        _settings = next;
+        UpdateSamples();
+        _settingsChanged(_settings);
+        LivePointer.Press(button);
+        StatusText.Text = $"{System.Windows.Automation.AutomationProperties.GetName(box)} · {choice.Label} · 已保存";
+    }
+
+    private void ResetAnimations_OnClick(object sender, RoutedEventArgs e)
+    {
+        var defaults = PresetCatalog.Create(_settings.Preset);
+        UpdateSettings(_settings with
+        {
+            LeftButtonAnimation = defaults.LeftButtonAnimation,
+            MiddleButtonAnimation = defaults.MiddleButtonAnimation,
+            RightButtonAnimation = defaults.RightButtonAnimation
+        });
+        _settingsChanged(_settings);
+        StatusText.Text = "已恢复当前指针的默认按键动效。";
     }
 
     private void PresetBox_OnSelectionChanged(
@@ -147,7 +353,9 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        ApplyCurrentControls("修改已应用，正在自动保存…");
+        ApplyCurrentControls("修改已应用 · 自动保存");
+        if (sender == BounceSlider)
+            LivePointer.ReplayLastPress();
     }
 
     private void ColorBox_OnLostKeyboardFocus(
@@ -273,6 +481,7 @@ public partial class SettingsWindow : Window
             VelocityStretchStrength = StretchSlider.Value,
             InertiaSpeed = InertiaSpeedSlider.Value,
             TransitionSpeed = TransitionSlider.Value,
+            ReleaseBounceEnergy = BounceSlider.Value,
             StrokeWidth = StrokeWidthSlider.Value,
             AccentColor = IsHexColor(AccentColorBox.Text)
                 ? AccentColorBox.Text.ToUpperInvariant()
@@ -288,6 +497,7 @@ public partial class SettingsWindow : Window
             ShowDiagnostics = DiagnosticsBox.IsChecked == true
         }).Normalize();
 
+        UpdateSamples();
         _settingsChanged(_settings);
         StatusText.Text = status;
     }
@@ -301,6 +511,7 @@ public partial class SettingsWindow : Window
         StretchValue.Text = $"{StretchSlider.Value:0.00}×";
         InertiaSpeedValue.Text = $"{InertiaSpeedSlider.Value:0.0}";
         TransitionValue.Text = $"{TransitionSlider.Value:0.0}";
+        BounceValue.Text = BounceSlider.Value == 0 ? "关闭" : $"{BounceSlider.Value:0.00}×";
         StrokeWidthValue.Text = $"{StrokeWidthSlider.Value:0.0} px";
         UpdateColorSwatches();
     }
@@ -417,14 +628,16 @@ public partial class SettingsWindow : Window
             _ => "按键"
         };
         PlaygroundFeedbackText.Text =
-            $"链接按钮已响应{buttonName}点击 #{_playgroundClicks}（观察圆环收紧与微核）。";
+            $"链接已响应{buttonName}点击 · 第 {_playgroundClicks} 次";
     }
 
     private void PlaygroundForbidden_OnMouseLeftButtonDown(
         object sender,
         MouseButtonEventArgs e)
     {
-        PlaygroundFeedbackText.Text = "禁止区域已触发水平阻尼微震反馈。";
+        PlaygroundFeedbackText.Text = _settings.LeftButtonAnimation == ButtonAnimation.None
+            ? "左键动效已关闭。"
+            : "已触发禁止指针的轻微震动。";
     }
 
     private void PlaygroundTextBox_OnPreviewMouseLeftButtonDown(

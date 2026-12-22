@@ -49,13 +49,7 @@ internal sealed class CursorSurface : FrameworkElement
     private Vector2 _inertiaAmount;
     private Vector2 _activeDragOffset;
     private double _transitionProgress = 1;
-    private double _leftPressAmount;
-    private double _rightPressAmount;
-    private double _middlePressAmount;
-    private double _releaseBounceAmount;
-    private bool _wasLeftPressed;
-    private bool _wasRightPressed;
-    private bool _wasMiddlePressed;
+    private readonly ClickFeedback _click = new();
     private double _forbiddenShakeRemaining;
     private double _stateFoldAmount;
     private double _animationSeconds;
@@ -80,11 +74,11 @@ internal sealed class CursorSurface : FrameworkElement
     private Pen _outlinePen = new(Brushes.Black, 4);
     private Pen? _glowPen;
 
-    internal double LeftPressAmount => _leftPressAmount;
+    internal double LeftPressAmount => _click.Left;
 
-    internal double RightPressAmount => _rightPressAmount;
+    internal double RightPressAmount => _click.Right;
 
-    internal double MiddlePressAmount => _middlePressAmount;
+    internal double MiddlePressAmount => _click.Middle;
 
     internal double TransitionProgress => _transitionProgress;
 
@@ -95,10 +89,7 @@ internal sealed class CursorSurface : FrameworkElement
     internal bool IsAnimating =>
         _transitionProgress < 0.999
         || !_visualInertia.IsSettled()
-        || _leftPressAmount > 0.004
-        || _rightPressAmount > 0.004
-        || _middlePressAmount > 0.004
-        || _releaseBounceAmount > 0.004
+        || _click.IsAnimating
         || _forbiddenShakeRemaining > 0.001
         || _state is CursorState.Wait or CursorState.AppStarting;
 
@@ -109,7 +100,16 @@ internal sealed class CursorSurface : FrameworkElement
 
     public void ApplySettings(CursorSettings settings)
     {
+        if (_settings.LeftButtonAnimation != settings.LeftButtonAnimation ||
+            _settings.MiddleButtonAnimation != settings.MiddleButtonAnimation ||
+            _settings.RightButtonAnimation != settings.RightButtonAnimation)
+            _click.Reset();
+        else if (_settings.BaseStyle != settings.BaseStyle ||
+                 (_state == CursorState.Link && _settings.LinkStyle != settings.LinkStyle))
+            _click.OnShapeChanged();
         _settings = settings.Normalize();
+        if (_settings.LeftButtonAnimation == ButtonAnimation.None)
+            _forbiddenShakeRemaining = 0;
         _accent = (Color)ColorConverter.ConvertFromString(_settings.AccentColor);
         _rightClick = (Color)ColorConverter.ConvertFromString(
             _settings.RightClickColor);
@@ -132,7 +132,7 @@ internal sealed class CursorSurface : FrameworkElement
             _inertiaAmount = Vector2.Zero;
             _activeDragOffset = Vector2.Zero;
             _forbiddenShakeRemaining = 0;
-            _releaseBounceAmount = 0;
+            _click.Reset();
         }
 
         InvalidateVisual();
@@ -145,7 +145,8 @@ internal sealed class CursorSurface : FrameworkElement
 
     public void TriggerForbiddenFeedback()
     {
-        _forbiddenShakeRemaining = 0.18;
+        if (_settings.LeftButtonAnimation != ButtonAnimation.None)
+            _forbiddenShakeRemaining = 0.18;
     }
 
     public void UpdateCursor(
@@ -196,7 +197,8 @@ internal sealed class CursorSurface : FrameworkElement
         _isVisible = true;
         _animationSeconds += delta;
 
-        if (state != _state)
+        bool shapeChanged = state != _state;
+        if (shapeChanged)
         {
             // 若在过渡尚未完成时折返原状态（如快速扫过链接又移出），从当前进度无缝反转收回，避免折半跳帧。
             if (state == _previousState && _transitionProgress < 1)
@@ -220,24 +222,11 @@ internal sealed class CursorSurface : FrameworkElement
                 _transitionProgress + delta * _settings.TransitionSpeed);
         }
 
-        var leftReleased = _wasLeftPressed && !leftPressed;
-        var rightReleased = _wasRightPressed && !rightPressed;
-        var middleReleased = _wasMiddlePressed && !middlePressed;
-        _wasLeftPressed = leftPressed;
-        _wasRightPressed = rightPressed;
-        _wasMiddlePressed = middlePressed;
-
-        if (leftReleased || rightReleased || middleReleased)
+        _click.Step(leftPressed, rightPressed, middlePressed, delta, _settings, _state);
+        if (shapeChanged)
         {
-            _releaseBounceAmount = 1.0;
-        }
-        else
-        {
-            _releaseBounceAmount *= Math.Exp(-delta * 20);
-            if (_releaseBounceAmount < 0.002)
-            {
-                _releaseBounceAmount = 0;
-            }
+            // Account for a release and a hover change arriving in the same snapshot.
+            _click.OnShapeChanged();
         }
 
         if (_forbiddenShakeRemaining > 0)
@@ -245,18 +234,6 @@ internal sealed class CursorSurface : FrameworkElement
             _forbiddenShakeRemaining = Math.Max(0, _forbiddenShakeRemaining - delta);
         }
 
-        var leftPressTarget = leftPressed ? 1d : 0d;
-        var rightPressTarget = rightPressed ? 1d : 0d;
-        var middlePressTarget = middlePressed ? 1d : 0d;
-        var leftResponse = leftPressTarget > _leftPressAmount ? 42 : 18;
-        var rightResponse = rightPressTarget > _rightPressAmount ? 36 : 16;
-        var middleResponse = middlePressTarget > _middlePressAmount ? 38 : 18;
-        _leftPressAmount +=
-            (leftPressTarget - _leftPressAmount) * (1 - Math.Exp(-delta * leftResponse));
-        _rightPressAmount +=
-            (rightPressTarget - _rightPressAmount) * (1 - Math.Exp(-delta * rightResponse));
-        _middlePressAmount +=
-            (middlePressTarget - _middlePressAmount) * (1 - Math.Exp(-delta * middleResponse));
         InvalidateVisual();
     }
 
@@ -292,49 +269,40 @@ internal sealed class CursorSurface : FrameworkElement
             drawingContext.PushTransform(new TranslateTransform(shakeX, 0));
         }
 
-        var rightRotation = _settings.BaseStyle switch
+        var arrowRotation = _settings.BaseStyle switch
         {
             CursorBaseStyle.CutArrow
                 or CursorBaseStyle.AdaptiveArrow
                 or CursorBaseStyle.WindowsArrow when
                 _state is CursorState.Arrow or CursorState.Unknown =>
-                _rightPressAmount * 6,
+                _click.ArrowDeflection * 6,
             _ => 0
         };
-        if (rightRotation > 0.01)
+        if (Math.Abs(arrowRotation) > 0.01)
         {
-            drawingContext.PushTransform(new RotateTransform(
-                rightRotation,
-                _position.X,
-                _position.Y));
+            // The cut arrow's drawn tip is one local unit in from the hotspot.
+            // Rotate around that same tip after the inner size transform.
+            var pivot = _settings.BaseStyle == CursorBaseStyle.CutArrow
+                ? Lerp(_position, DeformTipPoint(Offset(1, 1)), _settings.CursorSize * _click.MiddleScale)
+                : _position;
+            drawingContext.PushTransform(new RotateTransform(arrowRotation, pivot.X, pivot.Y));
         }
 
-        var bounceBoost = _releaseBounceAmount * 0.045;
-        var pressScale = _settings.BaseStyle switch
+        // Squeeze scales the whole pointer. On arrows and hands the other
+        // two animations move the local contour or rotate it.
+        var pressScale = _click.MiddleScale;
+        bool shapeHandlesPress = _state switch
         {
-            CursorBaseStyle.Chevron when
-                _state is CursorState.Arrow
-                    or CursorState.Unknown =>
-                (1 - _middlePressAmount * 0.09) * (1 + bounceBoost),
-            CursorBaseStyle.CutArrow
-                or CursorBaseStyle.AdaptiveArrow
-                or CursorBaseStyle.WindowsArrow when
-                _state is CursorState.Arrow
-                    or CursorState.Unknown =>
-                (1 - _middlePressAmount * 0.08) * (1 + bounceBoost),
-            _ when _state == CursorState.Link &&
-                   _settings.LinkStyle == LinkCursorStyle.Hand =>
-                (1 - _middlePressAmount * 0.07) * (1 + bounceBoost),
-            CursorBaseStyle.Chevron =>
-                (1 - _leftPressAmount * 0.12 - _middlePressAmount * 0.08)
-                * (1 + _rightPressAmount * 0.04 + bounceBoost),
-            CursorBaseStyle.Dot =>
-                (1 - _leftPressAmount * 0.08 - _middlePressAmount * 0.08)
-                * (1 + _rightPressAmount * 0.05 + bounceBoost),
-            _ =>
-                (1 - _leftPressAmount * 0.08 - _middlePressAmount * 0.08)
-                * (1 + _rightPressAmount * 0.04 + bounceBoost)
+            CursorState.Arrow or CursorState.Unknown => _settings.BaseStyle != CursorBaseStyle.Dot,
+            CursorState.Link => _settings.LinkStyle == LinkCursorStyle.Hand,
+            _ => false
         };
+        if (!shapeHandlesPress)
+        {
+            // These states also compress or widen the entire symbol for the primary/secondary animations.
+            pressScale *= (1 - _click.LeftDeformation * (_settings.BaseStyle == CursorBaseStyle.Chevron ? 0.12 : 0.08))
+                * (1 + _click.RightDeformation * (_settings.BaseStyle == CursorBaseStyle.Dot ? 0.05 : 0.04));
+        }
         var transition = SmoothStep(_transitionProgress);
 
         if (_transitionProgress < 1)
@@ -364,7 +332,7 @@ internal sealed class CursorSurface : FrameworkElement
                 scale: pressScale);
         }
 
-        if (rightRotation > 0.01)
+        if (Math.Abs(arrowRotation) > 0.01)
         {
             drawingContext.Pop();
         }
@@ -593,8 +561,7 @@ internal sealed class CursorSurface : FrameworkElement
     {
         var handPoints = BuildHandContourPoints(
             leftPress: 0,
-            rightPress: 0,
-            middlePress: 0);
+            rightPress: 0);
         const int samples = 48;
         var morphPoints = new Point[samples];
 
@@ -791,7 +758,7 @@ internal sealed class CursorSurface : FrameworkElement
         if (_settings.LinkStyle == LinkCursorStyle.Hand)
         {
             // 手型连续收拢为带微衬线的垂直工字梁：食指竖直拉长、其余部分向中心轴收敛。
-            var handPoints = BuildHandContourPoints(0, 0, 0);
+            var handPoints = BuildHandContourPoints(0, 0);
             var beamSpine = new[]
             {
                 Offset(0, -11),
@@ -1202,8 +1169,8 @@ internal sealed class CursorSurface : FrameworkElement
             return;
         }
 
-        var inner = Math.Max(3.2, 4 - _leftPressAmount * 0.8);
-        var outer = Lerp(inner, 10 + _rightPressAmount * 1.2, amount);
+        var inner = Math.Max(3.2, 4 - _click.LeftDeformation * 0.8);
+        var outer = Lerp(inner, 10 + _click.RightDeformation * 1.2, amount);
         AppendRadialLine(shape, Offset(-outer, 0), Offset(-inner, 0));
         AppendRadialLine(shape, Offset(inner, 0), Offset(outer, 0));
         AppendRadialLine(shape, Offset(0, -outer), Offset(0, -inner));
@@ -1413,11 +1380,11 @@ internal sealed class CursorSurface : FrameworkElement
         leftOuter = Lerp(leftOuter, alignedOuter, alignProgress);
         rightOuter = Lerp(rightOuter, alignedOuter, alignProgress);
         var pressVisibility = 1 - _stateFoldAmount;
-        var leftPress = _leftPressAmount * pressVisibility;
-        var rightPress = _rightPressAmount * pressVisibility;
-        var middlePress = _middlePressAmount * pressVisibility;
-        leftOuter = Lerp(leftOuter, alignedTip, leftPress * 0.3 + middlePress * 0.18);
-        rightOuter = Lerp(rightOuter, alignedTip, rightPress * 0.3 + middlePress * 0.18);
+        var leftPress = LeftPressAmount * pressVisibility;
+        var rightPress = RightPressAmount * pressVisibility;
+        var middlePress = MiddlePressAmount * pressVisibility;
+        leftOuter = Lerp(leftOuter, alignedTip, _click.LeftDeformation * pressVisibility * 0.3);
+        rightOuter = Lerp(rightOuter, alignedTip, _click.RightDeformation * pressVisibility * 0.3);
 
         alignedTip = DeformTipPoint(alignedTip);
         leftOuter = DeformTipPoint(leftOuter);
@@ -1463,33 +1430,38 @@ internal sealed class CursorSurface : FrameworkElement
     {
         var morph = SmoothStep(_stateFoldAmount);
         var pressVisibility = 1 - morph;
-        var compression = _leftPressAmount * pressVisibility;
-        var rightPress = _rightPressAmount * pressVisibility;
-        var middlePress = _middlePressAmount * pressVisibility;
+        var leftPress = LeftPressAmount * pressVisibility;
+        var rightPress = RightPressAmount * pressVisibility;
+        var middlePress = MiddlePressAmount * pressVisibility;
 
         Point PressedOffset(double x, double y)
         {
             const double anchorX = 1;
             const double anchorY = 1;
-            var pressScale = 1 - compression * 0.13 - middlePress * 0.08;
+            var pressScale = 1 - _click.ArrowCompression * pressVisibility * 0.13;
             return Offset(
                 anchorX + (x - anchorX) * pressScale,
                 anchorY + (y - anchorY) * pressScale);
         }
 
+        // Mirror the right corner's vertical travel onto the left corner's X axis.
+        // The inside notch follows each corner on the other axis.
+        var (leftInset, rightInset) = _click.CutCornerOffsets;
+        leftInset *= pressVisibility;
+        rightInset *= pressVisibility;
         var points = new[]
         {
             DeformTipPoint(Lerp(PressedOffset(1, 1), Offset(-0.8, -11), morph)),
             DeformTipPoint(Lerp(
-                PressedOffset(5, 18),
+                PressedOffset(5 + leftInset, 18),
                 Offset(-0.8, 11),
                 morph)),
             DeformTipPoint(Lerp(
-                PressedOffset(9 + rightPress * 1.4, 11),
+                PressedOffset(9 + rightInset, 11 + leftInset),
                 Offset(0.8, 11),
                 morph)),
             DeformTipPoint(Lerp(
-                PressedOffset(17, 10 + rightPress * 1.4),
+                PressedOffset(17, 10 + rightInset),
                 Offset(0.8, -11),
                 morph))
         };
@@ -1497,9 +1469,9 @@ internal sealed class CursorSurface : FrameworkElement
         DrawGlow(context, geometry);
         context.DrawGeometry(null, _outlinePen, geometry);
         context.DrawGeometry(_accentBrush, null, geometry);
-        if (compression > 0.01)
+        if (leftPress > 0.01)
         {
-            context.PushOpacity(compression * 0.45);
+            context.PushOpacity(leftPress * 0.45);
             context.DrawGeometry(
                 _leftPressGradientBrush,
                 null,
@@ -1529,7 +1501,7 @@ internal sealed class CursorSurface : FrameworkElement
     private void DrawDot(DrawingContext context)
     {
         var radius =
-            4 - _leftPressAmount * 1.15 + _rightPressAmount * 0.75 - _middlePressAmount * 0.7;
+            4 - _click.LeftDeformation * 1.15 + _click.RightDeformation * 0.75;
         var morph = SmoothStep(_stateFoldAmount);
         var radiusX = Lerp(Math.Max(2.2, radius), 0.8, morph);
         var radiusY = Lerp(Math.Max(2.2, radius), 11, morph);
@@ -1537,20 +1509,20 @@ internal sealed class CursorSurface : FrameworkElement
 
         DrawGlow(context, geometry);
         context.DrawGeometry(_accentBrush, _outlinePen, geometry);
-        if (_rightPressAmount * (1 - morph) > 0.01)
+        if (RightPressAmount * (1 - morph) > 0.01)
         {
             context.PushOpacity(
-                _rightPressAmount * (1 - morph) * 0.9);
+                RightPressAmount * (1 - morph) * 0.9);
             context.DrawGeometry(
                 _rightPressGradientBrush,
                 null,
                 geometry);
             context.Pop();
         }
-        if (_middlePressAmount * (1 - morph) > 0.01)
+        if (MiddlePressAmount * (1 - morph) > 0.01)
         {
             context.PushOpacity(
-                _middlePressAmount * (1 - morph) * 0.75);
+                MiddlePressAmount * (1 - morph) * 0.75);
             context.DrawGeometry(
                 _middlePressBrush,
                 null,
@@ -1563,48 +1535,54 @@ internal sealed class CursorSurface : FrameworkElement
     {
         var morph = SmoothStep(_stateFoldAmount);
         var pressVisibility = 1 - morph;
-        var compression = _leftPressAmount * pressVisibility;
-        var middlePress = _middlePressAmount * pressVisibility;
+        var leftPress = LeftPressAmount * pressVisibility;
+        var middlePress = MiddlePressAmount * pressVisibility;
         Point PressedOffset(double x, double y)
         {
             const double anchorX = 0;
             const double anchorY = 0;
-            var pressScale = 1 - compression * 0.11 - middlePress * 0.08;
+            var pressScale = 1 - _click.ArrowCompression * pressVisibility * 0.11;
             return Offset(
                 anchorX + (x - anchorX) * pressScale,
                 anchorY + (y - anchorY) * pressScale);
         }
+        // Fold only the two outer shoulders. The tip, inside corners and
+        // both ends of the stem stay fixed through the press and rebound.
+        var fold = _click.WindowsWingFold * pressVisibility;
         var points = new[]
         {
             DeformTipPoint(Lerp(PressedOffset(0, 0), Offset(-0.8, -11), morph)),
             DeformTipPoint(Lerp(
-                PressedOffset(0.5, 20),
+                PressedOffset(0.5 + 2.65 * fold, 20 - 2.8 * fold),
                 Offset(-0.8, 11),
                 morph)),
             DeformTipPoint(Lerp(PressedOffset(5, 15), Offset(-0.3, 11), morph)),
             DeformTipPoint(Lerp(PressedOffset(8, 22), Offset(0, 11), morph)),
             DeformTipPoint(Lerp(PressedOffset(12, 20), Offset(0.8, 11), morph)),
             DeformTipPoint(Lerp(PressedOffset(9, 13), Offset(0.8, -11), morph)),
-            DeformTipPoint(Lerp(PressedOffset(17, 13), Offset(0.3, -11), morph))
+            DeformTipPoint(Lerp(
+                PressedOffset(17 - 3.2 * fold, 13 - 0.65 * fold),
+                Offset(0.3, -11),
+                morph))
         };
 
         var geometry = CreatePolylineGeometry(points, isFilled: true, isClosed: true);
         DrawGlow(context, geometry);
         context.DrawGeometry(null, _outlinePen, geometry);
         context.DrawGeometry(_accentBrush, null, geometry);
-        if (compression > 0.01)
+        if (leftPress > 0.01)
         {
-            context.PushOpacity(compression * 0.45);
+            context.PushOpacity(leftPress * 0.45);
             context.DrawGeometry(
                 _leftPressGradientBrush,
                 null,
                 geometry);
             context.Pop();
         }
-        if (_rightPressAmount * pressVisibility > 0.01)
+        if (RightPressAmount * pressVisibility > 0.01)
         {
             context.PushOpacity(
-                _rightPressAmount * pressVisibility * 0.92);
+                RightPressAmount * pressVisibility * 0.92);
             context.DrawGeometry(
                 _rightPressGradientBrush,
                 null,
@@ -1649,7 +1627,7 @@ internal sealed class CursorSurface : FrameworkElement
         }
 
         // 极简圆环：左键按下外环克制收紧且圆心浮现微核点，松开伴随柔和回弹。
-        var radius = Math.Max(5.8, 8.0 - _leftPressAmount * 1.45 - _middlePressAmount * 1.0 + _rightPressAmount * 0.5);
+        var radius = Math.Max(5.8, 8.0 - _click.LeftDeformation * 1.45 + _click.RightDeformation * 0.5);
         var geometry = new StreamGeometry();
         using (var shape = geometry.Open())
         {
@@ -1659,24 +1637,24 @@ internal sealed class CursorSurface : FrameworkElement
 
         DrawLayeredStrokeGeometry(context, geometry);
 
-        if (_rightPressAmount > 0.01)
+        if (RightPressAmount > 0.01)
         {
-            context.PushOpacity(_rightPressAmount * 0.9);
+            context.PushOpacity(RightPressAmount * 0.9);
             context.DrawGeometry(null, _rightPressGradientPen, geometry);
             context.Pop();
         }
 
-        if (_middlePressAmount > 0.01)
+        if (MiddlePressAmount > 0.01)
         {
-            context.PushOpacity(_middlePressAmount * 0.85);
+            context.PushOpacity(MiddlePressAmount * 0.85);
             context.DrawGeometry(null, _middlePressPen, geometry);
             context.Pop();
         }
 
-        var coreRadius = Math.Max(_leftPressAmount, _middlePressAmount * 0.85) * 2.1;
+        var coreRadius = Math.Max(LeftPressAmount, MiddlePressAmount * 0.85) * 2.1;
         if (coreRadius > 0.1)
         {
-            var coreBrush = _middlePressAmount > _leftPressAmount
+            var coreBrush = MiddlePressAmount > LeftPressAmount
                 ? _middlePressBrush
                 : _accentBrush;
             context.DrawEllipse(coreBrush, null, _position, coreRadius, coreRadius);
@@ -1686,34 +1664,34 @@ internal sealed class CursorSurface : FrameworkElement
     private void DrawHand(DrawingContext context)
     {
         // 食指尖精确锁定在热点 _position：左键按下手掌向指尖压紧、右键微倾并染色、中键居中微缩。
-        var rightTilt = _rightPressAmount * 5.0;
-        var hasRightTilt = rightTilt > 0.05;
+        var rightTilt = _click.RightDeformation * 5.0;
+        var hasRightTilt = Math.Abs(rightTilt) > 0.05;
         if (hasRightTilt)
         {
             context.PushTransform(new RotateTransform(rightTilt, _position.X, _position.Y));
         }
 
-        var points = BuildHandContourPoints(_leftPressAmount, _rightPressAmount, _middlePressAmount);
+        var points = BuildHandContourPoints(_click.LeftDeformation, _click.RightDeformation);
         var geometry = CreatePolylineGeometry(points, isFilled: true, isClosed: true);
         DrawGlow(context, geometry);
         context.DrawGeometry(null, _outlinePen, geometry);
         context.DrawGeometry(_accentBrush, null, geometry);
 
-        if (_leftPressAmount > 0.01)
+        if (LeftPressAmount > 0.01)
         {
-            context.PushOpacity(_leftPressAmount * 0.45);
+            context.PushOpacity(LeftPressAmount * 0.45);
             context.DrawGeometry(_leftPressGradientBrush, null, geometry);
             context.Pop();
         }
-        if (_rightPressAmount > 0.01)
+        if (RightPressAmount > 0.01)
         {
-            context.PushOpacity(_rightPressAmount * 0.9);
+            context.PushOpacity(RightPressAmount * 0.9);
             context.DrawGeometry(_rightPressGradientBrush, null, geometry);
             context.Pop();
         }
-        if (_middlePressAmount > 0.01)
+        if (MiddlePressAmount > 0.01)
         {
-            context.PushOpacity(_middlePressAmount * 0.78);
+            context.PushOpacity(MiddlePressAmount * 0.78);
             context.DrawGeometry(_middlePressBrush, null, geometry);
             context.Pop();
         }
@@ -1726,12 +1704,11 @@ internal sealed class CursorSurface : FrameworkElement
 
     private IReadOnlyList<Point> BuildHandContourPoints(
         double leftPress,
-        double rightPress,
-        double middlePress)
+        double rightPress)
     {
         var raw = new Point[HandBaseControlPoints.Length];
-        var palmPressScaleY = 1.0 - leftPress * 0.14 - middlePress * 0.09;
-        var palmPressScaleX = 1.0 - leftPress * 0.07 - middlePress * 0.08 + rightPress * 0.05;
+        var palmPressScaleY = 1.0 - leftPress * 0.14;
+        var palmPressScaleX = 1.0 - leftPress * 0.07 + rightPress * 0.05;
 
         for (var i = 0; i < HandBaseControlPoints.Length; i++)
         {
@@ -1779,14 +1756,14 @@ internal sealed class CursorSurface : FrameworkElement
                 _position.Y));
         }
 
-        var halfHeight = 11.0 - _leftPressAmount * 1.2;
-        var serifHalfWidth = 2.4 - _leftPressAmount * 0.6;
+        var halfHeight = 11.0 - _click.LeftDeformation * 1.2;
+        var serifHalfWidth = 2.4 - _click.LeftDeformation * 0.6;
         var geometry = CreateTextGeometry(-halfHeight, halfHeight, serifHalfWidth);
         DrawLayeredStrokeGeometry(
             context,
             geometry,
-            leftPressOpacity: _leftPressAmount * 0.65,
-            rightPressOpacity: _rightPressAmount * 0.85);
+            leftPressOpacity: LeftPressAmount * 0.65,
+            rightPressOpacity: RightPressAmount * 0.85);
 
         if (hasTilt)
         {
@@ -1818,7 +1795,7 @@ internal sealed class CursorSurface : FrameworkElement
 
     private void DrawCrosshair(DrawingContext context)
     {
-        var centerRadius = Math.Max(2.8, 4 - _leftPressAmount * 0.9);
+        var centerRadius = Math.Max(2.8, 4 - _click.LeftDeformation * 0.9);
         var geometry = new StreamGeometry();
         using (var shape = geometry.Open())
         {
@@ -1829,8 +1806,8 @@ internal sealed class CursorSurface : FrameworkElement
         DrawLayeredStrokeGeometry(
             context,
             geometry,
-            leftPressOpacity: _leftPressAmount * 0.55,
-            rightPressOpacity: _rightPressAmount * 0.8);
+            leftPressOpacity: LeftPressAmount * 0.55,
+            rightPressOpacity: RightPressAmount * 0.8);
     }
 
     private void DrawWait(DrawingContext context)
@@ -1934,7 +1911,7 @@ internal sealed class CursorSurface : FrameworkElement
         DrawLayeredStrokeGeometry(
             context,
             geometry,
-            leftPressOpacity: _leftPressAmount * 0.75);
+            leftPressOpacity: LeftPressAmount * 0.75);
     }
 
     private void DrawResize(DrawingContext context, double angle)
@@ -1948,12 +1925,12 @@ internal sealed class CursorSurface : FrameworkElement
         DrawLayeredStrokeGeometry(
             context,
             geometry,
-            leftPressOpacity: _leftPressAmount * 0.75);
+            leftPressOpacity: LeftPressAmount * 0.75);
     }
 
     private void AppendResizeArrows(StreamGeometryContext shape, double angleDegrees)
     {
-        var tension = _leftPressAmount * 1.6;
+        var tension = _click.LeftDeformation * 1.6;
         var extent = 10 + tension;
         var headBack = 6 + tension;
         var rad = angleDegrees * Math.PI / 180.0;

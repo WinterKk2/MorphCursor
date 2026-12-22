@@ -1,5 +1,31 @@
 # Changelog
 
+## 7.3.0
+
+[Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.0)
+
+### 六轮迭代，一次正式发布
+
+以下六轮本地试用都基于 7.2.4，合并为 7.3.0 发布。前几轮尝试过的动作在后续迭代中有调整。
+
+1. **暖白界面**。重绘设置窗口和应用图标，换用低饱和配色。左侧可实时试按，右侧可切换预设、调整主色和按键动效色。
+2. **回弹测试**。中键按下时整体收紧并变色，松开后往复回弹，振幅逐渐衰减。新增「回弹势能」滑块，范围为 0–4×，默认 1×。设为 0 仍会平滑复位。
+3. **形变回弹**。每种动作沿自己的形变方向回弹。V 形指针只回弹被压下的那一臂，圆点缩小后向外弹、放大后向内弹。按压越深，回弹越明显。不同动作可以分别松开。
+4. **双向偏转**。切角箭头和 Windows 经典都试过以箭尖为轴、左右各偏转 6° 的方案。切角箭头保留了这个方向感，经典箭头的左键动作在下一轮改为合拢两翼。
+5. **切角和两翼**。切角箭头分别收拢左角和右角，内凹处随之移动。Windows 经典默认左键让两翼轻微合拢，箭尖和箭杆固定，右键仍顺时针偏转。中键默认整体收缩。
+6. **自定义按键动效**。每套指针各有三种动作，左、中、右键可以重复选择或单独关闭。多个键共用同一动作时，最后一个键松开才回弹。设置和导出的主题会记住分配与势能。「恢复默认动效」只重置当前指针的三个按键。
+
+### Six iterations in one release
+
+These changes were tested locally on top of 7.2.4 and ship together in 7.3.0.
+
+1. **Settings redesign.** Introduced a warm, low-saturation palette, a new app icon and a live preview. You can set the base and button colors separately.
+2. **Release spring.** Added a middle-button squeeze with a color change. The spring settles over several swings. Energy ranges from 0 to 4× and defaults to 1×. Zero returns smoothly without overshooting.
+3. **Shape-specific rebound.** Each motion follows its own path back. A pressed chevron arm springs back on its own, and a dot rebounds in the opposite direction to its size change. Deeper presses store more energy.
+4. **Opposing tilts.** We tested ±6° rotations around the tip for both arrows. Cut Arrow kept the opposing tilts. The next iteration changed the default left press on Windows Classic.
+5. **Corners and wings.** Cut Arrow draws in the selected corner and moves the notch with it. Windows Classic gently folds both wings toward a fixed stem on a left press and still tilts clockwise on a right press.
+6. **Button assignments.** Choose any of the preset's three motions or turn feedback off for each button. Different motions release independently. A shared motion waits for the last button to lift. Profiles and exported themes retain the assignments and energy. Resetting the assignments leaves the rest of the preset intact.
+
 ## 7.2.4
 
 - Extend the themed Shell fallback to Windows Search (Win+S), including

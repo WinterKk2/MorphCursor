@@ -1,7 +1,7 @@
 <h1 align="center">MorphCursor</h1>
 
 <p align="center">
-  A Windows pointer that stretches as you move, changes shape over links, and springs back when you release a button.
+  Four animated pointers for Windows. Pick a motion for each mouse button and tune how the pointer springs back.
 </p>
 
 <p align="center">
@@ -10,9 +10,11 @@
   &nbsp;·&nbsp; <a href="README.zh-CN.md" lang="zh-CN">简体中文</a>
 </p>
 
-![Chevron, Cut Arrow, Soft Dot and Windows Classic responding to the same clicks, text selection, link hover and window resize](assets/morphcursor-presets.gif)
+![MorphCursor 7.3.0 compares Chevron, Cut Arrow, Soft Dot and Windows Classic during left, middle and right clicks, text selection, link clicks and resizing](assets/morphcursor-presets.gif)
 
-*All four presets follow the same simulated input. The demo uses the v7.2.4 renderer with larger pointers and slower transitions.*
+**[v7.3.0](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.0) · Four presets, same input.** Watch the left click first. Chevron shortens one arm, Cut Arrow folds a corner, Soft Dot shrinks, and Windows Classic folds both wings.
+
+*The GIF uses the app’s renderer, simulated input and default button assignments. The pointers are enlarged and the motion slowed down. The link example shows both the hand and ring styles.*
 
 ## Get started
 
@@ -26,11 +28,13 @@
 
 ## Assign button animations
 
-Open **按键动效** and choose a preset. Each button can use any of that preset’s three animations or **无动效** (off). In the Cut Arrow example below, the left button folds the left corner, the middle button folds the right corner, and the right button squeezes the whole pointer. The assignments only affect how the pointer looks.
+Open **按键动效** and pick a preset. Give each button one of the preset’s three animations, reuse a favorite, or choose **无动效** (off). The mouse buttons keep their normal functions.
+
+To try the **custom Cut Arrow setup** below, swap the middle and right animations from the GIF. The middle button now folds the right corner, and the right button squeezes the whole pointer.
 
 ![Cut Arrow with a separate animation for the left, middle and right mouse buttons](assets/button-animations.png)
 
-Hold a button over the preview to test it. If two buttons share a motion, release both to see it rebound. **恢复默认动效** resets only the current preset’s button assignments.
+Hold a button over the preview and release it to see the rebound. When two buttons share a motion, it rebounds as you release the last one. Use **恢复默认动效** to reset only the current preset’s button assignments.
 
 ## Tune the pointer
 

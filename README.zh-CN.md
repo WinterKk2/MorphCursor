@@ -1,129 +1,106 @@
-# MorphCursor
+<h1 align="center">MorphCursor</h1>
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+<p align="center">
+  让 Windows 指针随移动轻轻拉伸，划过文字、链接和窗口边缘时，轮廓也跟着变形。
+</p>
 
-<img src="assets/morphcursor-banner.png" alt="MorphCursor：灵敏、灵动的 Windows 指针伴侣" width="800">
+<p align="center">
+  <a href="https://github.com/WinterKk2/MorphCursor/releases/latest"><strong>下载 Windows x64 版</strong></a>
+  &nbsp;·&nbsp; <a href="CHANGELOG.md">更新记录</a>
+  &nbsp;·&nbsp; <a href="README.md" lang="en">English</a>
+</p>
 
-MorphCursor 是一个实验性的 Windows 动态指针覆盖层。它以 Windows 的真实指针位置和命中测试为准，在不拦截点击的前提下绘制平滑、可配置的动画指针，并根据链接、文本、缩放、等待及左右键状态切换外观。
+![V 形指针、切角箭头、柔和圆点和 Windows 经典动态同步演示左右键点击、拖选文字、悬停链接和调整窗口宽度](assets/morphcursor-presets.zh-CN.gif)
 
-> [下载 MorphCursor 7.2.4（Windows x64）](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.2.4)。在 Win+S 搜索面板，以及开始菜单打开时右键单击开始按钮弹出的菜单上，现可显示与主题匹配的备用指针。
+*四套预设使用同一组模拟输入。演示由 v7.2.4 绘制，放大了指针并调慢了形态过渡，方便观察细节。*
 
-## 主要功能
+## 快速上手
 
-- 透明、置顶、不抢焦点、鼠标可穿透的覆盖窗口。
-- 读取全局指针位置和当前 Windows `HCURSOR`，识别常见指针状态。
-- 支持 V 形、切角箭头、柔和圆点和 Windows 经典动态四套预设。
-- 30–240 Hz 可调刷新率，支持高刷新率屏幕。
-- 弹簧跟随、二维方向惯性、速度拉伸及停止后的克制回弹。
-- 7.1.4 将热点作为固定机械锚点，并用带正负方向的拖拽矩阵替代旋转和无符号轴向缩放：向右、向左、向上、向下移动都会让主体严格向相反方向滞后；普通移动在默认强度下清晰可见，强度上限提高到 1.5，最大拖拽限制为 12 px。
-- 不使用淡入淡出的连续形态过渡：折叠、挤压、旋转、圆弧闭合和轮廓膨胀。
-- 每个预设拥有独立的左右键动画与颜色渐变。
-- 文本、链接、缩放、禁止、等待和后台工作等状态拥有对应形态。
-- 遇到网页放大镜、设计软件画笔、裁剪、钢笔等自定义系统指针时，自动让出覆盖层，避免两个指针重合。
-- 开始菜单、任务栏、通知区域、任务预览及“打开方式”界面使用与主题匹配的静态系统备用指针。
-- 7.1.5 识别新版 Windows 11 的 `ShellHost`，在网络、音量、蓝牙和媒体控制所在的“快速设置”浮层中使用 DPI 自适应的系统备用指针。
-- 7.1.6 修复开始菜单与 WinX 菜单叠加、非箭头 Shell 状态不可见等问题，换用新的极简图标与横幅，并以暖白、细线和薄荷绿重新设计设置界面。
-- 7.1.7 为 Ctrl+Alt+Delete 打开的 Windows 安全桌面和 Ctrl+Alt+Tab 任务切换界面增加原生主题备用指针，并自动备份、恢复用户原来的系统指针方案。
-- 7.1.8 改为监听 Windows 桌面切换事件，在安全桌面真正启用后立即安装原生主题指针，修复安全界面继续沿用透明系统指针的问题。
-- 7.1.9 将锚定甩动强度范围扩大到 5×，保留原来 0–1.5× 的手感，并确保热点与实际点击位置不移动。
-- 7.2.0 修复管理员/高权限窗口（UIPI）与任务管理器指针隐身、多实例冲突、句柄泄漏及滑块防抖卡顿；重构防坍缩顶点级惯性与径向等面积拉伸；增加静止自动休眠、全屏自动避让、点击热点吸附防偏、可中断平滑反转、完整左/中/右键及全状态微交互反馈，并在设置界面内置“交互试验场”。
-- 每个预设独立记忆大小、颜色、描边、惯性和动画参数，并可单独恢复默认值。
-- 原生色谱选择器、开机启动、主题导入与导出、性能诊断。
-- `Ctrl+Alt+M` 全局应急快捷键，可立即暂停动态指针并恢复 Windows 指针。
-- 不注入游戏或其他进程，不拦截应用输入。
-- 7.1 已彻底移除拖尾绘制和拖尾设置；旧主题中的相关字段会被安全忽略。
+支持 **Windows 10 / 11 x64**，无需另装 .NET。
 
-内部的 `NeonTrail` 枚举名仅用于兼容旧主题，界面中显示为“切角箭头”，不会再产生拖尾。
+1. 在[最新发布页](https://github.com/WinterKk2/MorphCursor/releases/latest)下载文件名以 `-windows-x64.zip` 结尾的压缩包，完整解压。
+2. 双击 `MorphCursor.exe` 即可免安装运行。如果想把程序装到当前用户的开始菜单，运行 `Install.cmd`，然后从开始菜单启动。
+3. 在设置里选一套预设，到「交互试验场」拖选文字。再把指针移到「链接反馈」上，变形到一半时移开，看看轮廓怎么收回来。
 
-## 系统要求
+**按 `Ctrl+Alt+M` 可暂停动画并恢复 Windows 指针，再按一次即可继续。** 关闭设置窗口后，程序会留在系统托盘。双击托盘图标重新打开设置，右键选择「退出」可完全关闭程序。
 
-- Windows 10 或 Windows 11，x64。
-- 使用官方自包含版本时，无需另外安装 .NET。
-- 从源码构建需要 .NET 8 SDK。
+## 调出喜欢的手感
 
-## 下载与使用
+修改会实时生效并自动保存。
 
-1. 在 [Releases](https://github.com/WinterKk2/MorphCursor/releases) 下载最新的 `windows-x64.zip`。
-2. 完整解压 ZIP，不要直接在压缩包内运行。
-3. 便携使用可直接运行 `MorphCursor.exe`；需要安装到当前用户时，双击 `Install.cmd`。
-4. 升级前请先从托盘退出旧版本。
+| 设置 | 可以这样试 |
+| --- | --- |
+| 预设外观 | 在 V 形指针、切角箭头、柔和圆点和 Windows 经典动态之间切换。每套预设分别记住大小、颜色、描边、链接样式和运动参数。 |
+| 链接指针样式 | 四套预设都能选「极简圆环」或「灵动手型」，也可以在托盘菜单里切换。 |
+| 锚定甩动强度 | 先调到 `0×` 关掉拉伸，再逐渐加大，最高 `5×`。移动时指针主体会向反方向偏移，实际点击位置仍由 Windows 决定。 |
+| 运动与刷新 | 调整跟随速度和运动阻尼，再按需要把刷新率上限设在 30–240 Hz 之间。 |
+| 恢复与分享 | 「恢复预设」只重置当前这一套。用「导出主题」保存可分享的 JSON 文件，用「导入主题」加载它。 |
 
-安装脚本只写入当前用户目录，不要求管理员权限。它会创建开始菜单快捷方式和 Windows 已安装应用条目。`Uninstall.cmd` 默认保留个人预设和设置。
+## 为什么有时会切回系统指针？
 
-## 从源码构建
+- **开始菜单、搜索和任务栏**。默认设置下，MorphCursor 在普通桌面隐藏原生指针，进入这些区域后换成与主题匹配的静态系统指针。[v7.2.4](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.2.4) 也支持 `Win+S` 搜索面板，以及开始菜单已打开时右键单击开始按钮弹出的菜单。
+- **画笔、放大镜等自定义指针**。遇到无法识别的指针时，MorphCursor 会暂时隐藏动画，让你看清应用自己的工具形状。
+- **全屏游戏和视频**。默认开启「全屏游戏与视频时自动避让」。MorphCursor 使用鼠标可穿透的桌面覆盖层，不向其他进程注入代码。遇到不兼容的游戏或受保护应用，可以按 `Ctrl+Alt+M` 手动暂停。
+
+如果指针消失，请先暂停 MorphCursor。快捷键无效时，可从托盘菜单暂停或退出。[反馈问题](https://github.com/WinterKk2/MorphCursor/issues/new?template=bug_report.yml)时，请附上 Windows 版本、屏幕缩放比例、当前预设和复现步骤。
+
+## 安装与配置
+
+<details>
+<summary>校验下载、升级与卸载</summary>
+
+在下载目录打开 PowerShell，运行以下命令。找到对应 ZIP 的 SHA-256 值，与发布页上同名 `.zip.sha256` 文件中的值比对。
 
 ```powershell
-dotnet build MorphCursor.sln
-dotnet run --project src/MorphCursor.App/MorphCursor.App.csproj
+Get-FileHash .\MorphCursor-*-windows-x64.zip -Algorithm SHA256
 ```
 
-启动后会打开设置窗口。关闭设置窗口不会退出程序；可双击托盘图标再次打开。若希望静默启动，可使用：
+升级前先从托盘退出旧版，把新压缩包解压到新文件夹。使用安装版时，再运行新版的 `Install.cmd`。脚本只为当前 Windows 用户安装。
 
-```text
-MorphCursor.exe --start-minimized
-```
+卸载前先退出程序，再到 Windows「已安装的应用」中卸载，或运行 `Uninstall.cmd`。两种方式默认都会保留个人设置和预设。
 
-## 配置文件
+</details>
 
-首次运行默认值位于随程序附带的 `settings.json`。用户修改会自动保存到：
+<details>
+<summary>配置文件、主题格式与开机启动</summary>
 
-```text
-%LOCALAPPDATA%\MorphCursor\settings.json
-```
+便携版和安装版共用 `%LOCALAPPDATA%\MorphCursor\` 下的配置文件。
 
-各预设的独立参数保存在：
+| 文件 | 保存的内容 |
+| --- | --- |
+| `settings.json` | 当前设置。首次启动时读取[随程序附带的默认配置](https://github.com/WinterKk2/MorphCursor/blob/main/src/MorphCursor.App/settings.json)。 |
+| `preset-profiles.json` | 每套预设各自的调整记录。 |
 
-```text
-%LOCALAPPDATA%\MorphCursor\preset-profiles.json
-```
+`hideNativeCursor` 对应「隐藏 Windows 原生指针」，`shellCursorFallback` 对应「系统界面使用备用指针」，两者默认开启。全屏避让、点击瞬间热点吸附、开机启动和性能信息也由所有预设共用。
 
-主要配置示例：
+导出的 JSON 主题包含格式版本、名称和设置。下面的示例使用 V 形指针，悬停在链接上时变为手形。
 
 ```json
 {
-  "preset": "VibeMinimal",
-  "baseStyle": "Chevron",
-  "refreshRate": 144,
-  "followFrequency": 24,
-  "dampingRatio": 0.94,
-  "cursorSize": 0.74,
-  "accentColor": "#7CE4C5",
-  "rightClickColor": "#FF8E7B",
-  "strokeWidth": 2.0,
-  "linkStyle": "Circle",
-  "hideNativeCursor": true,
-  "shellCursorFallback": true,
-  "autoStart": false,
-  "animationRevision": 3,
-  "transitionSpeed": 9,
-  "velocityStretchStrength": 0.22,
-  "inertiaSpeed": 12,
-  "showDiagnostics": false
+  "schemaVersion": 1,
+  "name": "V 形指针与手形链接",
+  "settings": {
+    "preset": "VibeMinimal",
+    "baseStyle": "Chevron",
+    "linkStyle": "Hand"
+  }
 }
 ```
 
-启动时会把无效或过大的数值限制在安全范围内。旧主题中的手型链接指针会自动迁移为简约圆圈。
+`linkStyle` 支持 `Circle`（圆环）和 `Hand`（手形）。旧主题中的 `NeonTrail` 对应切角箭头，导入时会忽略已移除的拖尾参数。
 
-## 指针隐藏与兼容性
+开启「登录 Windows 后自动启动」后，程序会在登录时直接进入托盘。移动便携版后，从新位置启动一次即可更新启动项。也可以用 `MorphCursor.exe --start-minimized` 直接启动到托盘。
 
-启用“隐藏系统指针”后，普通桌面区域使用透明系统指针，只显示 MorphCursor 动画覆盖层。进入开始菜单、任务栏等受保护的 Shell 区域时，软件会切换到与当前主题、大小和显示器 DPI 匹配的静态系统指针。
+</details>
 
-应用提供非标准原生指针时，MorphCursor 会暂时隐藏覆盖层，让网页放大镜、设计工具画笔、裁剪和画布指针保持可见。
+## 从源码构建
 
-任何时候都可按 `Ctrl+Alt+M` 暂停 MorphCursor。正常退出、已处理的异常及下次启动恢复流程都会尝试还原 Windows 指针方案。
+在 Windows 上安装 .NET 8 SDK 后，从仓库根目录依次构建、运行测试并启动程序。
 
-## 安全与游戏兼容
+```powershell
+dotnet build MorphCursor.sln -c Release
+dotnet run --project tests/MorphCursor.SmokeTests/MorphCursor.SmokeTests.csproj -c Release --no-build
+dotnet run --project src/MorphCursor.App/MorphCursor.App.csproj -c Release --no-build
+```
 
-MorphCursor 是桌面外部覆盖层，不会注入 DirectX、OpenGL 或 Vulkan 进程，也不用于绕过反作弊系统。独占全屏、受保护应用或不支持桌面覆盖层的软件中，建议先使用快捷键暂停。
-
-## 开源与贡献
-
-- [中文贡献指南](CONTRIBUTING.zh-CN.md)
-- [中文支持说明](SUPPORT.zh-CN.md)
-- [中文安全策略](SECURITY.zh-CN.md)
-- [中文架构说明](docs/ARCHITECTURE.zh-CN.md)
-- [更新记录](CHANGELOG.md)
-
-## 许可证
-
-[MIT](LICENSE)
+[架构说明](https://github.com/WinterKk2/MorphCursor/blob/main/docs/ARCHITECTURE.zh-CN.md) · [贡献指南](https://github.com/WinterKk2/MorphCursor/blob/main/CONTRIBUTING.zh-CN.md) · [获取支持](SUPPORT.zh-CN.md) · [安全策略](SECURITY.zh-CN.md) · [MIT 许可证](LICENSE)

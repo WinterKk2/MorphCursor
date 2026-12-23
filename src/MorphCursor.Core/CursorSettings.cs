@@ -8,9 +8,9 @@ public sealed record CursorSettings
 
     public int RefreshRate { get; init; } = 144;
 
-    public double FollowFrequency { get; init; } = 20;
+    public double FollowFrequency { get; init; } = FollowProfile.Balanced.Frequency;
 
-    public double DampingRatio { get; init; } = 0.92;
+    public double DampingRatio { get; init; } = FollowProfile.Balanced.Damping;
 
     public double CursorSize { get; init; } = 1.0;
 
@@ -56,7 +56,9 @@ public sealed record CursorSettings
 
     public bool ShowDiagnostics { get; init; }
 
-    public CursorSettings Normalize() => this with
+    public CursorSettings Normalize() => Normalize(FollowProfile.FromFrequency(FollowFrequency));
+
+    private CursorSettings Normalize(FollowProfile motion) => this with
     {
         LinkStyle = Enum.IsDefined(LinkStyle)
             ? LinkStyle
@@ -66,8 +68,8 @@ public sealed record CursorSettings
         RightButtonAnimation = Enum.IsDefined(RightButtonAnimation) ? RightButtonAnimation : ButtonAnimation.Secondary,
         AnimationRevision = Math.Max(AnimationRevision, 3),
         RefreshRate = Math.Clamp(RefreshRate, 30, 240),
-        FollowFrequency = Math.Clamp(FollowFrequency, 1, 60),
-        DampingRatio = Math.Clamp(DampingRatio, 0.2, 2.0),
+        FollowFrequency = motion.Frequency,
+        DampingRatio = motion.Damping,
         CursorSize = Math.Clamp(
             Preset == CursorPreset.SoftDot
             && AnimationRevision < 3

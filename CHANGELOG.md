@@ -1,5 +1,24 @@
 # Changelog
 
+## 7.3.1
+
+[Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.1)
+
+- Check and install stable releases from Settings or the tray. Optional automatic updates preserve the current pointer and pause state, with rollback on startup failure.
+- Choose one of three follow profiles. Older speeds map to the closest profile.
+- Keep a static themed pointer while switching tasks or pausing animation. A recovery process attempts to restore the original Windows pointers after a crash.
+
+### 应用内更新
+
+- 在「系统设置」和托盘菜单中检查 GitHub 正式发布版。比较版本号后可一键下载、校验并切换，也可开启自动更新。
+- 新进程准备好后再交接静态指针、配置和暂停状态。启动失败时尝试恢复旧程序。保留 `MorphCursor.previous.bak` 以备手动恢复。
+
+### 跟随手感与指针恢复
+
+- 跟随手感提供柔和、均衡、灵敏三档，分别使用 18、24、28。旧配置和主题自动匹配到最近的档位。
+- 暂停动画、全屏避让与 Alt+Tab 使用静态主题指针。恢复动画时从当前鼠标位置开始。
+- 新增独立恢复进程。主程序异常结束后尝试立即还原原始指针方案，保留下次启动恢复机制。
+
 ## 7.3.0
 
 [Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.0)

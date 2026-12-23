@@ -41,8 +41,10 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
 
-        if (TryRunNativeCursorProbe(e.Args))
+        if (e.Args.FirstOrDefault() == CursorRecoveryGuard.Command)
         {
+            Shutdown(CursorRecoveryGuard.Run(e.Args,
+                session => SystemCursorModeService.RecoverOrphanedCursorScheme(session)));
             return;
         }
 
@@ -56,15 +58,28 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        using var incoming = UpdateHandoff.Join(e.Args);
+        if (incoming is null && e.Args.FirstOrDefault() == UpdateHandoff.Command)
+        {
+            Shutdown(1);
+            return;
+        }
+        _receivingUpdate = incoming is not null;
+        _cursorModeEnabled = !_receivingUpdate || !e.Args.Contains("--paused");
         _singleInstance = SingleInstanceService.Acquire();
         if (!_singleInstance.IsPrimaryInstance)
         {
-            _singleInstance.SignalPrimaryInstance();
+            var probe = e.Args.Contains("--native-cursor-probe", StringComparer.OrdinalIgnoreCase);
+            if (!probe && !_receivingUpdate)
+                _singleInstance.SignalPrimaryInstance();
             _singleInstance.Dispose();
             _singleInstance = null;
-            Shutdown(0);
+            Shutdown(probe ? 2 : 0);
             return;
         }
+
+        if (TryRunNativeCursorProbe(e.Args))
+            return;
 
         _singleInstance.ListenForActivation(() =>
         {
@@ -72,34 +87,21 @@ public partial class App : System.Windows.Application
         });
 
         var source = new SettingsStore();
-#if MORPHCURSOR_PREVIEW
-        // Inherit the most recent trial once, without writing its settings.
-        var trials = Path.Combine(Path.GetDirectoryName(source.UserSettingsPath)!, "Preview");
-        var bundled = Path.Combine(AppContext.BaseDirectory, "settings.json");
-        _settingsStore = new SettingsStore(Path.Combine(trials, "ButtonMotion", "settings.json"), bundled);
-        source = _settingsStore;
-        if (!File.Exists(source.UserSettingsPath))
-        {
-            foreach (var folder in new[] { "CornerMotion", "OpposedTilt", "ShapeRebound", "Rebound", "Warm" })
-            {
-                var path = Path.Combine(trials, folder, "settings.json");
-                if (!File.Exists(path))
-                    continue;
-
-                source = new SettingsStore(path, bundled);
-                break;
-            }
-        }
-#else
         _settingsStore = source;
-#endif
+        if (UsesTrialProfile)
+        {
+            var trials = Path.Combine(Path.GetDirectoryName(source.UserSettingsPath)!, "Preview");
+            var bundled = Path.Combine(AppContext.BaseDirectory, "settings.json");
+            _settingsStore = new SettingsStore(Path.Combine(trials, "FollowMotion", "settings.json"), bundled);
+            if (File.Exists(_settingsStore.UserSettingsPath))
+                source = _settingsStore;
+        }
         _settings = ApplyCommandLineOverrides(source.Load(), e.Args);
         _presetProfiles = new PresetProfiles(_settings, source.LoadProfiles());
         _startupRegistration = new StartupRegistrationService();
-#if MORPHCURSOR_PREVIEW
-        _settings = _settings with { AutoStart = false };
-#else
-        if (!_startupRegistration.TrySetEnabled(
+        if (UsesTrialProfile)
+            _settings = _settings with { AutoStart = false };
+        else if (!_startupRegistration.TrySetEnabled(
                 _settings.AutoStart,
                 out var startupError))
         {
@@ -107,8 +109,24 @@ public partial class App : System.Windows.Application
                 $"Startup registration synchronization failed: {startupError}");
             _settings = _settings with { AutoStart = false };
         }
-#endif
-        _systemCursorMode = new SystemCursorModeService();
+        try
+        {
+            _systemCursorMode = new SystemCursorModeService(() =>
+                Dispatcher.BeginInvoke(() =>
+                {
+                    // Do not leave a hidden or replaced cursor without a guard.
+                    SafeRestoreSystemCursor();
+                    Shutdown(1);
+                }), incoming?.Session);
+        }
+        catch (Exception ex) when (CursorRecoveryGuard.IsRecoveryError(ex))
+        {
+            Debug.WriteLine(ex);
+            if (!_receivingUpdate)
+                System.Windows.MessageBox.Show("无法启动指针恢复保护。请检查权限或重启 MorphCursor。", "MorphCursor");
+            Shutdown(1);
+            return;
+        }
         try
         {
             _desktopSwitchMonitor = new DesktopSwitchMonitor();
@@ -126,35 +144,12 @@ public partial class App : System.Windows.Application
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
         AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
 
-        _overlayWindow = new OverlayWindow(_settings);
-        _overlayWindow.EmergencyToggleRequested +=
-            (_, _) => ToggleCursorMode();
-        _overlayWindow.ProtectedShellChanged +=
-            OnProtectedShellChanged;
-        _overlayWindow.FullscreenYieldChanged +=
-            OnFullscreenYieldChanged;
-        _overlayWindow.SetOwnSettingsWindowHandleProvider(
-            () => _settingsWindow is null
-                ? nint.Zero
-                : new System.Windows.Interop.WindowInteropHelper(_settingsWindow).Handle);
-        _overlayWindow.Show();
-        UpdateNativeCursorMode();
-
-        _trayIcon = new TrayIconService(
-            openSettings: OpenSettings,
-            toggleCursorMode: ToggleCursorMode,
-            initialCursorModeActive: _cursorModeEnabled,
-            setPreset: SetPreset,
-            initialPreset: _settings.Preset,
-            setLinkStyle: SetLinkStyle,
-            initialLinkStyle: _settings.LinkStyle,
-            setShellFallback: SetShellFallback,
-            initialShellFallback: _settings.ShellCursorFallback,
-            setFullscreenPause: SetFullscreenPause,
-            initialFullscreenPause: _settings.PauseInFullscreen,
-            setDiagnostics: SetDiagnostics,
-            initialDiagnostics: _settings.ShowDiagnostics,
-            exitApplication: ExitApplication);
+        StartPointerAndTray();
+        if (_cursorModeErrorShown && _receivingUpdate)
+        {
+            Shutdown(1);
+            return;
+        }
         ScheduleSettingsSave(_settings);
 
         if (!e.Args.Any(value => value.Equals(
@@ -168,16 +163,76 @@ public partial class App : System.Windows.Application
         }
 
         ConfigureDiagnosticShutdown(e.Args);
+        if (!e.Args.Any(arg => arg.StartsWith("--test-duration-ms=")))
+            InitializeUpdates();
+        if (incoming is not null)
+        {
+            _receivingUpdate = false;
+            _settingsWindow?.ShowUpdatePage();
+            SetUpdateStatus($"已更新至 v{GitHubUpdates.Current}");
+            incoming.Confirm();
+            UpdateInstalledVersion();
+        }
+    }
+
+    private void StartPointerAndTray()
+    {
+        if (_settings is null)
+            return;
+        _overlayWindow = new OverlayWindow(_settings);
+        _overlayWindow.EmergencyToggleRequested +=
+            (_, _) => ToggleCursorMode();
+        _overlayWindow.ProtectedShellChanged +=
+            OnProtectedShellChanged;
+        _overlayWindow.FullscreenYieldChanged +=
+            OnFullscreenYieldChanged;
+        _overlayWindow.SetOwnSettingsWindowHandleProvider(
+            () => _settingsWindow is null
+                ? nint.Zero
+                : new System.Windows.Interop.WindowInteropHelper(_settingsWindow).Handle);
+        if (!_cursorModeEnabled)
+            _overlayWindow.SetPaused(true);
+        _overlayWindow.Show();
+        if (!_cursorModeEnabled)
+            _overlayWindow.Hide();
+        UpdateNativeCursorMode();
+
+        _trayIcon = new TrayIconService(
+            openSettings: OpenSettings,
+            checkUpdates: OpenUpdateCheck,
+            toggleCursorMode: ToggleCursorMode,
+            initialCursorModeActive: _cursorModeEnabled,
+            setPreset: SetPreset,
+            initialPreset: _settings.Preset,
+            setLinkStyle: SetLinkStyle,
+            initialLinkStyle: _settings.LinkStyle,
+            setShellFallback: SetShellFallback,
+            initialShellFallback: _settings.ShellCursorFallback,
+            setFullscreenPause: SetFullscreenPause,
+            initialFullscreenPause: _settings.PauseInFullscreen,
+            setDiagnostics: SetDiagnostics,
+            initialDiagnostics: _settings.ShowDiagnostics,
+            exitApplication: ExitApplication);
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _updateTimer?.Stop();
+        _updateCancellation?.Cancel();
         _secureSchemeSyncTimer?.Stop();
         FlushSettingsSave();
         WriteMetricsIfRequested();
         _desktopSwitchMonitor?.Dispose();
         SafeRestoreSystemCursor();
-        _systemCursorMode?.Dispose();
+        try
+        {
+            if (!_pointerYielded) _systemCursorMode?.Dispose();
+        }
+        catch (Exception ex) when (CursorRecoveryGuard.IsRecoveryError(ex))
+        {
+            // The guard retries the on-disk backup once this process exits.
+            Debug.WriteLine(ex);
+        }
         _trayIcon?.Dispose();
         _singleInstance?.Dispose();
         _settingsWindow?.Close();
@@ -187,7 +242,7 @@ public partial class App : System.Windows.Application
 
     private void OpenSettings()
     {
-        if (_settings is null || _settingsStore is null)
+        if (_switchingUpdate || _settings is null || _settingsStore is null)
         {
             return;
         }
@@ -211,6 +266,7 @@ public partial class App : System.Windows.Application
             SetAutoStart,
             GetPresetSettings,
             ApplySettings);
+        BindUpdateControls(_settingsWindow);
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.Show();
         _settingsWindow.Activate();
@@ -218,7 +274,7 @@ public partial class App : System.Windows.Application
 
     private void ToggleCursorMode()
     {
-        if (_overlayWindow is null)
+        if (_switchingUpdate || _overlayWindow is null)
         {
             return;
         }
@@ -226,6 +282,7 @@ public partial class App : System.Windows.Application
         _cursorModeEnabled = !_cursorModeEnabled;
         if (_cursorModeEnabled)
         {
+            _cursorModeErrorShown = false;
             _overlayWindow.SetPaused(false);
             _overlayWindow.Show();
             UpdateNativeCursorMode();
@@ -234,7 +291,7 @@ public partial class App : System.Windows.Application
         {
             _overlayWindow.SetPaused(true);
             _overlayWindow.Hide();
-            SafeRestoreSystemCursor();
+            UpdateNativeCursorMode();
         }
 
         _trayIcon?.UpdateCursorMode(
@@ -244,6 +301,7 @@ public partial class App : System.Windows.Application
 
     private void ExitApplication()
     {
+        if (_switchingUpdate) return;
         _trayIcon?.Dispose();
         _trayIcon = null;
         Shutdown();
@@ -324,6 +382,7 @@ public partial class App : System.Windows.Application
 
     private void ApplySettings(CursorSettings settings)
     {
+        if (_switchingUpdate) return;
         _settings = settings.Normalize();
         _presetProfiles?.Remember(_settings);
         _overlayWindow?.ApplySettings(_settings);
@@ -380,50 +439,30 @@ public partial class App : System.Windows.Application
 
     private void UpdateNativeCursorMode(bool deferSecureSchemeSync = false)
     {
-        if (_settings is null || _systemCursorMode is null)
+        if (_pointerYielded || _settings is null || _systemCursorMode is null)
         {
             return;
         }
 
         try
         {
-            if (!_cursorModeEnabled)
+            if (!_settings.HideNativeCursor || (!_cursorModeEnabled && _cursorModeErrorShown))
             {
                 _systemCursorMode.Restore();
             }
-            else if (_settings.PauseInFullscreen && _fullscreenYieldActive)
+            else if (CursorVisibilityPolicy.ShouldUseStaticTheme(
+                _settings, _cursorModeEnabled, _secureDesktopActive, _pointerOverProtectedShell,
+                _pointerOverElevatedWindow, _fullscreenYieldActive))
             {
-                _systemCursorMode.Restore();
-            }
-            else if (_settings.HideNativeCursor)
-            {
-                if (_secureDesktopActive)
-                {
-                    _systemCursorMode.ApplyShellTheme(
-                        _settings,
-                        NativeMethods.GetDpiForSystem());
-                }
-                else if (_pointerOverElevatedWindow ||
-                         (_settings.ShellCursorFallback &&
-                          _pointerOverProtectedShell))
-                {
-                    _systemCursorMode.ApplyShellTheme(
-                        _settings,
-                        _protectedShellDpi);
-                }
-                else
-                {
-                    _systemCursorMode.ApplyHidden(
-                        _settings,
-                        deferSecureSchemeSync: deferSecureSchemeSync);
-                }
+                _systemCursorMode.ApplyShellTheme(_settings,
+                    _secureDesktopActive ? NativeMethods.GetDpiForSystem() : _protectedShellDpi);
             }
             else
             {
-                _systemCursorMode.Restore();
+                _systemCursorMode.ApplyHidden(_settings, deferSecureSchemeSync: deferSecureSchemeSync);
             }
         }
-        catch (Win32Exception exception)
+        catch (Exception exception) when (CursorRecoveryGuard.IsRecoveryError(exception))
         {
             Debug.WriteLine(
                 $"System cursor mode change failed: {exception.Message}");
@@ -438,8 +477,9 @@ public partial class App : System.Windows.Application
             if (!_cursorModeErrorShown)
             {
                 _cursorModeErrorShown = true;
+                if (_receivingUpdate) return;
                 System.Windows.MessageBox.Show(
-                    "MorphCursor 无法安全隐藏系统指针，已自动恢复 Windows 指针。"
+                    "MorphCursor 无法安全切换指针，已停止动画并尝试恢复 Windows 指针。"
                     + "\n\n你仍可以从托盘打开设置或退出程序。",
                     "MorphCursor 安全恢复",
                     MessageBoxButton.OK,
@@ -479,9 +519,11 @@ public partial class App : System.Windows.Application
         {
             _systemCursorMode.SyncSecureDesktopScheme(_settings);
         }
-        catch (Win32Exception exception)
+        catch (Exception exception) when (CursorRecoveryGuard.IsRecoveryError(exception))
         {
             Debug.WriteLine($"Secure scheme sync failed: {exception.Message}");
+            SafeRestoreSystemCursor();
+            Shutdown(1);
         }
     }
 
@@ -489,9 +531,9 @@ public partial class App : System.Windows.Application
     {
         try
         {
-            _systemCursorMode?.Restore();
+            if (!_pointerYielded) _systemCursorMode?.Restore();
         }
-        catch (Win32Exception exception)
+        catch (Exception exception) when (CursorRecoveryGuard.IsRecoveryError(exception))
         {
             Debug.WriteLine(
                 $"System cursor restore failed: {exception.Message}");
@@ -759,7 +801,7 @@ public partial class App : System.Windows.Application
             service.Restore();
             Shutdown(0);
         }
-        catch (Win32Exception exception)
+        catch (Exception exception) when (CursorRecoveryGuard.IsRecoveryError(exception))
         {
             Debug.WriteLine(
                 $"Native cursor probe failed: {exception.Message}");

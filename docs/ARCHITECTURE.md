@@ -119,6 +119,20 @@ Version 7.2.0 adds:
   collapse matrix with Euclidean-distance vertex drag and radial area-preserving
   stretch, and adds click-anchor snap plus subtle state-specific tactile cues.
 
+## Static pointers and recovery
+
+By default the switcher, fullscreen yield and manual pause use the same 14 static pointer roles as the Shell. Only Arrow, Hand and IBeam need temporary registry paths. Resuming the overlay resets its position and velocity at the current hotspot.
+
+The recovery process opens the owner process handle before signaling readiness. A backup records the session ID, original registry values, types and missing entries. The owner restores on normal exit. After owner termination the guard only consumes the matching backup. A mutex serializes recovery with a fast restart. If both processes stop, startup recovers the remaining backup.
+
+Follow profiles pair frequency and damping. Soft uses 18 / 1.00, Balanced 24 / 0.86 and Responsive 28 / 0.94. Old settings and imported themes select the nearest frequency, with ties going to Balanced.
+
+## In-app updates
+
+The updater accepts only stable release metadata and the expected Windows x64 ZIP from WinterKk2/MorphCursor. It checks the size, GitHub SHA-256 digest and embedded product version, extracts only the single-file executable and uses a same-directory replacement. Automatic installation is controlled by `auto-update.enabled` outside theme data.
+
+The successor signals Ready after loading. The owner yields the overlay, theme and single-instance mutex before signaling Take. The successor claims the cursor backup under its own guard and confirms Running after initialization. On failure, the old owner renames the mapped backup into place and resumes. The last successful upgrade retains `MorphCursor.previous.bak`.
+
 ## Distribution and release
 
 The Stage 6 package targets `win-x64` as a self-contained single-file

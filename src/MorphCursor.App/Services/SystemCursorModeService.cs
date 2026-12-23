@@ -1,10 +1,12 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Threading;
 using Microsoft.Win32;
 using MorphCursor.App.Interop;
 using MorphCursor.Core;
@@ -43,32 +45,52 @@ internal sealed class SystemCursorModeService : IDisposable
     ];
 
     private readonly object _sync = new();
-    private readonly string _secureCursorDirectory;
-    private readonly string _cursorSchemeBackupPath;
+    private static readonly string DataDirectory = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MorphCursor");
+    private static readonly string SecureCursorDirectory = Path.Combine(DataDirectory, "secure-desktop-cursors");
+    private static readonly string BackupPath = Path.Combine(DataDirectory, "cursor-scheme-backup.json");
+    private readonly Guid _session = Guid.NewGuid();
+    private readonly Process _guard;
     private SystemCursorMode _mode;
     private ThemeKey? _themeKey;
     private ThemeKey? _secureThemeKey;
     private CursorSchemeSnapshot? _originalCursorScheme;
     private bool _disposed;
 
-    public SystemCursorModeService()
-    {
-        var applicationData = Path.Combine(
-            Environment.GetFolderPath(
-                Environment.SpecialFolder.LocalApplicationData),
-            "MorphCursor");
-        _secureCursorDirectory = Path.Combine(
-            applicationData,
-            "secure-desktop-cursors");
-        _cursorSchemeBackupPath = Path.Combine(
-            applicationData,
-            "cursor-scheme-backup.json");
+    internal Guid Session => _session;
 
-        // A backup is left behind only when a previous run stopped before it
-        // could restore the user's cursor scheme.
-        RecoverOrphanedCursorScheme();
-        // Recover the Windows cursor scheme if an earlier run ended uncleanly.
-        ReloadSystemScheme();
+    public SystemCursorModeService(Action? guardLost = null, Guid? previousSession = null)
+    {
+        if (!previousSession.HasValue)
+            RecoverOrphanedCursorScheme();
+        _guard = CursorRecoveryGuard.Start(_session);
+        if (previousSession.HasValue && File.Exists(BackupPath))
+        {
+            // Keep the static theme displayed while taking over the original
+            // snapshot. The old guard ignores a backup owned by this session.
+            var snapshot = JsonSerializer.Deserialize<CursorSchemeSnapshot>(
+                File.ReadAllText(BackupPath), BackupJsonOptions);
+            if (snapshot?.Session != previousSession)
+                throw new InvalidOperationException("Unexpected cursor backup owner.");
+            ValidateSnapshot(snapshot);
+            _originalCursorScheme = snapshot with { Session = _session };
+            SaveCursorSchemeBackup(_originalCursorScheme);
+            _mode = SystemCursorMode.ShellTheme;
+        }
+        if (guardLost is not null)
+        {
+            _guard.Exited += (_, _) => guardLost();
+            _guard.EnableRaisingEvents = true;
+        }
+    }
+
+    internal void CompleteHandoff()
+    {
+        lock (_sync)
+        {
+            _originalCursorScheme = null;
+            _mode = SystemCursorMode.Original;
+        }
     }
 
     internal string CurrentMode
@@ -171,25 +193,22 @@ internal sealed class SystemCursorModeService : IDisposable
             try
             {
                 EnsureSecureDesktopScheme(settings, systemDpi);
-                // Hidden mode replaces every supported Windows cursor ID with
-                // a transparent cursor. Restore the complete system scheme
-                // before applying the three themed Shell cursors so wait,
-                // resize, move, forbidden, and other states cannot remain
-                // transparent when the overlay yields to protected surfaces.
-                ReloadSystemScheme();
-                Install(
-                    NativeMethods.IdcArrow,
-                    CreateThemeCursor(
-                        accent,
-                        canvasSize,
-                        hotspotX: settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1,
-                        hotspotY: settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1,
-                        (graphics, color) =>
-                            DrawBase(
-                                graphics,
-                                color,
-                                settings.BaseStyle,
-                                settings.StrokeWidth)));
+                // Cover every ID hidden by ApplyHidden. This also avoids a
+                // reload of the original scheme between the two display modes.
+                var tip = settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1;
+                void Base(Graphics graphics, Color color) =>
+                    DrawBase(graphics, color, settings.BaseStyle, settings.StrokeWidth);
+
+                Install(NativeMethods.IdcArrow, CreateThemeCursor(accent, canvasSize, tip, tip, Base));
+                Install(NativeMethods.IdcUpArrow, CreateThemeCursor(accent, canvasSize, tip, tip, Base));
+                Install(NativeMethods.IdcWait, CreateThemeCursor(accent, canvasSize, 16, 16,
+                    (g, c) => DrawBusyRing(g, c, settings.StrokeWidth, 16, 16, 9)));
+                Install(NativeMethods.IdcAppStarting, CreateThemeCursor(accent, canvasSize, tip, tip,
+                    (g, c) =>
+                    {
+                        Base(g, c);
+                        DrawBusyRing(g, c, settings.StrokeWidth, 24, 7, 4);
+                    }));
                 Install(
                     NativeMethods.IdcHand,
                     CreateThemeCursor(
@@ -352,6 +371,7 @@ internal sealed class SystemCursorModeService : IDisposable
                 _mode = SystemCursorMode.Original;
             }
 
+            _guard.Dispose();
             _disposed = true;
         }
     }
@@ -471,24 +491,27 @@ internal sealed class SystemCursorModeService : IDisposable
 
         if (_originalCursorScheme is null)
         {
-            _originalCursorScheme = CaptureCursorScheme();
-            SaveCursorSchemeBackup(_originalCursorScheme);
+            if (_guard.HasExited)
+                throw new InvalidOperationException("Cursor recovery guard has stopped.");
+            var original = CaptureCursorScheme();
+            SaveCursorSchemeBackup(original);
+            _originalCursorScheme = original;
         }
 
         var accent = ParseColor(settings.AccentColor);
         var canvasSize = SystemCursorScale.ResolveCanvasSize(
             settings.CursorSize,
             key.SystemDpi);
-        Directory.CreateDirectory(_secureCursorDirectory);
+        Directory.CreateDirectory(SecureCursorDirectory);
 
         var arrowPath = Path.Combine(
-            _secureCursorDirectory,
+            SecureCursorDirectory,
             "arrow.cur");
         var handPath = Path.Combine(
-            _secureCursorDirectory,
+            SecureCursorDirectory,
             "hand.cur");
         var iBeamPath = Path.Combine(
-            _secureCursorDirectory,
+            SecureCursorDirectory,
             "ibeam.cur");
 
         SaveThemeCursor(
@@ -720,41 +743,66 @@ internal sealed class SystemCursorModeService : IDisposable
                 : new CursorRegistryValue(false, null, null);
         }
 
-        return new CursorSchemeSnapshot(values);
+        var snapshot = new CursorSchemeSnapshot(values, _session);
+        ValidateSnapshot(snapshot);
+        return snapshot;
     }
 
-    private void SaveCursorSchemeBackup(CursorSchemeSnapshot snapshot)
+    private static void SaveCursorSchemeBackup(CursorSchemeSnapshot snapshot)
     {
-        var directory = Path.GetDirectoryName(_cursorSchemeBackupPath)
+        var directory = Path.GetDirectoryName(BackupPath)
             ?? throw new InvalidOperationException(
                 "The cursor backup path has no parent directory.");
         Directory.CreateDirectory(directory);
-        var temporaryPath = _cursorSchemeBackupPath + ".tmp";
+        var temporaryPath = BackupPath + ".tmp";
         File.WriteAllText(
             temporaryPath,
             JsonSerializer.Serialize(snapshot, BackupJsonOptions));
         File.Move(
             temporaryPath,
-            _cursorSchemeBackupPath,
+            BackupPath,
             overwrite: true);
     }
 
-    private void RecoverOrphanedCursorScheme()
+    // Serialize a rapid restart with the old helper. Never consume a newer
+    // session's backup. A legacy backup has no owner and is for startup only.
+    internal static void RecoverOrphanedCursorScheme(Guid? session = null)
     {
-        if (!File.Exists(_cursorSchemeBackupPath))
+        using var gate = new Mutex(false, @"Local\MorphCursor.SchemeRecovery");
+        try
         {
-            return;
+            if (!gate.WaitOne(TimeSpan.FromSeconds(5)))
+                throw new IOException("Another cursor recovery is in progress.");
+        }
+        catch (AbandonedMutexException)
+        {
+            // The previous owner died while restoring. Reapply the backup.
         }
 
-        var snapshot = JsonSerializer.Deserialize<CursorSchemeSnapshot>(
-            File.ReadAllText(_cursorSchemeBackupPath),
-            BackupJsonOptions)
-            ?? throw new InvalidOperationException(
-                "The cursor scheme recovery backup is invalid.");
-        RestoreCursorRegistry(snapshot);
-        ReloadSystemScheme();
-        File.Delete(_cursorSchemeBackupPath);
-        TryDeleteSecureCursorFiles();
+        try
+        {
+            if (!File.Exists(BackupPath))
+            {
+                if (session is null)
+                    ReloadSystemScheme();
+                return;
+            }
+
+            var snapshot = JsonSerializer.Deserialize<CursorSchemeSnapshot>(
+                File.ReadAllText(BackupPath), BackupJsonOptions)
+                ?? throw new InvalidOperationException("Invalid cursor scheme backup.");
+            if (session.HasValue && snapshot.Session != session)
+                return;
+
+            RestoreCursorRegistry(snapshot);
+            ReloadSystemScheme();
+            File.Delete(BackupPath);
+            TryDeleteSecureCursorFiles();
+        }
+        finally
+        {
+            gate.ReleaseMutex();
+        }
     }
 
     private void RestoreOriginalCursorScheme()
@@ -770,17 +818,26 @@ internal sealed class SystemCursorModeService : IDisposable
         ReloadSystemScheme();
         _originalCursorScheme = null;
         _secureThemeKey = null;
-        if (File.Exists(_cursorSchemeBackupPath))
+        if (File.Exists(BackupPath))
         {
-            File.Delete(_cursorSchemeBackupPath);
+            File.Delete(BackupPath);
         }
 
         TryDeleteSecureCursorFiles();
     }
 
-    private static void RestoreCursorRegistry(
-        CursorSchemeSnapshot snapshot)
+    private static void ValidateSnapshot(CursorSchemeSnapshot snapshot)
     {
+        if (snapshot.Values is null || SecureDesktopCursorValues.Any(name =>
+                !snapshot.Values.TryGetValue(name, out var saved) || saved is null ||
+                (saved.Exists && (saved.Value is null ||
+                    saved.Kind is not (null or (int)RegistryValueKind.String or (int)RegistryValueKind.ExpandString)))))
+            throw new InvalidOperationException("Incomplete or invalid cursor scheme backup.");
+    }
+
+    private static void RestoreCursorRegistry(CursorSchemeSnapshot snapshot)
+    {
+        ValidateSnapshot(snapshot);
         using var cursorKey = Registry.CurrentUser.OpenSubKey(
             CursorRegistryPath,
             writable: true)
@@ -788,10 +845,8 @@ internal sealed class SystemCursorModeService : IDisposable
                 "The Windows cursor registry key is unavailable.");
         foreach (var valueName in SecureDesktopCursorValues)
         {
-            if (!snapshot.Values.TryGetValue(
-                    valueName,
-                    out var value) ||
-                !value.Exists)
+            var value = snapshot.Values[valueName];
+            if (!value.Exists)
             {
                 cursorKey.DeleteValue(
                     valueName,
@@ -809,14 +864,14 @@ internal sealed class SystemCursorModeService : IDisposable
         }
     }
 
-    private void TryDeleteSecureCursorFiles()
+    private static void TryDeleteSecureCursorFiles()
     {
         try
         {
-            if (Directory.Exists(_secureCursorDirectory))
+            if (Directory.Exists(SecureCursorDirectory))
             {
                 Directory.Delete(
-                    _secureCursorDirectory,
+                    SecureCursorDirectory,
                     recursive: true);
             }
         }
@@ -840,6 +895,16 @@ internal sealed class SystemCursorModeService : IDisposable
         var error = new Win32Exception();
         NativeMethods.DestroyCursor(cursor);
         throw error;
+    }
+
+    private static void DrawBusyRing(
+        Graphics graphics, Color accent, double width, float x, float y, float radius)
+    {
+        using var outline = CreateRoundedPen(Color.FromArgb(225, 10, 15, 20), (float)width + 2.4f);
+        using var line = CreateRoundedPen(accent, (float)width);
+        var bounds = new RectangleF(x - radius, y - radius, 2 * radius, 2 * radius);
+        graphics.DrawArc(outline, bounds, -55, 275);
+        graphics.DrawArc(line, bounds, -55, 275);
     }
 
     private static void DrawBase(
@@ -1187,7 +1252,7 @@ internal sealed class SystemCursorModeService : IDisposable
         uint SystemDpi);
 
     private sealed record CursorSchemeSnapshot(
-        Dictionary<string, CursorRegistryValue> Values);
+        Dictionary<string, CursorRegistryValue> Values, Guid? Session = null);
 
     private sealed record CursorRegistryValue(
         bool Exists,

@@ -3,7 +3,7 @@
   "baseStyle": "Chevron",
   "refreshRate": 144,
   "followFrequency": 24,
-  "dampingRatio": 0.94,
+  "dampingRatio": 0.86,
   "cursorSize": 0.74,
   "accentColor": "#92B4A0",
   "rightClickColor": "#DA9176",

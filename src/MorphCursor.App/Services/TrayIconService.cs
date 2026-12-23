@@ -22,6 +22,7 @@ internal sealed class TrayIconService : IDisposable
 
     public TrayIconService(
         Action openSettings,
+        Action checkUpdates,
         Action toggleCursorMode,
         bool initialCursorModeActive,
         Action<CursorPreset> setPreset,
@@ -47,8 +48,8 @@ internal sealed class TrayIconService : IDisposable
 
         _toggleItem = new ToolStripMenuItem(
             initialCursorModeActive
-                ? "暂停自定义指针  (Ctrl+Alt+M)"
-                : "启用自定义指针  (Ctrl+Alt+M)");
+                ? "暂停指针动画  (Ctrl+Alt+M)"
+                : "继续指针动画  (Ctrl+Alt+M)");
         _toggleItem.Click += (_, _) =>
         {
             toggleCursorMode();
@@ -162,6 +163,7 @@ internal sealed class TrayIconService : IDisposable
         var exitItem = new ToolStripMenuItem("退出");
         exitItem.Click += (_, _) => exitApplication();
         menu.Items.Add(settingsItem);
+        menu.Items.Add("检查更新…", null, (_, _) => checkUpdates());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_toggleItem);
         menu.Items.Add(presetItem);
@@ -186,8 +188,8 @@ internal sealed class TrayIconService : IDisposable
     public void UpdateCursorMode(bool active, bool showNotification)
     {
         _toggleItem.Text = active
-            ? "暂停自定义指针  (Ctrl+Alt+M)"
-            : "启用自定义指针  (Ctrl+Alt+M)";
+            ? "暂停指针动画  (Ctrl+Alt+M)"
+            : "继续指针动画  (Ctrl+Alt+M)";
         if (!showNotification)
         {
             return;
@@ -195,8 +197,8 @@ internal sealed class TrayIconService : IDisposable
 
         _notifyIcon.BalloonTipTitle = "MorphCursor";
         _notifyIcon.BalloonTipText = active
-            ? "自定义指针已启用。再次按 Ctrl+Alt+M 可恢复系统指针。"
-            : "已恢复 Windows 系统指针。按 Ctrl+Alt+M 可重新启用。";
+            ? "指针动画已启用。按 Ctrl+Alt+M 可暂停动画。"
+            : "动画已暂停。按 Ctrl+Alt+M 继续，退出程序可还原 Windows 指针。";
         _notifyIcon.BalloonTipIcon = ToolTipIcon.Info;
         _notifyIcon.ShowBalloonTip(1200);
     }

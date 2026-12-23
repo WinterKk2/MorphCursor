@@ -1,0 +1,258 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Net.Http;
+using System.Threading;
+using System.Windows;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using MorphCursor.App.Services;
+
+namespace MorphCursor.App;
+
+public partial class App
+{
+    internal static bool UsesTrialProfile =>
+#if MORPHCURSOR_PREVIEW
+        true;
+#else
+        File.Exists(Path.Combine(AppContext.BaseDirectory, "MorphCursor.preview"));
+#endif
+
+    private DispatcherTimer? _updateTimer;
+    private CancellationTokenSource? _updateCancellation;
+    private StableRelease? _availableRelease;
+    private bool _switchingUpdate;
+    private bool _receivingUpdate;
+    private bool _pointerYielded;
+    private string _updateStatus = "检查 GitHub 上的最新正式版";
+    private int? _updatePercent;
+    // Never enable automatic code updates via an imported theme.
+    private string UpdatePreference => Path.Combine(
+        Path.GetDirectoryName(_settingsStore!.UserSettingsPath)!, "auto-update.enabled");
+
+    private void InitializeUpdates()
+    {
+        _updateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        _updateTimer.Tick += async (_, _) =>
+        {
+            _updateTimer.Interval = TimeSpan.FromDays(1);
+            if (!File.Exists(UpdatePreference) || _updateCancellation is not null)
+                return;
+            if (_fullscreenYieldActive || _secureDesktopActive)
+            {
+                _updateTimer.Interval = TimeSpan.FromMinutes(10);
+                return;
+            }
+            await RunUpdateAsync(automatic: true);
+        };
+        if (File.Exists(UpdatePreference))
+            _updateTimer.Start();
+    }
+
+    private void BindUpdateControls(SettingsWindow window)
+    {
+        window.AutoUpdateBox.IsChecked = File.Exists(UpdatePreference);
+        window.AutoUpdateBox.Click += (_, _) =>
+        {
+            try
+            {
+                if (window.AutoUpdateBox.IsChecked == true)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(UpdatePreference)!);
+                    File.WriteAllText(UpdatePreference, "stable");
+                    if (_updateTimer != null)
+                    {
+                        _updateTimer.Interval = TimeSpan.FromSeconds(15);
+                        _updateTimer.Start();
+                    }
+                    SetUpdateStatus("稍后检查更新，此后每 24 小时检查一次。");
+                }
+                else
+                {
+                    File.Delete(UpdatePreference);
+                    _updateTimer?.Stop();
+                    SetUpdateStatus("已关闭自动更新，可随时手动检查。");
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                window.AutoUpdateBox.IsChecked = File.Exists(UpdatePreference);
+                SetUpdateStatus("无法保存自动更新设置，请检查目录权限。");
+            }
+        };
+        window.UpdateButton.Click += async (_, _) =>
+        {
+            if (_updateCancellation is not null)
+                _updateCancellation.Cancel();
+            else
+                await RunUpdateAsync(install: _availableRelease is not null);
+        };
+        RefreshUpdateControls();
+    }
+
+    private async void OpenUpdateCheck()
+    {
+        if (_switchingUpdate) return;
+        OpenSettings();
+        _settingsWindow?.ShowUpdatePage();
+        if (_updateCancellation is null)
+            await RunUpdateAsync();
+    }
+
+    private void SetUpdateStatus(string message, int? percent = null)
+    {
+        _updateStatus = message;
+        _updatePercent = percent;
+        RefreshUpdateControls();
+    }
+
+    private void RefreshUpdateControls()
+    {
+        if (_settingsWindow is not { } window) return;
+        window.UpdateStatusText.Text = _updateStatus;
+        window.UpdateProgress.Visibility = _updatePercent.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        window.UpdateProgress.Value = _updatePercent ?? 0;
+        window.AutoUpdateBox.IsEnabled = _updateCancellation is null;
+        window.UpdateButton.IsEnabled = !_switchingUpdate;
+        window.UpdateButton.Content = _switchingUpdate ? "切换中" :
+            _updateCancellation is not null ? "取消" :
+            _availableRelease is null ? "检查更新" : "立即更新";
+    }
+
+    private async Task RunUpdateAsync(bool automatic = false, bool install = false)
+    {
+        if (_updateCancellation != null || _systemCursorMode == null) return;
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        _updateCancellation = cancellation;
+        var token = cancellation.Token;
+        string? stage = null;
+        try
+        {
+            var requested = install ? _availableRelease : null;
+            _availableRelease = null;
+            SetUpdateStatus("正在检查 GitHub 正式版…");
+            var latest = await GitHubUpdates.CheckAsync(token);
+            if (!latest.IsNewerThan(GitHubUpdates.Current))
+            {
+                SetUpdateStatus($"仓库正式版 v{latest.Version}，当前无需更新。");
+                return;
+            }
+
+            _availableRelease = latest;
+            if ((!automatic && latest != requested) || (automatic && (_fullscreenYieldActive || _secureDesktopActive)))
+            {
+                if (automatic && _updateTimer != null)
+                    _updateTimer.Interval = TimeSpan.FromMinutes(10);
+                SetUpdateStatus($"发现新版本 v{latest.Version} · {latest.Size / 1048576d:0.0} MB");
+                return;
+            }
+
+            cancellation.CancelAfter(TimeSpan.FromMinutes(10));
+            SetUpdateStatus($"正在下载 v{latest.Version}…", 0);
+            stage = Path.Combine(AppContext.BaseDirectory, $".MorphCursor-{Guid.NewGuid():N}.exe");
+            var progress = new Progress<int>(value =>
+            {
+                if (_updateCancellation == cancellation && !_switchingUpdate)
+                    SetUpdateStatus(value < 100 ? $"正在下载 v{latest.Version} · {value}%" : "正在校验并准备新版…", value);
+            });
+            await Task.Run(() => GitHubUpdates.DownloadAsync(latest, stage, progress, token), token);
+            token.ThrowIfCancellationRequested();
+            if (automatic && (_fullscreenYieldActive || _secureDesktopActive || !File.Exists(UpdatePreference)))
+            {
+                SetUpdateStatus($"已推迟更新，可手动切换至 v{latest.Version}。");
+                if (_updateTimer != null) _updateTimer.Interval = TimeSpan.FromMinutes(10);
+                return;
+            }
+            FlushSettingsSave();
+            if (_pendingSave is not null)
+                throw new IOException("设置未保存，已停止更新。");
+            // Keep trial preferences isolated even after installing a stable executable.
+            if (UsesTrialProfile && !File.Exists(Path.Combine(AppContext.BaseDirectory, "MorphCursor.preview")))
+                File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "MorphCursor.preview"), "FollowMotion");
+            _switchingUpdate = true;
+            SetUpdateStatus($"正在切换至 v{latest.Version}，保留当前配置…");
+            if (_settingsWindow != null) _settingsWindow.IsEnabled = false;
+            await UpdateHandoff.InstallAsync(stage, _systemCursorMode.Session, !_cursorModeEnabled,
+                _settingsWindow is null || _settingsWindow.WindowState == WindowState.Minimized,
+                YieldForUpdate, ReclaimAfterUpdate);
+            _systemCursorMode.CompleteHandoff();
+            Shutdown();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine(ex);
+            SetUpdateStatus(ex switch
+            {
+                OperationCanceledException => cancellation.IsCancellationRequested ? "已取消更新或请求超时。" : "连接超时，请重试。",
+                HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden or
+                    System.Net.HttpStatusCode.TooManyRequests } => "GitHub 限制了请求频率，请稍后重试。",
+                HttpRequestException => "无法连接 GitHub，请检查网络后重试。",
+                UnauthorizedAccessException => "当前目录不可写，请将程序移到有写入权限的目录。",
+                InvalidDataException or UpdateRolledBackException => ex.Message,
+                IOException or Win32Exception when _switchingUpdate => "未能切换新版，请检查目录权限和备份文件。",
+                IOException => "无法写入更新，请检查可用空间和目录权限。",
+                _ => "更新未完成，请稍后重试。"
+            });
+        }
+        finally
+        {
+            if (stage != null)
+            {
+                try { File.Delete(stage); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Debug.WriteLine(ex); }
+            }
+            _updateCancellation = null;
+            _switchingUpdate = false;
+            if (_settingsWindow != null) _settingsWindow.IsEnabled = true;
+            RefreshUpdateControls();
+        }
+    }
+
+    private void YieldForUpdate()
+    {
+        _secureSchemeSyncTimer?.Stop();
+        _pointerYielded = true;
+        _overlayWindow?.SetPaused(true);
+        _overlayWindow?.Close();
+        _overlayWindow = null;
+        _trayIcon?.Dispose();
+        _trayIcon = null;
+        if (_settings!.HideNativeCursor)
+            _systemCursorMode!.ApplyShellTheme(_settings, _protectedShellDpi);
+        _singleInstance?.Dispose();
+        _singleInstance = null;
+    }
+
+    private void ReclaimAfterUpdate()
+    {
+        _singleInstance ??= SingleInstanceService.Acquire();
+        if (!_singleInstance.IsPrimaryInstance)
+        {
+            Shutdown(1);
+            return;
+        }
+        _singleInstance.ListenForActivation(() => Dispatcher.BeginInvoke(OpenSettings));
+        _pointerYielded = false;
+        _systemCursorMode!.Restore();
+        _pointerOverProtectedShell = _pointerOverElevatedWindow = _fullscreenYieldActive = false;
+        StartPointerAndTray();
+    }
+
+    private static void UpdateInstalledVersion()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Uninstall\MorphCursor", writable: true);
+            if (key?.GetValue("InstallLocation") is string installed &&
+                string.Equals(Path.TrimEndingDirectorySeparator(installed),
+                    Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory), StringComparison.OrdinalIgnoreCase))
+                key.SetValue("DisplayVersion", GitHubUpdates.Current);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            Debug.WriteLine(ex);
+        }
+    }
+}

@@ -26,6 +26,8 @@ internal static class NativeMethods
     internal const int VkLButton = 0x01;
     internal const int VkRButton = 0x02;
     internal const int VkMButton = 0x04;
+    internal const int VkTab = 0x09;
+    internal const int VkMenu = 0x12;
     internal const uint SpiSetCursors = 0x0057;
     internal const uint EventSystemDesktopSwitch = 0x0020;
     internal const uint WinEventOutOfContext = 0x0000;

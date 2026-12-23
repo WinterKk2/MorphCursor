@@ -53,20 +53,31 @@ public partial class SettingsWindow : Window
         Width = Math.Min(Width, workArea.Width);
 #if MORPHCURSOR_PREVIEW
         Title = $"MorphCursor {GetType().Assembly.GetName().Version?.ToString(3)} 试用版";
-        EditionText.Text = "按键动效版";
-        AutoStartBox.IsEnabled = false;
-        AutoStartBox.Content = "试用版保留原有开机启动设置";
+        EditionText.Text = "更新试用版";
 #endif
+        if (App.UsesTrialProfile)
+        {
+            AutoStartBox.IsEnabled = false;
+            AutoStartBox.Content = "试用版保留原有开机启动设置";
+        }
+        VersionText.Text = $"MorphCursor  v{Services.GitHubUpdates.Current}";
+        UpdateStatusText.Text = "检查 GitHub 上的最新正式版";
         SettingsPathText.Text =
             $"当前配置：{settingsPath}\n" +
             $"预设记忆：{Path.Combine(
                 Path.GetDirectoryName(settingsPath) ?? string.Empty,
                 "preset-profiles.json")}";
         HotkeyText.Text = hotkeyRegistered
-            ? "Ctrl + Alt + M    暂停或继续"
+            ? "Ctrl + Alt + M    暂停或继续动画"
             : "快捷键不可用，请从托盘切换";
         LoadControls(_settings);
         _isLoading = false;
+    }
+
+    internal void ShowUpdatePage()
+    {
+        SystemTab.IsChecked = true;
+        PageScroll.ScrollToTop();
     }
 
     public void UpdateSettings(CursorSettings settings)
@@ -200,8 +211,7 @@ public partial class SettingsWindow : Window
         LinkStyleBox.SelectedIndex =
             settings.LinkStyle == LinkCursorStyle.Hand ? 1 : 0;
         RefreshRateSlider.Value = settings.RefreshRate;
-        FollowFrequencySlider.Value = settings.FollowFrequency;
-        DampingSlider.Value = settings.DampingRatio;
+        FollowBox.SelectedValue = FollowProfile.FromFrequency(settings.FollowFrequency);
         CursorSizeSlider.Value = settings.CursorSize;
         StretchSlider.Value = settings.VelocityStretchStrength;
         InertiaSpeedSlider.Value = settings.InertiaSpeed;
@@ -346,6 +356,20 @@ public partial class SettingsWindow : Window
                 : "链接反馈已切换为“极简圆环”。");
     }
 
+    private void FollowBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoading)
+            return;
+        if (FollowBox.SelectedValue is null)
+        {
+            // Ctrl+click should not leave a profile unselected.
+            FollowBox.SelectedValue = FollowProfile.FromFrequency(_settings.FollowFrequency);
+            return;
+        }
+
+        ApplyCurrentControls("跟随手感已保存到当前预设");
+    }
+
     private void AnyControl_OnChanged(object sender, RoutedEventArgs e)
     {
         if (_isLoading)
@@ -475,8 +499,7 @@ public partial class SettingsWindow : Window
                 ? LinkCursorStyle.Hand
                 : LinkCursorStyle.Circle,
             RefreshRate = (int)Math.Round(RefreshRateSlider.Value),
-            FollowFrequency = FollowFrequencySlider.Value,
-            DampingRatio = DampingSlider.Value,
+            FollowFrequency = ((FollowProfile)FollowBox.SelectedValue).Frequency,
             CursorSize = CursorSizeSlider.Value,
             VelocityStretchStrength = StretchSlider.Value,
             InertiaSpeed = InertiaSpeedSlider.Value,
@@ -505,8 +528,6 @@ public partial class SettingsWindow : Window
     private void UpdateValueLabels()
     {
         RefreshRateValue.Text = $"{RefreshRateSlider.Value:0} Hz";
-        FollowFrequencyValue.Text = $"{FollowFrequencySlider.Value:0.0}";
-        DampingValue.Text = $"{DampingSlider.Value:0.00}";
         CursorSizeValue.Text = $"{CursorSizeSlider.Value:0.00}×";
         StretchValue.Text = $"{StretchSlider.Value:0.00}×";
         InertiaSpeedValue.Text = $"{InertiaSpeedSlider.Value:0.0}";

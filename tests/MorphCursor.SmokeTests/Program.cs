@@ -1,9 +1,24 @@
 using System.Numerics;
 using MorphCursor.Core;
 
+if (OperatingSystem.IsWindows() && GuardTest.TryRunChild(args))
+    return;
+
 var tests = new (string Name, Action Run)[]
 {
     ("Settings are clamped", SettingsAreClamped),
+    ("Stable versions upgrade matching previews but never downgrade", UpdateTests.CompareVersions),
+    ("Untrusted or incomplete GitHub releases are rejected", UpdateTests.RejectBadReleases),
+    ("Unsafe ZIP paths, size mismatches and corrupt hashes are rejected", UpdateTests.RejectBadArchives),
+    ("Legacy settings and themes map to safe follow pairs", FollowSettingsMigration),
+    ("All three motion profiles converge at every supported rate", FollowProfilesConverge),
+    ("Follow settings persist per preset", FollowProfilesPersist),
+    ("Static theme covers pause, fullscreen and task switching", StaticPointerPolicy),
+    ("Windows recovery helper waits for its owner and retries", () =>
+    {
+        if (OperatingSystem.IsWindows())
+            GuardTest.OwnerExit();
+    }),
     ("Invalid color uses fallback", InvalidColorUsesFallback),
     ("Link style defaults to circle", LinkStyleDefaultsToCircle),
     ("Hand link style is preserved", HandLinkStyleIsPreserved),
@@ -118,10 +133,78 @@ static void SettingsAreClamped()
     }.Normalize();
 
     Assert(settings.RefreshRate == 240, "refresh rate");
-    Assert(settings.FollowFrequency == 1, "follow frequency");
-    Assert(settings.DampingRatio == 2, "damping ratio");
+    Assert(settings.FollowFrequency == 18, "follow frequency");
+    Assert(settings.DampingRatio == 1, "damping ratio");
     Assert(settings.CursorSize == 3, "cursor size");
     Assert(settings.StrokeWidth == 4, "stroke width");
+}
+
+static void FollowSettingsMigration()
+{
+    foreach (var (raw, frequency, damping) in new[]
+    {
+        (2d, 18d, 1d), (18, 18, 1), (20, 18, 1), (21, 24, .86), (24, 24, .86),
+        (26, 24, .86), (27.95, 28, .94), (28, 28, .94), (60, 28, .94), (double.NaN, 24, .86)
+    })
+    {
+        var normalized = new CursorSettings { FollowFrequency = raw, DampingRatio = 2 }.Normalize();
+        Assert(normalized.FollowFrequency == frequency && normalized.DampingRatio == damping, $"migration {raw}");
+        Assert(normalized.Normalize() == normalized, $"stable normalization {raw}");
+    }
+
+    var theme = CursorThemeCodec.Deserialize("""
+        {"schemaVersion":1,"name":"Legacy","settings":{"followFrequency":2,"dampingRatio":0.2}}
+        """).Settings;
+    Assert(theme.FollowFrequency == 18 && theme.DampingRatio == 1, "legacy theme bypassed profile");
+}
+
+static void FollowProfilesConverge()
+{
+    foreach (var profile in new[] { FollowProfile.Soft, FollowProfile.Balanced, FollowProfile.Responsive })
+    for (var hz = 30; hz <= 240; hz++)
+    {
+        var spring = new SpringMotion();
+        spring.Reset(Vector2.Zero);
+        for (var frame = 1; frame <= 2 * hz; frame++)
+        {
+            var target = frame < hz / 2 ? new Vector2(2000 * frame / hz, -120)
+                : frame < hz ? new Vector2(-1800, 400) : Vector2.Zero;
+            var dt = frame == hz / 2 ? .12f : 1f / hz;
+            var point = spring.Step(target, dt, (float)profile.Frequency, (float)profile.Damping);
+            Assert(point.Length() < 2400, $"unstable motion at {hz} Hz for {profile}");
+        }
+
+        Assert(spring.IsSettled(Vector2.Zero), $"did not settle at {hz} Hz for {profile}");
+    }
+}
+
+static void FollowProfilesPersist()
+{
+    var settings = PresetCatalog.Create(CursorPreset.NeonTrail) with { FollowFrequency = 28 };
+    var profiles = new PresetProfiles(settings);
+    var dot = profiles.Get(CursorPreset.SoftDot, settings);
+    Assert(dot.FollowFrequency == 18 && dot.DampingRatio == 1, "separate dot profile");
+    var saved = profiles.Get(CursorPreset.NeonTrail, dot);
+    Assert(saved.FollowFrequency == 28 && saved.DampingRatio == .94, "responsive profile");
+    var imported = CursorThemeCodec.Deserialize(CursorThemeCodec.Serialize(saved, "fast")).Settings;
+    Assert(imported == saved, "theme round trip");
+    Assert(profiles.Reset(CursorPreset.NeonTrail, saved).FollowFrequency == 24, "balanced reset");
+}
+
+static void StaticPointerPolicy()
+{
+    var settings = new CursorSettings();
+    bool Static(bool enabled = true, bool shell = false, bool fullscreen = false) =>
+        CursorVisibilityPolicy.ShouldUseStaticTheme(settings, enabled, false, shell, false, fullscreen);
+    Assert(!Static(), "desktop");
+    Assert(Static(false) && Static(fullscreen: true) && Static(shell: true), "static fallback");
+    Assert(Static(shell: true, fullscreen: true), "fullscreen shell overlap");
+    settings = settings with { PauseInFullscreen = false };
+    Assert(!Static(fullscreen: true) && Static(shell: true, fullscreen: true), "separate shell preference");
+    settings = settings with { ShellCursorFallback = false };
+    Assert(!Static(shell: true) && Static(false), "manual pause still uses the theme");
+    settings = settings with { HideNativeCursor = false };
+    Assert(!Static(false, true, true), "respect native cursor opt-out");
 }
 
 static void InvalidColorUsesFallback()

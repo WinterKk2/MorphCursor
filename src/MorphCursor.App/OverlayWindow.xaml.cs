@@ -42,6 +42,8 @@ public partial class OverlayWindow : Window
     private HwndSource? _windowSource;
 
     private bool _pointerOverProtectedShell;
+    private volatile bool _altTabHeld;
+    private bool _resetFollowOnResume = true;
     private bool _pointerOverElevatedWindow;
     private bool _fullscreenYieldActive;
     private uint _protectedShellDpi = 96;
@@ -122,6 +124,8 @@ public partial class OverlayWindow : Window
         _isPaused = paused;
         if (paused)
         {
+            _altTabHeld = false;
+            _resetFollowOnResume = true;
             _isIdle = true;
             _settledSinceTicks = 0;
             _renderTimer?.Change(
@@ -265,6 +269,12 @@ public partial class OverlayWindow : Window
         _renderTimer?.Change(0, ActiveTimerPeriodMs);
     }
 
+    // The task switcher can cover the screen without changing the window
+    // beneath a stationary pointer. Hold fallback until Alt is released.
+    private bool AltTabHeld() =>
+        NativeMethods.GetAsyncKeyState(NativeMethods.VkMenu) < 0 &&
+        (_altTabHeld || NativeMethods.GetAsyncKeyState(NativeMethods.VkTab) < 0);
+
     private void QueueRenderFrame(object? state)
     {
         if (_isClosing || _isPaused)
@@ -279,6 +289,7 @@ public partial class OverlayWindow : Window
             if (_tracker.TryGetSnapshot(out var probe))
             {
                 var inputChanged =
+                    AltTabHeld() != _altTabHeld ||
                     !_hasLastSnapshot ||
                     !SnapshotsEqual(probe, _lastSnapshot);
                 var periodicEnvCheckDue =
@@ -369,9 +380,10 @@ public partial class OverlayWindow : Window
             : _smoothedFrameMilliseconds * 0.9 + frameMilliseconds * 0.1;
         var frameStart = Stopwatch.GetTimestamp();
 
-        if (!_tracker.TryGetSnapshot(out var snapshot) || !snapshot.IsVisible)
+        if (!_tracker.TryGetSnapshot(out var snapshot))
         {
             Surface.SetVisible(false);
+            _resetFollowOnResume = true;
             _hasLastSnapshot = false;
             RecordUpdateTime(frameStart);
             return;
@@ -381,13 +393,17 @@ public partial class OverlayWindow : Window
             !_hasLastSnapshot ||
             !SnapshotsEqual(snapshot, _lastSnapshot);
 
-        if (now - _lastProtectedShellCheckTicks >= Stopwatch.Frequency / 60)
+        var switching = AltTabHeld();
+        if (switching != _altTabHeld || now - _lastProtectedShellCheckTicks >= Stopwatch.Frequency / 60)
         {
+            _altTabHeld = switching;
             var protectedShell =
                 ProtectedShellDetector.Detect(
                     (int)Math.Round(snapshot.ScreenX),
                     (int)Math.Round(snapshot.ScreenY),
                     _windowHandle);
+            if (switching || ProtectedShellDetector.IsTaskSwitcherForeground())
+                protectedShell = protectedShell with { IsProtected = true };
             if (protectedShell.IsProtected != _pointerOverProtectedShell ||
                 protectedShell.IsElevated != _pointerOverElevatedWindow ||
                 protectedShell.Dpi != _protectedShellDpi)
@@ -427,7 +443,7 @@ public partial class OverlayWindow : Window
             return;
         }
 
-        if (!CursorVisibilityPolicy.ShouldRenderOverlay(
+        if (!snapshot.IsVisible || !CursorVisibilityPolicy.ShouldRenderOverlay(
                 snapshot.State,
                 _settings.ShellCursorFallback,
                 _pointerOverProtectedShell,
@@ -435,6 +451,7 @@ public partial class OverlayWindow : Window
                 _settings.PauseInFullscreen && _fullscreenYieldActive))
         {
             Surface.SetVisible(false);
+            _resetFollowOnResume = true;
             _lastSnapshot = snapshot;
             _hasLastSnapshot = true;
             _previousLeftDown = snapshot.IsLeftButtonDown;
@@ -454,6 +471,11 @@ public partial class OverlayWindow : Window
         var target = new Vector2(
             (float)snapshot.ScreenX,
             (float)snapshot.ScreenY);
+        if (_resetFollowOnResume)
+        {
+            _motion.Reset(target);
+            _resetFollowOnResume = false;
+        }
 
         var leftRising = snapshot.IsLeftButtonDown && !_previousLeftDown;
         var rightRising = snapshot.IsRightButtonDown && !_previousRightDown;

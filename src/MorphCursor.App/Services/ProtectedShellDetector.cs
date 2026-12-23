@@ -25,6 +25,25 @@ internal static class ProtectedShellDetector
     private static bool _lastProtectedShell;
     private static bool _lastElevatedWindow;
     private static uint _lastDpi = 96;
+    private static nint _lastForeground;
+    private static bool _taskSwitcherForeground;
+
+    internal static bool IsTaskSwitcherForeground()
+    {
+        var foreground = NativeMethods.GetForegroundWindow();
+        if (foreground == _lastForeground)
+            return _taskSwitcherForeground;
+
+        _lastForeground = foreground;
+        _taskSwitcherForeground = false;
+        if (foreground != nint.Zero)
+        {
+            var name = new StringBuilder(128);
+            NativeMethods.GetClassName(foreground, name, name.Capacity);
+            _taskSwitcherForeground = name.ToString() is "MultitaskingViewFrame" or "TaskSwitcherWnd";
+        }
+        return _taskSwitcherForeground;
+    }
 
     internal static ProtectedShellHit Detect(
         int screenX,

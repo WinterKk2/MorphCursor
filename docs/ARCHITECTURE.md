@@ -125,6 +125,8 @@ PointerFinder samples positions in DIPs before the follow spring. It checks for 
 
 During the gesture, the overlay stays anchored to the Windows hotspot and expands beyond its usual 256 × 256 bounds as needed. FinderInterrupt temporarily subscribes to Raw Input to detect a button or key press without storing key identities or consuming the input. A press stops star emission, ends the subscription and initiates a 150 ms return. The Settings preview feeds simulated positions into the same detector and renderer.
 
+For IME candidates, the detector checks the window under the pointer and its root for a known text input host or a candidate-specific window class. Ordinary editors, generic IME helpers and XAML controls keep their animations. The search beneath the overlay skips windows cloaked by DWM.
+
 ## Static pointers and recovery
 
 By default the switcher, fullscreen yield and manual pause use the same 14 static pointer roles as the Shell. Only Arrow, Hand and IBeam need temporary registry paths. Resuming the overlay resets its position and velocity at the current hotspot.

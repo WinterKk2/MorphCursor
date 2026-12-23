@@ -49,6 +49,9 @@ var tests = new (string Name, Action Run)[]
     ("Taskbar classifier covers preview surfaces", TaskbarClassifierCoversPreviews),
     ("Task switcher surfaces use native fallback", TaskSwitcherSurfacesUseFallback),
     ("Quick Settings surfaces use native fallback", QuickSettingsSurfacesUseFallback),
+    ("Windows text input panels and their children use the static pointer", TextInputPanelsUseFallback),
+    ("Ordinary text fields and unrelated XAML hosts stay animated", NormalTextFieldsStayAnimated),
+    ("IME fallback respects the switch and ends on dismissal", TextInputFallbackTransitions),
     ("Win+S search uses the native fallback", SearchPanelUsesFallback),
     ("Win+S fallback respects user settings and exit", SearchPanelFallbackTransitions),
     ("Only search-hosted WebViews get the search fallback", SearchHostedChildUsesFallback),
@@ -451,6 +454,62 @@ static void QuickSettingsSurfacesUseFallback()
             "ControlCenterWindow",
             "ControlCenterWindow"),
         "non-shell control center lookalike");
+}
+
+static void TextInputPanelsUseFallback()
+{
+    const string host = "Windows.UI.Core.CoreWindow";
+    const string bridge = "Windows.UI.Composition.DesktopWindowContentBridge";
+    foreach (var name in new[] { "TextInputHost", "textinputhost", "ChsIME", "ChtIME",
+        "WindowsInternal.ComposableShell.Experiences.TextInput.InputApp" })
+    {
+        Assert(ProtectedShellClassifier.IsProtectedSurface(name, host, host), $"input root: {name}");
+        Assert(ProtectedShellClassifier.IsProtectedSurface(name, bridge, host), $"input child: {name}");
+        Assert(ProtectedShellClassifier.IsProtectedSurface("Widget", bridge, host, rootProcessName: name),
+            $"cross-process input child: {name}");
+    }
+    foreach (var cls in new[] { "Microsoft.IME.CandidateWindow.View",
+        "Microsoft.IME.UIManager.CandidateWindow.Host", "MSCandUIWindow_Candidate" })
+    {
+        Assert(ProtectedShellClassifier.IsProtectedSurface("", cls, cls), "candidate with no process metadata");
+        Assert(ProtectedShellClassifier.IsProtectedSurface("Editor", "Child", cls), "candidate root");
+        Assert(ProtectedShellClassifier.IsProtectedSurface("Editor", cls, "AppWindow"), "candidate child");
+    }
+}
+
+static void NormalTextFieldsStayAnimated()
+{
+    foreach (var app in new[] { "TextInputHostHelper", "MyChsIME", "notepad", "ctfmon", "msedgewebview2" })
+    {
+        Assert(!ProtectedShellClassifier.IsProtectedSurface(app,
+            "Windows.UI.Composition.DesktopWindowContentBridge", "Windows.UI.Core.CoreWindow"),
+            $"ordinary XAML window: {app}");
+        Assert(!ProtectedShellClassifier.IsProtectedSurface(app, "Edit", "Editor"),
+            $"ordinary editor: {app}");
+    }
+    foreach (var cls in new[] { "IME", "MSCTFIME UI", "CandidateWindow", "InputSite",
+        "Microsoft.IME.CandidateWindow.ViewModel", "MyMSCandUI" })
+        Assert(!ProtectedShellClassifier.IsProtectedSurface("Editor", cls, cls),
+            $"generic or unrelated IME class: {cls}");
+}
+
+static void TextInputFallbackTransitions()
+{
+    foreach (var enabled in new[] { true, false })
+    {
+        var settings = new CursorSettings { ShellCursorFallback = enabled };
+        foreach (var inside in new[] { false, true, true, false })
+        {
+            var hit = inside
+                ? ProtectedShellClassifier.IsProtectedSurface("TextInputHost", "InputSite", "Windows.UI.Core.CoreWindow")
+                : ProtectedShellClassifier.IsProtectedSurface("Editor", "Edit", "AppWindow");
+            bool useStatic = CursorVisibilityPolicy.ShouldUseStaticTheme(settings, true, false, hit, false, false);
+            Assert(useStatic == (inside && enabled), "static theme only over the enabled panel");
+            foreach (var state in new[] { CursorState.Text, CursorState.Arrow, CursorState.Link })
+                Assert(CursorVisibilityPolicy.ShouldRenderOverlay(state, enabled, hit) == !useStatic,
+                    $"one visible pointer during IME entry and exit: {state}");
+        }
+    }
 }
 
 static void SearchPanelUsesFallback()

@@ -10,7 +10,7 @@
   &nbsp;·&nbsp; <a href="README.zh-CN.md" lang="zh-CN">简体中文</a>
 </p>
 
-**[v7.3.2](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.2)** adds shake to find. Shake the mouse back and forth to stretch and enlarge the pointer. Already on v7.3.1? [Update in place](#update-in-place).
+**[v7.3.3](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.3)** keeps the pointer visible over the Microsoft Pinyin candidate list. Running 7.3.1 or later? [Update in place](#update-in-place).
 
 ![MorphCursor 7.3.0 compares Chevron, Cut Arrow, Soft Dot and Windows Classic during left, middle and right clicks, text selection, link clicks and resizing](assets/morphcursor-presets.gif)
 
@@ -68,6 +68,7 @@ The settings window and tray menu are in Simplified Chinese. Changes take effect
 
 ## When the pointer changes back
 
+- **Microsoft IME candidates.** A static pointer in your current theme appears over the candidate list. Animation resumes when you move away or dismiss the list. The same **系统界面使用备用指针** option controls this behavior and Start menu fallback. It is on by default.
 - **Start, Search, and the taskbar.** With the default settings, MorphCursor hides the native pointer on the desktop and uses a static, theme-matched system pointer on these surfaces. [v7.2.4](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.2.4) covers `Win+S` and the menu that appears when you right-click Start while the Start menu is open.
 - **Brushes, zoom tools, and custom cursors.** MorphCursor hides its overlay when it detects an unfamiliar cursor so you can see the tool the app provides.
 - **Fullscreen games and video.** Automatic fullscreen pause is on by default. MorphCursor draws a click-through overlay outside other processes. If a game or protected app has trouble with overlays, pause MorphCursor with `Ctrl+Alt+M`.

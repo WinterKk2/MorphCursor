@@ -55,8 +55,7 @@ public partial class SettingsWindow : Window
         PopulatePalette(AccentPalette, AccentColorBox);
         PopulatePalette(RightClickPalette, RightClickColorBox);
 #if MORPHCURSOR_PREVIEW
-        FinderTab.IsChecked = true;
-        Loaded += (_, _) => { if (FinderTab.IsChecked == true) FinderPreview.Play(); };
+        SystemTab.IsChecked = true;
 #else
         AppearanceTab.IsChecked = true;
 #endif
@@ -65,7 +64,7 @@ public partial class SettingsWindow : Window
         Width = Math.Min(Width, workArea.Width);
 #if MORPHCURSOR_PREVIEW
         Title = $"MorphCursor {GetType().Assembly.GetName().Version?.ToString(3)} 试用版";
-        EditionText.Text = "试用版 5";
+        EditionText.Text = "输入法试用";
 #endif
         if (App.UsesTrialProfile)
         {

@@ -750,7 +750,7 @@
                         </Border>
                         <TextBlock Text="系统行为" Style="{StaticResource Heading}" Margin="0,8,0,6"/>
                         <CheckBox x:Name="HideNativeCursorBox" Content="隐藏 Windows 原生指针" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
-                        <CheckBox x:Name="ShellFallbackBox" Content="系统界面使用备用指针" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
+                        <CheckBox x:Name="ShellFallbackBox" Content="系统界面使用备用指针" ToolTip="鼠标移到开始菜单、任务栏或微软输入法候选框上时，显示当前主题的静态指针。移开后恢复动画。" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
                         <CheckBox x:Name="PauseInFullscreenBox" Content="全屏游戏与视频时自动避让" ToolTip="暂停动画，使用当前主题的静态指针。退出程序可还原原来的 Windows 指针。" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
                         <CheckBox x:Name="ClickAnchorSnapBox" Content="点击瞬间热点吸附防偏" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
                         <CheckBox x:Name="AutoStartBox" Content="登录 Windows 后自动启动" Checked="AutoStartBox_OnChanged" Unchecked="AutoStartBox_OnChanged"/>

@@ -1,5 +1,17 @@
 # Changelog
 
+## 7.3.3
+
+[Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.3)
+
+- Fixed the pointer disappearing over Microsoft Pinyin candidates. A static, theme-matched pointer appears over the list and animation resumes on exit or dismissal.
+- Skip cloaked windows when looking underneath the overlay. The tray and Settings now use the same name for the system pointer fallback option.
+
+### 微软输入法候选框
+
+- 修复鼠标移入微软拼音候选框时指针被遮挡的问题。候选框内显示同主题的静态指针，移出或收起候选框后恢复动画。
+- 查找覆盖层下方的窗口时跳过已隐藏的输入面板。托盘和设置页的开关统一为「系统界面使用备用指针」。
+
 ## 7.3.2
 
 [Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.2)

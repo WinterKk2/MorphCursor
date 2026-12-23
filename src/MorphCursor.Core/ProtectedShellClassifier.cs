@@ -36,6 +36,21 @@ public static class ProtectedShellClassifier
             WindowsSearchHost
         };
 
+    private static readonly HashSet<string> TextInputHosts =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            "TextInputHost",
+            "WindowsInternal.ComposableShell.Experiences.TextInput.InputApp",
+            "ChsIME",
+            "ChtIME"
+        };
+
+    // A candidate popup may be hosted by the text application itself.
+    // Generic IME helper windows, Edit controls and XAML bridges are not candidates.
+    private static bool IsCandidateClass(string name) =>
+        name is "Microsoft.IME.CandidateWindow.View" or "Microsoft.IME.UIManager.CandidateWindow.Host" ||
+        name.StartsWith("MSCandUI", StringComparison.OrdinalIgnoreCase);
+
     private static readonly HashSet<string> OpenWithProcessNames =
         new(StringComparer.OrdinalIgnoreCase)
         {
@@ -73,7 +88,15 @@ public static class ProtectedShellClassifier
         string? rootProcessName = null,
         bool popupOutsideDesktop = false)
     {
-        // A cross-process child inherits its Start or Search host's fallback.
+        // Only the hit window and its root matter. The text editor usually
+        // keeps foreground focus while a candidate popup is visible.
+        if (TextInputHosts.Contains(processName) ||
+            (rootProcessName != null && TextInputHosts.Contains(rootProcessName)) ||
+            IsCandidateClass(windowClass) || IsCandidateClass(rootWindowClass))
+        {
+            return true;
+        }
+
         if (IsStartHost(processName) || IsStartHost(rootProcessName) ||
             OpenWithProcessNames.Contains(processName) ||
             string.Equals(rootProcessName, WindowsSearchHost, StringComparison.OrdinalIgnoreCase))

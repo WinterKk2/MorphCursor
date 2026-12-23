@@ -93,11 +93,12 @@ public partial class App : System.Windows.Application
             var trials = Path.Combine(Path.GetDirectoryName(source.UserSettingsPath)!, "Preview");
             var bundled = Path.Combine(AppContext.BaseDirectory, "settings.json");
 #if MORPHCURSOR_PREVIEW
-            var folder = "FinderSparkle";
+            var folder = "ImeFallback";
 #else
             var marker = Path.Combine(AppContext.BaseDirectory, "MorphCursor.preview");
             var folder = (File.Exists(marker) ? File.ReadAllText(marker).Trim() : "") switch
             {
+                "ImeFallback" => "ImeFallback",
                 "FinderSparkle" => "FinderSparkle",
                 "FinderJelly" => "FinderJelly",
                 "FinderArcs" => "FinderArcs",
@@ -107,7 +108,9 @@ public partial class App : System.Windows.Application
             };
 #endif
             var finderTrial = Path.Combine(trials, folder, "settings.json");
-            var formerTrial = Path.Combine(trials, "FinderJelly", "settings.json");
+            var formerTrial = Path.Combine(trials, "FinderSparkle", "settings.json");
+            if (!File.Exists(formerTrial))
+                formerTrial = Path.Combine(trials, "FinderJelly", "settings.json");
             if (!File.Exists(formerTrial))
                 formerTrial = Path.Combine(trials, "FinderArcs", "settings.json");
             if (!File.Exists(formerTrial))
@@ -122,12 +125,7 @@ public partial class App : System.Windows.Application
             else if (File.Exists(formerTrial) && File.GetLastWriteTimeUtc(formerTrial) >= File.GetLastWriteTimeUtc(source.UserSettingsPath))
                 source = new SettingsStore(formerTrial, bundled);
         }
-        var loaded = source.Load();
-#if MORPHCURSOR_PREVIEW
-        // Preview 5 has a separate profile. Start at the new ceiling only once.
-        if (source != _settingsStore) loaded = loaded with { FinderZoom = 7 };
-#endif
-        _settings = ApplyCommandLineOverrides(loaded, e.Args);
+        _settings = ApplyCommandLineOverrides(source.Load(), e.Args);
         _presetProfiles = new PresetProfiles(_settings, source.LoadProfiles());
         _startupRegistration = new StartupRegistrationService();
         if (UsesTrialProfile)

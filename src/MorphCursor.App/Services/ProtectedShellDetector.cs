@@ -311,12 +311,8 @@ internal static class ProtectedShellDetector
             NativeMethods.GwHwndNext);
         while (candidate != nint.Zero)
         {
-            if (NativeMethods.IsWindowVisible(candidate) &&
-                NativeMethods.GetWindowRect(
-                    candidate,
-                    out var rectangle) &&
-                Contains(rectangle, point) &&
-                !HasTransparentExtendedStyle(candidate))
+            // A cloaked input host can still be WS_VISIBLE and monitor-sized.
+            if (IsVisibleAtPoint(candidate, point) && !HasTransparentExtendedStyle(candidate))
             {
                 return candidate;
             }
@@ -418,9 +414,9 @@ internal static class ProtectedShellDetector
 
     private static bool IsVisibleAtPoint(nint window, NativeMethods.Point point) =>
         NativeMethods.IsWindowVisible(window) &&
-        !IsWindowCloaked(window) &&
         NativeMethods.GetWindowRect(window, out var bounds) &&
-        Contains(bounds, point);
+        Contains(bounds, point) &&
+        !IsWindowCloaked(window);
 
     private static bool IsVisibleStartWindow(nint window)
     {

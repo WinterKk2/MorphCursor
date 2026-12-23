@@ -120,7 +120,7 @@ internal sealed class TrayIconService : IDisposable
         linkStyleItem.DropDownItems.Add(_linkHandItem);
 
         _shellFallbackItem = new ToolStripMenuItem(
-            "开始菜单与任务栏系统备用指针")
+            "系统界面使用备用指针")
         {
             Checked = initialShellFallback,
             CheckOnClick = true

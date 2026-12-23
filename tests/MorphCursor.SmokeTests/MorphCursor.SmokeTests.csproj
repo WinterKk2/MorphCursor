@@ -8,6 +8,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\MorphCursor.Core\MorphCursor.Core.csproj" />
     <Compile Include="..\..\src\MorphCursor.App\Services\CursorRecoveryGuard.cs" Link="CursorRecoveryGuard.cs" />
+    <Compile Include="..\..\src\MorphCursor.App\Interop\FinderInterrupt.cs" Link="FinderInterrupt.cs" />
     <Compile Include="..\..\src\MorphCursor.App\Services\GitHubUpdates.cs" Link="GitHubUpdates.cs" />
   </ItemGroup>
 </Project>

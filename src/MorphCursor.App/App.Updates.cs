@@ -169,7 +169,7 @@ public partial class App
                 throw new IOException("设置未保存，已停止更新。");
             // Keep trial preferences isolated even after installing a stable executable.
             if (UsesTrialProfile && !File.Exists(Path.Combine(AppContext.BaseDirectory, "MorphCursor.preview")))
-                File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "MorphCursor.preview"), "FollowMotion");
+                File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "MorphCursor.preview"), "FinderSparkle");
             _switchingUpdate = true;
             SetUpdateStatus($"正在切换至 v{latest.Version}，保留当前配置…");
             if (_settingsWindow != null) _settingsWindow.IsEnabled = false;

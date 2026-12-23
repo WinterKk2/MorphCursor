@@ -23,6 +23,11 @@ public partial class OverlayWindow : Window
     private CursorSettings _settings;
     private readonly CursorTracker _tracker = new();
     private readonly SpringMotion _motion = new();
+    private readonly PointerFinder _finder = new();
+    private readonly FinderInterrupt _interrupt = new();
+    private bool _interruptPending;
+
+    private bool _fullscreenDetected;
     private readonly FramePacer _framePacer = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private System.Threading.Timer? _renderTimer;
@@ -114,6 +119,13 @@ public partial class OverlayWindow : Window
         WakeFromIdle();
     }
 
+    private void StopFinder()
+    {
+        _interrupt.Listen(0);
+        _interruptPending = false;
+        _finder.Reset();
+    }
+
     internal void SetPaused(bool paused)
     {
         if (_isPaused == paused)
@@ -132,6 +144,7 @@ public partial class OverlayWindow : Window
                 System.Threading.Timeout.Infinite,
                 System.Threading.Timeout.Infinite);
             SetHighResolutionTimer(false);
+            StopFinder();
             Surface.SetVisible(false);
             return;
         }
@@ -216,6 +229,7 @@ public partial class OverlayWindow : Window
     private void OnClosed(object? sender, EventArgs e)
     {
         _isClosing = true;
+        StopFinder();
         _renderTimer?.Dispose();
         _renderTimer = null;
         SetHighResolutionTimer(false);
@@ -362,6 +376,8 @@ public partial class OverlayWindow : Window
         }
 
         var now = _clock.ElapsedTicks;
+        var elapsed = _lastRenderTicks == 0 ? 1d / _settings.RefreshRate
+            : (now - _lastRenderTicks) / (double)Stopwatch.Frequency;
         float deltaSeconds;
         if (_lastRenderTicks == 0 || _wakeJustTriggered)
         {
@@ -382,6 +398,7 @@ public partial class OverlayWindow : Window
 
         if (!_tracker.TryGetSnapshot(out var snapshot))
         {
+            StopFinder();
             Surface.SetVisible(false);
             _resetFollowOnResume = true;
             _hasLastSnapshot = false;
@@ -421,13 +438,14 @@ public partial class OverlayWindow : Window
             _lastProtectedShellCheckTicks = now;
         }
 
-        if (_settings.PauseInFullscreen &&
+        if ((_settings.PauseInFullscreen || _settings.FinderEnabled) &&
             now - _lastFullscreenCheckTicks >= Stopwatch.Frequency / 10)
         {
             var settingsHandle = _ownSettingsWindowHandleProvider?.Invoke() ?? nint.Zero;
-            var fullscreen = FullscreenDetector.IsFullscreenForegroundActive(
+            _fullscreenDetected = FullscreenDetector.IsFullscreenForegroundActive(
                 _windowHandle,
                 settingsHandle);
+            var fullscreen = _settings.PauseInFullscreen && _fullscreenDetected;
             if (fullscreen != _fullscreenYieldActive)
             {
                 _fullscreenYieldActive = fullscreen;
@@ -450,6 +468,7 @@ public partial class OverlayWindow : Window
                 _pointerOverElevatedWindow,
                 _settings.PauseInFullscreen && _fullscreenYieldActive))
         {
+            StopFinder();
             Surface.SetVisible(false);
             _resetFollowOnResume = true;
             _lastSnapshot = snapshot;
@@ -477,6 +496,24 @@ public partial class OverlayWindow : Window
             _resetFollowOnResume = false;
         }
 
+        var (dpiScaleX, dpiScaleY) = ResolveMonitorDpiScale((int)target.X, (int)target.Y);
+        bool down = snapshot.IsLeftButtonDown || snapshot.IsRightButtonDown || snapshot.IsMiddleButtonDown ||
+            (_settings.FinderEnabled && (NativeMethods.GetAsyncKeyState(NativeMethods.VkXButton1) < 0 ||
+                NativeMethods.GetAsyncKeyState(NativeMethods.VkXButton2) < 0));
+        var wasFinding = _finder.Frame.Active;
+        var wasRetracting = _finder.Frame.Retracting;
+        var pressed = _interruptPending || down;
+        _interruptPending = false;
+        var finding = _finder.Step(target, elapsed, dpiScaleX, _settings,
+            blocked: _fullscreenDetected || _pointerOverProtectedShell || _altTabHeld, pressed: pressed);
+        if (wasFinding != finding.Active || wasRetracting != finding.Retracting)
+            _interrupt.Listen(finding.Active && !finding.Retracting ? _windowHandle : 0);
+        if (wasFinding && !finding.Active)
+        {
+            _motion.Reset(target);
+            if (wasRetracting || pressed) Surface.CancelFinder();
+        }
+
         var leftRising = snapshot.IsLeftButtonDown && !_previousLeftDown;
         var rightRising = snapshot.IsRightButtonDown && !_previousRightDown;
         var middleRising = snapshot.IsMiddleButtonDown && !_previousMiddleDown;
@@ -499,10 +536,15 @@ public partial class OverlayWindow : Window
             deltaSeconds,
             (float)_settings.FollowFrequency,
             (float)_settings.DampingRatio);
-        MoveOverlay(smoothed);
-
+        // Keep the visible tip on the Windows hotspot throughout the gesture.
+        // Allow room for large user themes only while the finder is active.
+        var anchor = finding.Active
+            ? Math.Max(_settings.FinderStars ? 160 : CursorAnchor, 32 * Math.Ceiling(_settings.CursorSize * _settings.FinderZoom * 1.70))
+            : CursorAnchor;
+        MoveOverlay(finding.Active ? target : smoothed, anchor, dpiScaleX, dpiScaleY);
+        Surface.SetFinder(finding);
         Surface.UpdateCursor(
-            new Point(CursorAnchor, CursorAnchor),
+            new Point(anchor, anchor),
             snapshot.State,
             snapshot.IsLeftButtonDown,
             snapshot.IsRightButtonDown,
@@ -552,25 +594,23 @@ public partial class OverlayWindow : Window
         if (now - _settledSinceTicks >= Stopwatch.Frequency / 8)
         {
             _isIdle = true;
+            StopFinder();
             SetHighResolutionTimer(false);
             _renderTimer?.Change(IdleTimerPeriodMs, IdleTimerPeriodMs);
         }
     }
 
-    private void MoveOverlay(Vector2 screenPosition)
+    private void MoveOverlay(Vector2 screenPosition, double anchor, double dpiScaleX, double dpiScaleY)
     {
         if (_windowHandle == nint.Zero)
         {
             return;
         }
 
-        var (dpiScaleX, dpiScaleY) = ResolveMonitorDpiScale(
-            (int)Math.Round(screenPosition.X),
-            (int)Math.Round(screenPosition.Y));
-        var widthPx = Math.Max(1, (int)Math.Round(OverlaySize * dpiScaleX));
-        var heightPx = Math.Max(1, (int)Math.Round(OverlaySize * dpiScaleY));
-        var x = (int)Math.Round(screenPosition.X - CursorAnchor * dpiScaleX);
-        var y = (int)Math.Round(screenPosition.Y - CursorAnchor * dpiScaleY);
+        var widthPx = Math.Max(1, (int)Math.Round(2 * anchor * dpiScaleX));
+        var heightPx = Math.Max(1, (int)Math.Round(2 * anchor * dpiScaleY));
+        var x = (int)Math.Round(screenPosition.X - anchor * dpiScaleX);
+        var y = (int)Math.Round(screenPosition.Y - anchor * dpiScaleY);
 
         var sizeChanged = widthPx != _lastOverlayWidth || heightPx != _lastOverlayHeight;
         var posChanged = x != _lastOverlayX || y != _lastOverlayY;
@@ -639,6 +679,18 @@ public partial class OverlayWindow : Window
         nint lParam,
         ref bool handled)
     {
+        if (message == FinderInterrupt.WmInput && _finder.Frame.Active && !_finder.Frame.Retracting &&
+            !_interruptPending && _interrupt.Pressed(lParam))
+        {
+            // Latch even a tap shorter than a render interval. A queued render
+            // may consume it first. Never re-enter the HWND hook to redraw.
+            _interruptPending = true;
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (_interruptPending && !_isPaused && !_isClosing) RenderFrame();
+            }, System.Windows.Threading.DispatcherPriority.Render);
+        }
+
         if (message == NativeMethods.WmHotKey &&
             wParam.ToInt32() == EmergencyHotkeyId)
         {

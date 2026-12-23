@@ -45,15 +45,27 @@ public partial class SettingsWindow : Window
         _getPresetSettings = getPresetSettings;
         _settingsChanged = settingsChanged;
         InitializeComponent();
+        FinderPreview.ZoomChanged += zoom =>
+        {
+            var name = GetPresetDisplayName(_settings.Preset);
+            PreviewLabel.Text = zoom == 1 ? name : $"{name}  ·  {zoom:0.0}×";
+        };
+        PreviewKeyDown += (_, _) => FinderPreview.Interrupt();
+        PreviewMouseDown += (_, _) => FinderPreview.Interrupt();
         PopulatePalette(AccentPalette, AccentColorBox);
         PopulatePalette(RightClickPalette, RightClickColorBox);
+#if MORPHCURSOR_PREVIEW
+        FinderTab.IsChecked = true;
+        Loaded += (_, _) => { if (FinderTab.IsChecked == true) FinderPreview.Play(); };
+#else
         AppearanceTab.IsChecked = true;
+#endif
         var workArea = SystemParameters.WorkArea;
         Height = Math.Min(Height, workArea.Height);
         Width = Math.Min(Width, workArea.Width);
 #if MORPHCURSOR_PREVIEW
         Title = $"MorphCursor {GetType().Assembly.GetName().Version?.ToString(3)} 试用版";
-        EditionText.Text = "更新试用版";
+        EditionText.Text = "试用版 5";
 #endif
         if (App.UsesTrialProfile)
         {
@@ -123,6 +135,15 @@ public partial class SettingsWindow : Window
     private void UpdateSamples()
     {
         LivePointer.Configure(_settings, large: true);
+        FinderPreview.Configure(_settings);
+        FinderOptions.IsEnabled = PlayFinder.IsEnabled = _settings.FinderEnabled;
+        FinderOptions.Opacity = PlayFinder.Opacity = _settings.FinderEnabled ? 1 : .48;
+        ElasticityHint.Text = _settings.FinderElasticity switch
+        {
+            1 => "轻微拉伸，停手后快速收住。",
+            3 => "尾部拉得更长，停手后多晃两下。",
+            _ => "拉伸和回弹都很明显，适合日常使用。"
+        };
         PreviewLabel.Text = GetPresetDisplayName(_settings.Preset);
         PointerSample[] samples = [Sample0, Sample1, Sample2, Sample3];
         for (int i = 0; i < samples.Length; i++)
@@ -150,7 +171,36 @@ public partial class SettingsWindow : Window
             sender == ButtonTab ? Visibility.Visible : Visibility.Collapsed;
         MotionPane.Visibility = sender == MotionTab ? Visibility.Visible : Visibility.Collapsed;
         SystemPane.Visibility = sender == SystemTab ? Visibility.Visible : Visibility.Collapsed;
+        bool finder = sender == FinderTab;
+        FinderPane.Visibility = FinderPreview.Visibility = PlayFinder.Visibility =
+            finder ? Visibility.Visible : Visibility.Collapsed;
+        LivePointer.Visibility = PressDemos.Visibility = finder ? Visibility.Collapsed : Visibility.Visible;
+        if (!_isLoading && finder) FinderPreview.Play();
+        else if (!_isLoading) FinderPreview.Stop();
         PageScroll.ScrollToTop();
+    }
+
+    private void PlayFinder_OnClick(object sender, RoutedEventArgs e)
+    {
+        FinderPreview.Fast = sender == PlayFast;
+        FinderPreview.Play();
+    }
+
+    private void Finder_OnChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isLoading) return;
+        if (FinderZoomBox.SelectedIndex < 0)
+        {
+            FinderZoomBox.SelectedIndex = _settings.FinderZoom - 2;
+            return;
+        }
+        if (FinderElasticityBox.SelectedIndex < 0)
+        {
+            FinderElasticityBox.SelectedIndex = _settings.FinderElasticity - 1;
+            return;
+        }
+        ApplyCurrentControls("寻找指针设置已保存 · 所有预设通用");
+        FinderPreview.Play();
     }
 
     private void Demo_OnClick(object sender, RoutedEventArgs e) =>
@@ -158,6 +208,7 @@ public partial class SettingsWindow : Window
 
     private void Preview_OnMouseDown(object sender, MouseButtonEventArgs e)
     {
+        if (FinderTab.IsChecked == true) return;
         if (e.ChangedButton == MouseButton.Left &&
             (DemoLeft.IsMouseOver || DemoMiddle.IsMouseOver || DemoRight.IsMouseOver))
             return;
@@ -212,6 +263,10 @@ public partial class SettingsWindow : Window
             settings.LinkStyle == LinkCursorStyle.Hand ? 1 : 0;
         RefreshRateSlider.Value = settings.RefreshRate;
         FollowBox.SelectedValue = FollowProfile.FromFrequency(settings.FollowFrequency);
+        FinderEnabledBox.IsChecked = settings.FinderEnabled;
+        FinderStarsBox.IsChecked = settings.FinderStars;
+        FinderZoomBox.SelectedIndex = settings.FinderZoom - 2;
+        FinderElasticityBox.SelectedIndex = settings.FinderElasticity - 1;
         CursorSizeSlider.Value = settings.CursorSize;
         StretchSlider.Value = settings.VelocityStretchStrength;
         InertiaSpeedSlider.Value = settings.InertiaSpeed;
@@ -516,6 +571,10 @@ public partial class SettingsWindow : Window
             ShellCursorFallback = ShellFallbackBox.IsChecked == true,
             PauseInFullscreen = PauseInFullscreenBox.IsChecked == true,
             ClickAnchorSnap = ClickAnchorSnapBox.IsChecked == true,
+            FinderEnabled = FinderEnabledBox.IsChecked == true,
+            FinderStars = FinderStarsBox.IsChecked == true,
+            FinderZoom = FinderZoomBox.SelectedIndex + 2,
+            FinderElasticity = FinderElasticityBox.SelectedIndex + 1,
             AutoStart = AutoStartBox.IsChecked == true,
             ShowDiagnostics = DiagnosticsBox.IsChecked == true
         }).Normalize();

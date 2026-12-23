@@ -53,6 +53,51 @@ internal sealed class CursorSurface : FrameworkElement
     private double _forbiddenShakeRemaining;
     private double _stateFoldAmount;
     private double _animationSeconds;
+    private FinderFrame _finder = FinderFrame.Rest;
+    private readonly FinderStars _stars = new();
+    private static readonly Geometry StarShape = Freeze(Geometry.Parse(
+        "M0,-1 Q.10,-1 .32,-.36 L.91,-.29 Q1.05,-.25 .92,-.11 L.49,.29 L.60,.86 Q.61,1 .45,.92 L0,.65 L-.45,.92 Q-.61,1 -.60,.86 L-.49,.29 L-.92,-.11 Q-1.05,-.25 -.91,-.29 L-.32,-.36 Q-.10,-1 0,-1 Z"));
+    private static readonly Geometry GlintShape = Freeze(Geometry.Parse(
+        "M0,-1 C.15,-.26 .18,-.18 .85,0 C.18,.18 .15,.26 0,1 C-.15,.26 -.18,.18 -.85,0 C-.18,-.18 -.15,-.26 0,-1 Z"));
+    private static readonly Brush StarGold = Freeze(new LinearGradientBrush(
+        Color.FromRgb(255,246,143), Color.FromRgb(255,175,54), 90));
+    private static readonly Brush StarCream = Freeze(new SolidColorBrush(Color.FromRgb(255,252,221)));
+    private static readonly Pen StarEdge = Freeze(new Pen(new SolidColorBrush(Color.FromArgb(220,143,84,23)), .135)
+        { LineJoin = PenLineJoin.Round });
+    private static readonly Pen StarHalo = Freeze(new Pen(new SolidColorBrush(Color.FromArgb(180,255,253,221)), .36)
+        { LineJoin = PenLineJoin.Round });
+
+    private void DrawStars(DrawingContext dc)
+    {
+        foreach (var star in _stars.Visible)
+        {
+            var transform = Matrix.Identity;
+            transform.Scale(star.Radius,star.Radius);
+            transform.Rotate(star.Angle);
+            transform.Translate(_position.X + star.Offset.X, _position.Y + star.Offset.Y);
+            dc.PushOpacity(star.Opacity);
+            dc.PushTransform(new MatrixTransform(transform));
+            var shape = star.Style == 0 ? StarShape : GlintShape;
+            dc.DrawGeometry(null, StarHalo, shape);
+            dc.DrawGeometry(star.Style == 1 ? StarCream : StarGold, StarEdge, shape);
+            dc.Pop();
+            dc.Pop();
+        }
+    }
+
+    internal void CancelFinder()
+    {
+        SetFinder(FinderFrame.Rest);
+        _visualInertia.Reset();
+        _inertiaAmount = _activeDragOffset = Vector2.Zero;
+    }
+
+    internal void SetFinder(FinderFrame frame)
+    {
+        if (!frame.Active) _stars.Reset();
+        _finder = frame;
+    }
+
     private bool _isVisible;
     private double _framesPerSecond;
     private double _updateMilliseconds;
@@ -87,7 +132,8 @@ internal sealed class CursorSurface : FrameworkElement
     internal CursorState PreviousState => _previousState;
 
     internal bool IsAnimating =>
-        _transitionProgress < 0.999
+        _finder.Active
+        || _transitionProgress < 0.999
         || !_visualInertia.IsSettled()
         || _click.IsAnimating
         || _forbiddenShakeRemaining > 0.001
@@ -128,6 +174,7 @@ internal sealed class CursorSurface : FrameworkElement
         _isVisible = visible;
         if (!visible)
         {
+            SetFinder(FinderFrame.Rest);
             _visualInertia.Reset();
             _inertiaAmount = Vector2.Zero;
             _activeDragOffset = Vector2.Zero;
@@ -182,6 +229,9 @@ internal sealed class CursorSurface : FrameworkElement
     {
         var delta = Math.Clamp(deltaSeconds, 0, 0.05);
         _position = position;
+        if (_finder.Active)
+            _stars.Step(_finder, deltaSeconds, _settings.CursorSize,
+                state == CursorState.Arrow && _settings.BaseStyle != CursorBaseStyle.Dot);
         _velocity = velocity;
         _inertiaAmount = _visualInertia.Step(
             velocity,
@@ -258,6 +308,16 @@ internal sealed class CursorSurface : FrameworkElement
         if (!_isVisible)
         {
             return;
+        }
+
+        if (_finder.Active)
+        {
+            DrawStars(drawingContext);
+            var tip = HasInsetTip ? _settings.CursorSize : 0;
+            var transform = Matrix.Identity;
+            transform.Translate(-tip, -tip);
+            transform.ScaleAt(_finder.Scale, _finder.Scale, _position.X, _position.Y);
+            drawingContext.PushTransform(new MatrixTransform(transform));
         }
 
         var hasShake = _forbiddenShakeRemaining > 0.001 && _state == CursorState.Forbidden;
@@ -341,6 +401,8 @@ internal sealed class CursorSurface : FrameworkElement
         {
             drawingContext.Pop();
         }
+        if (_finder.Active)
+            drawingContext.Pop();
     }
 
     private void DrawTransitionState(
@@ -1386,6 +1448,9 @@ internal sealed class CursorSurface : FrameworkElement
         leftOuter = Lerp(leftOuter, alignedTip, _click.LeftDeformation * pressVisibility * 0.3);
         rightOuter = Lerp(rightOuter, alignedTip, _click.RightDeformation * pressVisibility * 0.3);
 
+        var rawTip = alignedTip;
+        var rawLeft = leftOuter;
+        var rawRight = rightOuter;
         alignedTip = DeformTipPoint(alignedTip);
         leftOuter = DeformTipPoint(leftOuter);
         rightOuter = DeformTipPoint(rightOuter);
@@ -1394,8 +1459,16 @@ internal sealed class CursorSurface : FrameworkElement
         using (var shape = geometry.Open())
         {
             shape.BeginFigure(leftOuter, false, false);
-            shape.LineTo(alignedTip, true, false);
-            shape.LineTo(rightOuter, true, false);
+            if (_finder.Active)
+            {
+                DrawFlexibleEdge(shape, rawLeft, rawTip);
+                DrawFlexibleEdge(shape, rawTip, rawRight);
+            }
+            else
+            {
+                shape.LineTo(alignedTip, true, false);
+                shape.LineTo(rightOuter, true, false);
+            }
         }
         geometry.Freeze();
         DrawLayeredStrokeGeometry(context, geometry);
@@ -1449,23 +1522,26 @@ internal sealed class CursorSurface : FrameworkElement
         var (leftInset, rightInset) = _click.CutCornerOffsets;
         leftInset *= pressVisibility;
         rightInset *= pressVisibility;
+        Point Corner(Point p) => _finder.Active ? p : DeformTipPoint(p);
         var points = new[]
         {
-            DeformTipPoint(Lerp(PressedOffset(1, 1), Offset(-0.8, -11), morph)),
-            DeformTipPoint(Lerp(
+            Corner(Lerp(PressedOffset(1, 1), Offset(-0.8, -11), morph)),
+            Corner(Lerp(
                 PressedOffset(5 + leftInset, 18),
                 Offset(-0.8, 11),
                 morph)),
-            DeformTipPoint(Lerp(
+            Corner(Lerp(
                 PressedOffset(9 + rightInset, 11 + leftInset),
                 Offset(0.8, 11),
                 morph)),
-            DeformTipPoint(Lerp(
+            Corner(Lerp(
                 PressedOffset(17, 10 + rightInset),
                 Offset(0.8, -11),
                 morph))
         };
-        var geometry = CreatePolylineGeometry(points, isFilled: true, isClosed: true);
+        var geometry = _finder.Active
+            ? CreateJellyOutline(points)
+            : CreatePolylineGeometry(points, isFilled: true, isClosed: true);
         DrawGlow(context, geometry);
         context.DrawGeometry(null, _outlinePen, geometry);
         context.DrawGeometry(_accentBrush, null, geometry);
@@ -1549,24 +1625,27 @@ internal sealed class CursorSurface : FrameworkElement
         // Fold only the two outer shoulders. The tip, inside corners and
         // both ends of the stem stay fixed through the press and rebound.
         var fold = _click.WindowsWingFold * pressVisibility;
+        Point Corner(Point p) => _finder.Active ? p : DeformTipPoint(p);
         var points = new[]
         {
-            DeformTipPoint(Lerp(PressedOffset(0, 0), Offset(-0.8, -11), morph)),
-            DeformTipPoint(Lerp(
+            Corner(Lerp(PressedOffset(0, 0), Offset(-0.8, -11), morph)),
+            Corner(Lerp(
                 PressedOffset(0.5 + 2.65 * fold, 20 - 2.8 * fold),
                 Offset(-0.8, 11),
                 morph)),
-            DeformTipPoint(Lerp(PressedOffset(5, 15), Offset(-0.3, 11), morph)),
-            DeformTipPoint(Lerp(PressedOffset(8, 22), Offset(0, 11), morph)),
-            DeformTipPoint(Lerp(PressedOffset(12, 20), Offset(0.8, 11), morph)),
-            DeformTipPoint(Lerp(PressedOffset(9, 13), Offset(0.8, -11), morph)),
-            DeformTipPoint(Lerp(
+            Corner(Lerp(PressedOffset(5, 15), Offset(-0.3, 11), morph)),
+            Corner(Lerp(PressedOffset(8, 22), Offset(0, 11), morph)),
+            Corner(Lerp(PressedOffset(12, 20), Offset(0.8, 11), morph)),
+            Corner(Lerp(PressedOffset(9, 13), Offset(0.8, -11), morph)),
+            Corner(Lerp(
                 PressedOffset(17 - 3.2 * fold, 13 - 0.65 * fold),
                 Offset(0.3, -11),
                 morph))
         };
 
-        var geometry = CreatePolylineGeometry(points, isFilled: true, isClosed: true);
+        var geometry = _finder.Active
+            ? CreateJellyOutline(points)
+            : CreatePolylineGeometry(points, isFilled: true, isClosed: true);
         DrawGlow(context, geometry);
         context.DrawGeometry(null, _outlinePen, geometry);
         context.DrawGeometry(_accentBrush, null, geometry);
@@ -1999,8 +2078,57 @@ internal sealed class CursorSurface : FrameworkElement
         }
     }
 
+    private bool HasInsetTip =>
+        (_state is CursorState.Arrow or CursorState.Unknown or CursorState.Help or CursorState.AppStarting) &&
+        (_settings.BaseStyle is CursorBaseStyle.CutArrow or CursorBaseStyle.Chevron or CursorBaseStyle.AdaptiveArrow);
+
+    // Interpolate the actual bent midpoint. A straight segment between two
+    // displaced corners would look like a rigid tilt when the tail is pulled.
+    private void DrawFlexibleEdge(StreamGeometryContext shape, Point from, Point to)
+    {
+        var midpoint = DeformTipPoint(Lerp(from, to, .5));
+        var end = DeformTipPoint(to);
+        var chord = Lerp(DeformTipPoint(from), end, .5);
+        shape.QuadraticBezierTo(midpoint + (midpoint - chord), end, true, true);
+    }
+
+    private StreamGeometry CreateJellyOutline(Point[] corners)
+    {
+        var outline = new StreamGeometry();
+        var softness = .21 * _finder.Jelly.Amount;
+        using (var shape = outline.Open())
+        {
+            // Keep the tip sharp and immobile. The two wings and notch soften
+            // under tension and recover their original contour at rest.
+            var previous = corners[0];
+            shape.BeginFigure(DeformTipPoint(previous), true, true);
+            for (var i = 1; i < corners.Length; i++)
+            {
+                var corner = corners[i];
+                var entry = Lerp(corner, corners[i - 1], softness);
+                var exit = Lerp(corner, corners[(i + 1) % corners.Length], softness);
+                DrawFlexibleEdge(shape, previous, entry);
+                shape.QuadraticBezierTo(DeformTipPoint(corner), DeformTipPoint(exit), true, true);
+                previous = exit;
+            }
+            DrawFlexibleEdge(shape, previous, corners[0]);
+        }
+        outline.Freeze();
+        return outline;
+    }
+
     private Point DeformTipPoint(Point point)
     {
+        if (_finder.Active)
+        {
+            var anchor = HasInsetTip ? Offset(1, 1) : _position;
+            var spine = _state == CursorState.Link ? new Vector2(2, 21)
+                : _settings.BaseStyle == CursorBaseStyle.WindowsArrow ? new Vector2(10, 21)
+                : new Vector2(10, 13);
+            var local = new Vector2((float)(point.X - anchor.X), (float)(point.Y - anchor.Y));
+            var warped = _finder.Jelly.WarpArrow(local, spine);
+            return new Point(anchor.X + warped.X, anchor.Y + warped.Y);
+        }
         if (_activeDragOffset.LengthSquared() < 0.000001f)
         {
             return point;
@@ -2015,6 +2143,12 @@ internal sealed class CursorSurface : FrameworkElement
 
     private Point DeformRadialPoint(Point point)
     {
+        if (_finder.Active)
+        {
+            var local = new Vector2((float)(point.X - _position.X), (float)(point.Y - _position.Y));
+            var warped = _finder.Jelly.WarpRadial(local);
+            return Offset(warped.X, warped.Y);
+        }
         if (_settings.VelocityStretchStrength <= 0.001 ||
             _inertiaAmount.LengthSquared() < 0.000001f)
         {

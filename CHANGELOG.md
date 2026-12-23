@@ -1,5 +1,18 @@
 # Changelog
 
+## 7.3.2
+
+[Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.2)
+
+- Shake the mouse back and forth to find the pointer. Speed controls its size up to 7×. Choose from three levels of elastic stretch and preview them in Settings.
+- Sustained shakes produce optional stars. Clicking or pressing a key stops the effect and eases the pointer back to normal size in about 150 ms.
+
+### 寻找指针
+
+- 快速来回晃动鼠标，指针随速度线性放大。上限可设为 2～7 倍，默认 7 倍。提供轻弹、Q 弹、超弹三档和两种速度的预览。
+- 连续晃动约 1.2 秒后冒出小星星，可单独关闭。停手后指针自然回弹，点击或按键后约 150 毫秒内平滑收回。
+- 单向移动、画一圈、拖动或全屏时不会触发。四款指针共用设置。
+
 ## 7.3.1
 
 [Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.1)

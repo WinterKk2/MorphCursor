@@ -10,7 +10,7 @@
   &nbsp;·&nbsp; <a href="README.zh-CN.md" lang="zh-CN">简体中文</a>
 </p>
 
-**[v7.3.1](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.1)** brings [in-app updates](#update-in-place), three follow profiles and a static themed pointer during Alt+Tab.
+**[v7.3.2](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.2)** adds shake to find. Shake the mouse back and forth to stretch and enlarge the pointer. Already on v7.3.1? [Update in place](#update-in-place).
 
 ![MorphCursor 7.3.0 compares Chevron, Cut Arrow, Soft Dot and Windows Classic during left, middle and right clicks, text selection, link clicks and resizing](assets/morphcursor-presets.gif)
 
@@ -27,6 +27,14 @@
 3. Pick a preset in Settings and try the interactive playground (**交互试验场**). Drag across the sample text, then hover over the link and move away halfway through the transition.
 
 **Press `Ctrl+Alt+M` to pause animation and keep a static themed pointer.** Press it again to resume. Closing Settings keeps MorphCursor running. Double-click the tray icon to reopen Settings or right-click it and choose **退出** to quit and restore your previous Windows pointers.
+
+## Find the pointer
+
+Shake the mouse quickly from side to side or up and down. Faster movement makes the pointer larger. Keep shaking for about 1.2 seconds to see stars. Stop to let the pointer spring back, or click or press a key for a quick, smooth return. Clicks still land immediately.
+
+Under **寻找指针**, compare the gentle and fast previews. Choose a maximum size from 2× to 7× (default 7×) and one of three elasticity levels. You can turn off the stars separately or disable the entire feature. All four presets share these settings.
+
+A straight sweep, a single circle, dragging and fullscreen use do not trigger the effect.
 
 ## Update in place
 

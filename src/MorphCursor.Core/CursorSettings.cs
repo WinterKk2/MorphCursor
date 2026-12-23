@@ -36,6 +36,14 @@ public sealed record CursorSettings
 
     public bool ClickAnchorSnap { get; init; } = true;
 
+    public bool FinderEnabled { get; init; } = true;
+
+    public int FinderZoom { get; init; } = 7;
+
+    public bool FinderStars { get; init; } = true;
+
+    public int FinderElasticity { get; init; } = 2;
+
     public bool AutoStart { get; init; }
 
     public int AnimationRevision { get; init; } = 3;
@@ -67,6 +75,8 @@ public sealed record CursorSettings
         MiddleButtonAnimation = Enum.IsDefined(MiddleButtonAnimation) ? MiddleButtonAnimation : ButtonAnimation.Squeeze,
         RightButtonAnimation = Enum.IsDefined(RightButtonAnimation) ? RightButtonAnimation : ButtonAnimation.Secondary,
         AnimationRevision = Math.Max(AnimationRevision, 3),
+        FinderZoom = Math.Clamp(FinderZoom, 2, 7),
+        FinderElasticity = Math.Clamp(FinderElasticity, 1, 3),
         RefreshRate = Math.Clamp(RefreshRate, 30, 240),
         FollowFrequency = motion.Frequency,
         DampingRatio = motion.Damping,

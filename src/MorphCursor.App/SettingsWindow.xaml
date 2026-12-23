@@ -166,7 +166,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="Tab" CornerRadius="8" Background="Transparent" Padding="16,9">
+                        <Border x:Name="Tab" CornerRadius="8" Background="Transparent" Padding="12,9">
                             <ContentPresenter HorizontalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -281,6 +281,7 @@
                     <RadioButton Style="{StaticResource Tab}" x:Name="AppearanceTab" Content="指针外观"/>
                     <RadioButton Style="{StaticResource Tab}" x:Name="ButtonTab" Content="按键动效"/>
                     <RadioButton Style="{StaticResource Tab}" x:Name="MotionTab" Content="运动手感"/>
+                    <RadioButton Style="{StaticResource Tab}" x:Name="FinderTab" Content="寻找指针"/>
                     <RadioButton Style="{StaticResource Tab}" x:Name="SystemTab" Content="系统设置"/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right"
@@ -347,7 +348,23 @@
                             <TextBlock x:Name="PreviewLabel" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,17,21,0"
                                        FontSize="12" Foreground="#58665C"/>
                             <local:PointerSample x:Name="LivePointer" Margin="0,38,0,79" IsHitTestVisible="False"/>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,19">
+                            <local:FinderSample x:Name="FinderPreview" Margin="0,40,0,68" IsHitTestVisible="False" Visibility="Collapsed"/>
+                            <StackPanel x:Name="PlayFinder" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                                        Margin="0,0,0,19" Orientation="Horizontal" Visibility="Collapsed">
+                                <Button x:Name="PlayLight" Click="PlayFinder_OnClick" Margin="0,0,8,0" AutomationProperties.Name="轻甩预览">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Fill="{StaticResource Pine}" Data="M0,0 L9,5 L0,10 Z" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <TextBlock Text="轻甩预览"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="PlayFast" Click="PlayFinder_OnClick" AutomationProperties.Name="快甩预览">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Fill="{StaticResource Pine}" Data="M0,0 L7,5 L0,10 Z M7,0 L14,5 L7,10 Z" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <TextBlock Text="快甩预览"/>
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                            <StackPanel x:Name="PressDemos" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,19">
                                 <Button x:Name="DemoLeft" Content="左键" Width="74" Tag="0" Click="Demo_OnClick" Margin="0,0,6,0"/>
                                 <Button x:Name="DemoMiddle" Content="中键" Width="66" Tag="1" Click="Demo_OnClick" Margin="0,0,6,0"/>
                                 <Button x:Name="DemoRight" Content="右键" Width="74" Tag="2" Click="Demo_OnClick"/>
@@ -629,6 +646,83 @@
                             </Border>
                         </Grid>
                         <TextBlock Text="先在左侧试按，调节势能会重放上次的按键。设为 0 关闭回弹。" TextWrapping="Wrap" LineHeight="21" Style="{StaticResource Small}" Margin="0,12,0,0"/>
+                    </StackPanel>
+                    <StackPanel x:Name="FinderPane" Grid.Row="1" Visibility="Collapsed">
+                        <Border Background="#EAF0E9" CornerRadius="14" Padding="20,18">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="91"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="晃一晃，找到指针" Style="{StaticResource Heading}" Foreground="#2C5043"/>
+                                    <TextBlock Text="快速左右或上下晃动两次，画圈不会触发。" Margin="0,7,0,0"
+                                               TextWrapping="Wrap" LineHeight="20" Style="{StaticResource Small}" Foreground="#536A60"/>
+                                </StackPanel>
+                                <Canvas Width="88" Height="62" Grid.Column="1" IsHitTestVisible="False">
+                                    <Ellipse Width="51" Height="51" Canvas.Left="28" Canvas.Top="6" Fill="#D8E7DC"/>
+                                    <Path Stroke="#729484" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          Data="M8,30 H26 M16,37 H32 M29,44 H40"/>
+                                    <Path Fill="#FFFEF9" Stroke="#33594B" StrokeThickness="2.6" StrokeLineJoin="Round"
+                                          Data="M22,14 Q44,23 70,26 C79,27 80,35 72,36 L58,37 Q55,38 55,41 L55,47 C55,53 49,52 45,48 Q30,35 22,14 Z"/>
+                                    <Path Stroke="#729484" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          Data="M42,13 L45,7 M52,16 L58,10"/>
+                                    <Path Fill="#F7C554" Stroke="#B37D32" StrokeThickness="1.3" StrokeLineJoin="Round"
+                                          Data="M72 3 L74.5 9 L81 9.6 L76 14 L77.6 20 L72 16.9 L66.4 20 L68 14 L63 9.6 L69.5 9Z"/>
+                                </Canvas>
+                            </Grid>
+                        </Border>
+                        <CheckBox x:Name="FinderEnabledBox" Margin="0,15,0,10" Checked="Finder_OnChanged" Unchecked="Finder_OnChanged">
+                            <StackPanel>
+                                <TextBlock Text="晃动放大指针" FontWeight="SemiBold"/>
+                                <TextBlock Text="放大倍数随甩动速度线性增加，停下后弹回原来的大小。" Style="{StaticResource Small}" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </CheckBox>
+                        <StackPanel x:Name="FinderOptions">
+                            <Grid Margin="0,4,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="120"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="放大上限" VerticalAlignment="Center"/>
+                                <ListBox x:Name="FinderZoomBox" Grid.Column="1" Height="40" VerticalAlignment="Center"
+                                         AutomationProperties.Name="放大上限" SelectionChanged="Finder_OnChanged">
+                                    <ListBoxItem Content="2×"/>
+                                    <ListBoxItem Content="3×"/>
+                                    <ListBoxItem Content="4×"/>
+                                    <ListBoxItem Content="5×"/>
+                                    <ListBoxItem Content="6×"/>
+                                    <ListBoxItem Content="7×"/>
+                                </ListBox>
+                            </Grid>
+                            <Border Height="1" Margin="0,16,0,14" Background="{StaticResource Edge}"/>
+                            <TextBlock Text="果冻弹性" Style="{StaticResource Heading}" Margin="0,0,0,8"/>
+                            <TextBlock Text="尖端贴住落点，尾部随速度拉长。换向时压扁，停下时轻轻弹回。"
+                                       TextWrapping="Wrap" LineHeight="20" Style="{StaticResource Small}" Margin="0,0,0,16"/>
+                            <ListBox x:Name="FinderElasticityBox" Height="54" AutomationProperties.Name="果冻弹性"
+                                     SelectionChanged="Finder_OnChanged">
+                                <ListBoxItem Content="轻弹" ToolTip="拉扯幅度小，很快恢复"/>
+                                <ListBoxItem Content="Q 弹" ToolTip="明显拉伸，在折返时挤压回弹"/>
+                                <ListBoxItem Content="超弹" ToolTip="拉伸更长，停下后多弹两下"/>
+                            </ListBox>
+                            <TextBlock x:Name="ElasticityHint" Foreground="{StaticResource Pine}" Style="{StaticResource Small}"
+                                       Margin="0,8,0,0" TextWrapping="Wrap" LineHeight="20"/>
+                            <Border Height="1" Margin="0,13,0,10" Background="{StaticResource Edge}"/>
+                            <CheckBox x:Name="FinderStarsBox" Checked="Finder_OnChanged" Unchecked="Finder_OnChanged"
+                                      AutomationProperties.Name="持续晃动时冒星星">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="持续晃动时冒星星" FontWeight="SemiBold"/>
+                                        <Path Margin="9,1,0,0" Fill="#F4BE50" Stroke="#B47B32" StrokeThickness=".85" StrokeLineJoin="Round"
+                                              Data="M7 0 L9 4.5 L14 5 L10.4 8.4 L11.3 13 L7 10.7 L2.7 13 L3.6 8.4 L0 5 L5 4.5 Z M18 0 Q18.5 3 21 3.5 Q18.5 4 18 7 Q17.5 4 15 3.5 Q17.5 3 18 0Z"/>
+                                    </StackPanel>
+                                    <TextBlock Text="连续晃动约 1.2 秒，小星星就会从指针周围冒出来。" Style="{StaticResource Small}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </CheckBox>
+                        </StackPanel>
+                        <Border Height="1" Margin="0,10,0,10" Background="{StaticResource Edge}"/>
+                        <TextBlock Text="单向移动、拖动和全屏时不会触发。点击或按键后，指针会快速缩回原大小。"
+                                   Style="{StaticResource Small}" TextWrapping="Wrap" LineHeight="21"/>
                     </StackPanel>
                     <StackPanel x:Name="SystemPane" Grid.Row="1" Visibility="Collapsed">
                         <Border Background="#F0F3EC" BorderBrush="#DCE5D9" BorderThickness="1"

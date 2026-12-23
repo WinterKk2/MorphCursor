@@ -62,6 +62,10 @@ public sealed class PresetProfiles
             ShellCursorFallback = globalSource.ShellCursorFallback,
             PauseInFullscreen = globalSource.PauseInFullscreen,
             ClickAnchorSnap = globalSource.ClickAnchorSnap,
+            FinderEnabled = globalSource.FinderEnabled,
+            FinderZoom = globalSource.FinderZoom,
+            FinderStars = globalSource.FinderStars,
+            FinderElasticity = globalSource.FinderElasticity,
             AutoStart = globalSource.AutoStart,
             ShowDiagnostics = globalSource.ShowDiagnostics
         };

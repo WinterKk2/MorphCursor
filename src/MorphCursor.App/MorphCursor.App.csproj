@@ -12,10 +12,10 @@
     <AssemblyName>MorphCursor</AssemblyName>
     <RootNamespace>MorphCursor.App</RootNamespace>
     <DefineConstants Condition="'$(MorphCursorPreview)' == 'true'">$(DefineConstants);MORPHCURSOR_PREVIEW</DefineConstants>
-    <Version>7.3.1</Version>
-    <Version Condition="'$(MorphCursorPreview)' == 'true'">7.3.1-preview.2</Version>
-    <AssemblyVersion>7.3.1.0</AssemblyVersion>
-    <FileVersion>7.3.1.0</FileVersion>
+    <Version>7.3.2</Version>
+    <Version Condition="'$(MorphCursorPreview)' == 'true'">7.3.2-preview.5</Version>
+    <AssemblyVersion>7.3.2.0</AssemblyVersion>
+    <FileVersion>7.3.2.0</FileVersion>
     <InformationalVersion>$(Version)</InformationalVersion>
   </PropertyGroup>
 

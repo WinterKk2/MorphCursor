@@ -21,10 +21,10 @@ GetCursorInfo / GetAsyncKeyState
                v
        CursorSnapshot
                |
-       SpringMotion + FramePacer
+       PointerFinder + SpringMotion + FramePacer
                |
                v
-  256 x 256 click-through WPF overlay
+  Click-through WPF overlay
 ```
 
 The preview uses a high-resolution background timer to schedule the cursor loop
@@ -118,6 +118,12 @@ Version 7.2.0 adds:
   multi-instance cursor-hook conflicts with a named mutex, replaces the rank-1
   collapse matrix with Euclidean-distance vertex drag and radial area-preserving
   stretch, and adds click-anchor snap plus subtle state-specific tactile cues.
+
+## Finding the pointer
+
+PointerFinder samples positions in DIPs before the follow spring. It checks for four distinct reversals along the main axis within 560 ms, rejecting loops with significant perpendicular travel. Scale increases linearly with filtered speed until it reaches the chosen cap at 3000 DIP/s. JellyMotion computes stretch and compression separately. After about 800 ms of continued reversals, FinderStars emits stars from a fixed pool.
+
+During the gesture, the overlay stays anchored to the Windows hotspot and expands beyond its usual 256 × 256 bounds as needed. FinderInterrupt temporarily subscribes to Raw Input to detect a button or key press without storing key identities or consuming the input. A press stops star emission, ends the subscription and initiates a 150 ms return. The Settings preview feeds simulated positions into the same detector and renderer.
 
 ## Static pointers and recovery
 

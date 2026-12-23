@@ -26,6 +26,8 @@ internal static class NativeMethods
     internal const int VkLButton = 0x01;
     internal const int VkRButton = 0x02;
     internal const int VkMButton = 0x04;
+    internal const int VkXButton1 = 0x05;
+    internal const int VkXButton2 = 0x06;
     internal const int VkTab = 0x09;
     internal const int VkMenu = 0x12;
     internal const uint SpiSetCursors = 0x0057;

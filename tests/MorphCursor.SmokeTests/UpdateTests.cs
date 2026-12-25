@@ -23,6 +23,11 @@ internal static class UpdateTests
 
     internal static void CompareVersions()
     {
+        var shellRelease = GitHubUpdates.Parse(Release("7.3.4"));
+        if (!shellRelease.IsNewerThan("7.3.3+commit") || !shellRelease.IsNewerThan("7.3.4-preview.6+commit") ||
+            shellRelease.IsNewerThan("7.3.4") || shellRelease.IsNewerThan("7.3.5-preview.1"))
+            throw new Exception("Incorrect stable upgrade from an earlier release or color preview.");
+
         var imeRelease = GitHubUpdates.Parse(Release("7.3.3"));
         if (!imeRelease.IsNewerThan("7.3.2+commit") || !imeRelease.IsNewerThan("7.3.3-preview.1+commit") ||
             imeRelease.IsNewerThan("7.3.3") || imeRelease.IsNewerThan("7.3.4-preview.1"))

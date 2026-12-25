@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Text;
 using MorphCursor.App.Interop;
 
@@ -22,13 +21,15 @@ internal static class FullscreenDetector
         nint ownOverlayWindow,
         nint ownSettingsWindow)
     {
+        var foreground = NativeMethods.GetForegroundWindow();
+        if (ProtectedShellDetector.IsSystemOverlayForeground(foreground)) return false;
+
         if (NativeMethods.SHQueryUserNotificationState(out var notificationState) == 0 &&
             notificationState == NativeMethods.QunsRunningD3dFullScreen)
         {
             return true;
         }
 
-        var foreground = NativeMethods.GetForegroundWindow();
         if (foreground == nint.Zero ||
             foreground == ownOverlayWindow ||
             foreground == ownSettingsWindow ||
@@ -55,33 +56,7 @@ internal static class FullscreenDetector
             return false;
         }
 
-        if (!NativeMethods.GetWindowRect(foreground, out var windowRect))
-        {
-            return false;
-        }
-
-        var monitor = NativeMethods.MonitorFromWindow(
-            foreground,
-            NativeMethods.MonitorDefaultToNearest);
-        if (monitor == nint.Zero)
-        {
-            return false;
-        }
-
-        var monitorInfo = new NativeMethods.MonitorInfo
-        {
-            Size = Marshal.SizeOf<NativeMethods.MonitorInfo>()
-        };
-        if (!NativeMethods.GetMonitorInfo(monitor, ref monitorInfo))
-        {
-            return false;
-        }
-
-        var bounds = monitorInfo.MonitorBounds;
-        return Math.Abs(windowRect.Left - bounds.Left) <= 1 &&
-               Math.Abs(windowRect.Top - bounds.Top) <= 1 &&
-               Math.Abs(windowRect.Right - bounds.Right) <= 1 &&
-               Math.Abs(windowRect.Bottom - bounds.Bottom) <= 1;
+        return NativeMethods.CoversMonitor(foreground);
     }
 
     private static bool IsWindowCloaked(nint window)

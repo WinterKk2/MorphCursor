@@ -15,7 +15,7 @@ public static class ProtectedShellClassifier
             "TaskListThumbnailWnd",
             "MultitaskingViewFrame",
             "TaskSwitcherWnd",
-            "XamlExplorerHostIslandWindow",
+            ExplorerIsland,
             "Windows.UI.Composition.DesktopWindowContentBridge"
         };
 
@@ -27,13 +27,33 @@ public static class ProtectedShellClassifier
             "ShellHost"
         };
 
-    private const string WindowsSearchHost = "SearchHost";
+    private static readonly HashSet<string> SearchHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "SearchHost", "SearchApp", "SearchUI"
+    };
+
+    // Only an actual hit (including a hosted widget) or an interactive
+    // foreground window counts. Game Bar's background services stay alive.
+    public static bool IsGameBar(string? processName) =>
+        string.Equals(processName, "GameBar", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(processName, "XboxGameBar", StringComparison.OrdinalIgnoreCase);
+
+    // Explorer also uses this class for small flyouts. Only a monitor-sized
+    // island should protect the whole desktop during task switching.
+    public const string ExplorerIsland = "XamlExplorerHostIslandWindow";
+
+    public static bool IsSystemOverlay(string? processName, string windowClass, bool coversMonitor = false) =>
+        IsGameBar(processName) || windowClass is "MultitaskingViewFrame" or "TaskSwitcherWnd" ||
+        (windowClass == ExplorerIsland && coversMonitor && processName != null && ShellProcessNames.Contains(processName));
+
+    private static bool IsSearchHost(string? processName) =>
+        processName is not null && SearchHosts.Contains(processName);
+
     private static readonly HashSet<string> ShellFlyoutProcessNames =
         new(StringComparer.OrdinalIgnoreCase)
         {
             "ShellExperienceHost",
-            "ShellHost",
-            WindowsSearchHost
+            "ShellHost"
         };
 
     private static readonly HashSet<string> TextInputHosts =
@@ -62,13 +82,23 @@ public static class ProtectedShellClassifier
     public static bool IsStartHost(string? processName) =>
         string.Equals(processName, "StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase);
 
+    public static bool IsTaskbarRoot(string windowClass) =>
+        TaskbarRootClasses.Contains(windowClass);
+
+    public static bool IsExplorerMenu(string processName, string windowClass) =>
+        IsExplorerMenuWindow(processName, windowClass, "#32768");
+
+    private static bool IsExplorerClassicPopup(
+        string processName, string windowClass, string rootWindowClass, string? rootProcessName) =>
+        IsExplorerMenu(processName, windowClass) ||
+        IsExplorerMenu(rootProcessName ?? processName, rootWindowClass);
+
     public static bool IsExplorerPopup(
         string processName,
         string windowClass,
         string rootWindowClass,
         string? rootProcessName = null) =>
-        IsExplorerMenuWindow(processName, windowClass, "#32768") ||
-        IsExplorerMenuWindow(rootProcessName ?? processName, rootWindowClass, "#32768") ||
+        IsExplorerClassicPopup(processName, windowClass, rootWindowClass, rootProcessName) ||
         IsExplorerXamlPopup(processName, windowClass, rootWindowClass, rootProcessName);
 
     private static bool IsExplorerXamlPopup(
@@ -86,7 +116,8 @@ public static class ProtectedShellClassifier
         string rootWindowClass,
         bool startMenuVisible = false,
         string? rootProcessName = null,
-        bool popupOutsideDesktop = false)
+        bool popupOutsideDesktop = false,
+        bool taskbarMenu = false)
     {
         // Only the hit window and its root matter. The text editor usually
         // keeps foreground focus while a candidate popup is visible.
@@ -99,12 +130,15 @@ public static class ProtectedShellClassifier
 
         if (IsStartHost(processName) || IsStartHost(rootProcessName) ||
             OpenWithProcessNames.Contains(processName) ||
-            string.Equals(rootProcessName, WindowsSearchHost, StringComparison.OrdinalIgnoreCase))
+            IsGameBar(processName) || IsGameBar(rootProcessName) ||
+            IsSearchHost(processName) || IsSearchHost(rootProcessName))
         {
             return true;
         }
 
-        var stackedStartPopupMenu =
+        var protectedMenu =
+            (taskbarMenu &&
+             IsExplorerClassicPopup(processName, windowClass, rootWindowClass, rootProcessName)) ||
             (startMenuVisible &&
              IsExplorerPopup(processName, windowClass, rootWindowClass, rootProcessName)) ||
             (popupOutsideDesktop &&
@@ -117,8 +151,10 @@ public static class ProtectedShellClassifier
                 || rootWindowClass.Contains(
                     "OpenWith",
                     StringComparison.OrdinalIgnoreCase));
-        return stackedStartPopupMenu ||
+        return protectedMenu ||
                shellHostedOpenWith ||
+               (rootProcessName is not null &&
+                IsTaskbarSurface(rootProcessName, rootWindowClass, rootWindowClass)) ||
                IsTaskbarSurface(
                    processName,
                    windowClass,
@@ -130,12 +166,12 @@ public static class ProtectedShellClassifier
         string windowClass,
         string rootWindowClass)
     {
-        if (TaskbarRootClasses.Contains(rootWindowClass))
+        if (IsTaskbarRoot(rootWindowClass))
         {
             return true;
         }
 
-        if (ShellFlyoutProcessNames.Contains(processName))
+        if (ShellFlyoutProcessNames.Contains(processName) || IsSearchHost(processName))
         {
             return true;
         }

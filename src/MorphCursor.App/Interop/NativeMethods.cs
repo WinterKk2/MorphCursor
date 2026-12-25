@@ -43,7 +43,39 @@ internal static class NativeMethods
     internal const uint VkM = 0x4D;
     internal const uint GaRoot = 2;
     internal const uint GwHwndNext = 2;
+    internal const uint GwOwner = 4;
     internal const uint DwmwaCloaked = 14;
+    internal static bool CoversMonitor(nint foreground)
+    {
+        if (!GetWindowRect(foreground, out var windowRect))
+        {
+            return false;
+        }
+
+        var monitor = MonitorFromWindow(
+            foreground,
+            MonitorDefaultToNearest);
+        if (monitor == nint.Zero)
+        {
+            return false;
+        }
+
+        var monitorInfo = new MonitorInfo
+        {
+            Size = Marshal.SizeOf<MonitorInfo>()
+        };
+        if (!GetMonitorInfo(monitor, ref monitorInfo))
+        {
+            return false;
+        }
+
+        var bounds = monitorInfo.MonitorBounds;
+        return Math.Abs(windowRect.Left - bounds.Left) <= 1 &&
+               Math.Abs(windowRect.Top - bounds.Top) <= 1 &&
+               Math.Abs(windowRect.Right - bounds.Right) <= 1 &&
+               Math.Abs(windowRect.Bottom - bounds.Bottom) <= 1;
+    }
+
     internal const uint MonitorDefaultToNearest = 0x00000002;
     internal const int MdtEffectiveDpi = 0;
     internal const uint ProcessQueryLimitedInformation = 0x1000;
@@ -90,6 +122,14 @@ internal static class NativeMethods
         internal int Top;
         internal int Right;
         internal int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct GuiThreadInfo
+    {
+        internal uint Size, Flags;
+        internal nint Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        internal Rect CaretRect;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -233,6 +273,10 @@ internal static class NativeMethods
         nint window,
         StringBuilder className,
         int maximumCount);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetGUIThreadInfo(uint threadId, ref GuiThreadInfo info);
 
     [DllImport("user32.dll")]
     internal static extern uint GetWindowThreadProcessId(

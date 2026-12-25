@@ -41,6 +41,13 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
 
+        if (e.Args is [LocalPointerSetup.Install or LocalPointerSetup.Remove])
+        {
+            // The admin process never enters the tray, updater or overlay.
+            Shutdown(LocalPointerSetup.Run(e.Args[0] == LocalPointerSetup.Remove));
+            return;
+        }
+
         if (e.Args.FirstOrDefault() == CursorRecoveryGuard.Command)
         {
             Shutdown(CursorRecoveryGuard.Run(e.Args,
@@ -93,11 +100,15 @@ public partial class App : System.Windows.Application
             var trials = Path.Combine(Path.GetDirectoryName(source.UserSettingsPath)!, "Preview");
             var bundled = Path.Combine(AppContext.BaseDirectory, "settings.json");
 #if MORPHCURSOR_PREVIEW
-            var folder = "ImeFallback";
+            var folder = "LocalAccess";
 #else
             var marker = Path.Combine(AppContext.BaseDirectory, "MorphCursor.preview");
             var folder = (File.Exists(marker) ? File.ReadAllText(marker).Trim() : "") switch
             {
+                "LocalAccess" => "LocalAccess",
+                "ShellAccess" => "ShellAccess",
+                "ShellMotion" => "ShellMotion",
+                "TaskbarMenu" => "TaskbarMenu",
                 "ImeFallback" => "ImeFallback",
                 "FinderSparkle" => "FinderSparkle",
                 "FinderJelly" => "FinderJelly",
@@ -122,7 +133,7 @@ public partial class App : System.Windows.Application
             _settingsStore = new SettingsStore(finderTrial, bundled);
             if (File.Exists(finderTrial))
                 source = _settingsStore;
-            else if (File.Exists(formerTrial) && File.GetLastWriteTimeUtc(formerTrial) >= File.GetLastWriteTimeUtc(source.UserSettingsPath))
+            else if (folder is not ("ShellMotion" or "ShellAccess" or "LocalAccess") && File.Exists(formerTrial) && File.GetLastWriteTimeUtc(formerTrial) >= File.GetLastWriteTimeUtc(source.UserSettingsPath))
                 source = new SettingsStore(formerTrial, bundled);
         }
         _settings = ApplyCommandLineOverrides(source.Load(), e.Args);
@@ -201,6 +212,7 @@ public partial class App : System.Windows.Application
             SetUpdateStatus($"已更新至 v{GitHubUpdates.Current}");
             incoming.Confirm();
             UpdateInstalledVersion();
+            ScheduleReleaseNotes();
         }
     }
 
@@ -208,7 +220,11 @@ public partial class App : System.Windows.Application
     {
         if (_settings is null)
             return;
-        _overlayWindow = new OverlayWindow(_settings);
+        _overlayWindow = new OverlayWindow(_settings)
+        {
+            UpdateShellFrame = RenderShellFrame,
+            CanAnimateShell = () => CanUseUiAccess || _systemCursorMode?.ShellAnimationEnabled == true
+        };
         _overlayWindow.EmergencyToggleRequested +=
             (_, _) => ToggleCursorMode();
         _overlayWindow.ProtectedShellChanged +=
@@ -225,6 +241,7 @@ public partial class App : System.Windows.Application
         if (!_cursorModeEnabled)
             _overlayWindow.Hide();
         UpdateNativeCursorMode();
+        StartUiAccess();
 
         _trayIcon = new TrayIconService(
             openSettings: OpenSettings,
@@ -246,6 +263,8 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        StopUiAccess("", refresh: false);
+        _notesTimer?.Stop();
         _updateTimer?.Stop();
         _updateCancellation?.Cancel();
         _secureSchemeSyncTimer?.Stop();
@@ -296,6 +315,7 @@ public partial class App : System.Windows.Application
             GetPresetSettings,
             ApplySettings);
         BindUpdateControls(_settingsWindow);
+        BindUiAccess(_settingsWindow);
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.Show();
         _settingsWindow.Activate();
@@ -433,6 +453,7 @@ public partial class App : System.Windows.Application
         bool isElevatedWindow,
         uint dpi)
     {
+        _blockedHere = false;
         _pointerOverProtectedShell = isProtectedShell;
         _pointerOverElevatedWindow = isElevatedWindow;
         _protectedShellDpi = dpi;
@@ -475,16 +496,20 @@ public partial class App : System.Windows.Application
 
         try
         {
+            if (!CanUseUiAccess && _channel?.Active == true) EndAccessFrame();
             if (!_settings.HideNativeCursor || (!_cursorModeEnabled && _cursorModeErrorShown))
             {
                 _systemCursorMode.Restore();
             }
-            else if (CursorVisibilityPolicy.ShouldUseStaticTheme(
+            else if (!_usingUiAccess && CursorVisibilityPolicy.ShouldUseStaticTheme(
                 _settings, _cursorModeEnabled, _secureDesktopActive, _pointerOverProtectedShell,
                 _pointerOverElevatedWindow, _fullscreenYieldActive))
             {
                 _systemCursorMode.ApplyShellTheme(_settings,
-                    _secureDesktopActive ? NativeMethods.GetDpiForSystem() : _protectedShellDpi);
+                    _secureDesktopActive ? NativeMethods.GetDpiForSystem() : _protectedShellDpi,
+                    CursorVisibilityPolicy.ShouldAnimateShell(_settings, _cursorModeEnabled,
+                        _secureDesktopActive, _pointerOverProtectedShell,
+                        _pointerOverElevatedWindow, _fullscreenYieldActive));
             }
             else
             {
@@ -495,6 +520,7 @@ public partial class App : System.Windows.Application
         {
             Debug.WriteLine(
                 $"System cursor mode change failed: {exception.Message}");
+            EndAccessFrame();
             SafeRestoreSystemCursor();
             _cursorModeEnabled = false;
             _overlayWindow?.SetPaused(true);
@@ -683,6 +709,7 @@ public partial class App : System.Windows.Application
                 LinkStyle = settings.LinkStyle,
                 HideNativeCursor = settings.HideNativeCursor,
                 ShellCursorFallback = settings.ShellCursorFallback,
+                ShellCursorAnimation = settings.ShellCursorAnimation,
                 AutoStart = settings.AutoStart,
                 ShowDiagnostics = settings.ShowDiagnostics
             };

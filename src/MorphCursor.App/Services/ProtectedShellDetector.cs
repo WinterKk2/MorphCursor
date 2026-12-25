@@ -15,34 +15,46 @@ internal static class ProtectedShellDetector
     // The same popup HWND may outlive the opening or closing animation of Start.
     private const int PopupRefreshMilliseconds = 80;
     private static long _refreshAfter = long.MaxValue;
+    private static long _lastHitAt;
 
     private static readonly uint CurrentIntegrityRid = QueryCurrentProcessIntegrityRid();
     private static readonly Dictionary<uint, ProcessMetadata> ProcessCache = [];
     private static readonly object CacheSync = new();
 
+    internal static nint PointerHostWindow { get; set; }
     private static nint _startWindow;
+    private static uint _taskbarProcessId;
     private static nint _lastWindow;
     private static bool _lastProtectedShell;
     private static bool _lastElevatedWindow;
     private static uint _lastDpi = 96;
     private static nint _lastForeground;
-    private static bool _taskSwitcherForeground;
+    private static bool _overlayForeground;
+    private static long _refreshForegroundAfter;
 
-    internal static bool IsTaskSwitcherForeground()
+    // A full-screen flyout can be click-through between widgets. Recheck on
+    // focus changes even when the pointer still hits the desktop behind it.
+    internal static bool IsSystemOverlayForeground(nint foreground)
     {
-        var foreground = NativeMethods.GetForegroundWindow();
-        if (foreground == _lastForeground)
-            return _taskSwitcherForeground;
-
-        _lastForeground = foreground;
-        _taskSwitcherForeground = false;
-        if (foreground != nint.Zero)
+        var now = Environment.TickCount64;
+        if (foreground != _lastForeground || now >= _refreshForegroundAfter)
         {
-            var name = new StringBuilder(128);
-            NativeMethods.GetClassName(foreground, name, name.Capacity);
-            _taskSwitcherForeground = name.ToString() is "MultitaskingViewFrame" or "TaskSwitcherWnd";
+            _lastForeground = foreground;
+            _refreshForegroundAfter = now + 250;
+            _overlayForeground = false;
+            if (foreground != nint.Zero)
+            {
+                var name = new StringBuilder(128);
+                NativeMethods.GetClassName(foreground, name, name.Capacity);
+                NativeMethods.GetWindowThreadProcessId(foreground, out var pid);
+                var windowClass = name.ToString();
+                _overlayForeground = ProtectedShellClassifier.IsSystemOverlay(
+                    pid == 0 ? null : GetProcessMetadata(pid).ProcessName, windowClass,
+                    windowClass == ProtectedShellClassifier.ExplorerIsland && NativeMethods.CoversMonitor(foreground));
+            }
         }
-        return _taskSwitcherForeground;
+        return _overlayForeground && NativeMethods.IsWindowVisible(foreground) &&
+            !IsWindowCloaked(foreground);
     }
 
     internal static ProtectedShellHit Detect(
@@ -56,18 +68,12 @@ internal static class ProtectedShellDetector
             Y = screenY
         };
         var window = ResolveWindowAtPoint(point, excludedWindow);
-        if (window == nint.Zero)
-        {
-            _lastWindow = nint.Zero;
-            return new ProtectedShellHit(
-                false,
-                false,
-                NativeMethods.GetDpiForSystem());
-        }
-
         var now = Environment.TickCount64;
+        if (window == nint.Zero)
+            return MissingHit(now);
         if (window == _lastWindow && now < _refreshAfter)
         {
+            _lastHitAt = now;
             return new ProtectedShellHit(
                 _lastProtectedShell,
                 _lastElevatedWindow,
@@ -96,25 +102,24 @@ internal static class ProtectedShellDetector
             rootClassName,
             rootClassName.Capacity);
 
-        NativeMethods.GetWindowThreadProcessId(window, out var processId);
+        var threadId = NativeMethods.GetWindowThreadProcessId(window, out var processId);
         if (processId == 0)
-        {
-            // The shell can briefly lose its target during an animated transition.
-            _lastWindow = nint.Zero;
-            _lastProtectedShell = false;
-            _lastElevatedWindow = false;
-            _lastDpi = dpi;
-            return new ProtectedShellHit(false, false, dpi);
-        }
+            return MissingHit(now);
 
+        _lastHitAt = now;
         var metadata = GetProcessMetadata(processId);
+        var elevated = metadata.IsHigherIntegrity;
         string? rootProcessName = null;
+        var rootProcessId = processId;
+        var rootThreadId = threadId;
         if (rootWindow != window)
         {
-            NativeMethods.GetWindowThreadProcessId(rootWindow, out var rootProcessId);
+            rootThreadId = NativeMethods.GetWindowThreadProcessId(rootWindow, out rootProcessId);
             if (rootProcessId != 0 && rootProcessId != processId)
             {
-                rootProcessName = GetProcessMetadata(rootProcessId).ProcessName;
+                var root = GetProcessMetadata(rootProcessId);
+                rootProcessName = root.ProcessName;
+                elevated |= root.IsHigherIntegrity;
             }
         }
 
@@ -123,10 +128,31 @@ internal static class ProtectedShellDetector
 
         var isExplorerPopup = ProtectedShellClassifier.IsExplorerPopup(
             metadata.ProcessName, windowClassText, rootClassText, rootProcessName);
-        _refreshAfter = isExplorerPopup ? now + PopupRefreshMilliseconds : long.MaxValue;
+        _refreshAfter = now + (isExplorerPopup ? PopupRefreshMilliseconds : 500);
+
+        // Win10 can dismiss Start before its taskbar's classic menu becomes
+        // hittable. Resolve the menu's own thread, even for hosted children.
+        var rootIsMenu = isExplorerPopup && ProtectedShellClassifier.IsExplorerMenu(
+            rootProcessName ?? metadata.ProcessName, rootClassText);
+        var classic = rootIsMenu || (isExplorerPopup &&
+            ProtectedShellClassifier.IsExplorerMenu(metadata.ProcessName, windowClassText));
+        var menuPid = rootIsMenu ? rootProcessId : processId;
+        bool? ownedByTray = classic
+            ? IsTaskbarMenu(rootIsMenu ? rootWindow : window, rootIsMenu ? rootThreadId : threadId, menuPid)
+            : null;
         var popupOutsideDesktop = false;
-        var startMenuVisible = isExplorerPopup &&
+        var startMenuVisible = isExplorerPopup && ownedByTray != true &&
             IsStartMenuVisible(rootWindow, point, out popupOutsideDesktop);
+
+        // Some stacked menus have no owner or desktop-list entry. Carry the
+        // tray context only across that direct transition in the same process.
+        var fromTray = classic && menuPid != 0 && menuPid == _taskbarProcessId;
+        var taskbarMenu = ownedByTray ?? (fromTray && popupOutsideDesktop);
+        if (ProtectedShellClassifier.IsTaskbarRoot(rootClassText))
+            _taskbarProcessId = rootProcessId;
+        else
+            _taskbarProcessId = taskbarMenu || (fromTray && startMenuVisible) ? menuPid : 0;
+
         var isProtectedSurface =
             ProtectedShellClassifier.IsProtectedSurface(
                 metadata.ProcessName,
@@ -134,16 +160,57 @@ internal static class ProtectedShellDetector
                 rootClassText,
                 startMenuVisible,
                 rootProcessName,
-                popupOutsideDesktop);
+                popupOutsideDesktop,
+                taskbarMenu);
 
         _lastWindow = window;
         _lastProtectedShell = isProtectedSurface;
-        _lastElevatedWindow = metadata.IsHigherIntegrity;
+        _lastElevatedWindow = elevated;
         _lastDpi = dpi;
-        return new ProtectedShellHit(
-            isProtectedSurface,
-            metadata.IsHigherIntegrity,
-            dpi);
+        return new ProtectedShellHit(isProtectedSurface, elevated, dpi);
+    }
+
+    private static ProtectedShellHit MissingHit(long now)
+    {
+        _lastWindow = nint.Zero;
+        // Start may disappear one frame before the tray menu becomes
+        // hittable. Bridge only that gap, never a positive desktop hit.
+        if ((_lastProtectedShell || _lastElevatedWindow) && now - _lastHitAt <= 100)
+            return new ProtectedShellHit(_lastProtectedShell, _lastElevatedWindow, _lastDpi);
+        _taskbarProcessId = 0;
+        _lastProtectedShell = _lastElevatedWindow = false;
+        return new ProtectedShellHit(false, false, NativeMethods.GetDpiForSystem());
+    }
+
+    // null means that Windows supplied no usable owner. Never infer the owner
+    // from the foreground app: a menu can keep focus on a different window.
+    private static bool? IsTaskbarMenu(nint menu, uint threadId, uint processId)
+    {
+        var info = new NativeMethods.GuiThreadInfo
+        {
+            Size = (uint)Marshal.SizeOf<NativeMethods.GuiThreadInfo>()
+        };
+        var owner = threadId != 0 && NativeMethods.GetGUIThreadInfo(threadId, ref info)
+            ? info.MenuOwner : nint.Zero;
+        if (owner == nint.Zero || owner == menu)
+            owner = NativeMethods.GetWindow(menu, NativeMethods.GwOwner);
+        if (owner == nint.Zero) return null;
+
+        var name = new StringBuilder(128);
+        // Normalize taskbar children and follow the owners of nested menus.
+        for (var i = 0; owner != nint.Zero && i < 8; i++)
+        {
+            var root = NativeMethods.GetAncestor(owner, NativeMethods.GaRoot);
+            if (root == nint.Zero) return null;
+            NativeMethods.GetWindowThreadProcessId(root, out var ownerPid);
+            if (ownerPid == 0 || ownerPid != processId) return false;
+            name.Clear();
+            NativeMethods.GetClassName(root, name, name.Capacity);
+            if (ProtectedShellClassifier.IsTaskbarRoot(name.ToString())) return true;
+            owner = NativeMethods.GetWindow(root, NativeMethods.GwOwner);
+        }
+
+        return false;
     }
 
     private static ProcessMetadata GetProcessMetadata(uint processId)
@@ -300,19 +367,18 @@ internal static class ProtectedShellDetector
         nint excludedWindow)
     {
         var window = NativeMethods.WindowFromPoint(point);
-        if (excludedWindow == nint.Zero ||
-            !BelongsToWindow(window, excludedWindow))
-        {
+        var onHelper = PointerHostWindow != nint.Zero && window == PointerHostWindow;
+        if (!onHelper && (excludedWindow == nint.Zero || !BelongsToWindow(window, excludedWindow)))
             return window;
-        }
 
         var candidate = NativeMethods.GetWindow(
-            excludedWindow,
+            onHelper ? PointerHostWindow : excludedWindow,
             NativeMethods.GwHwndNext);
-        while (candidate != nint.Zero)
+        for (var i = 0; candidate != nint.Zero && i < 256; i++)
         {
             // A cloaked input host can still be WS_VISIBLE and monitor-sized.
-            if (IsVisibleAtPoint(candidate, point) && !HasTransparentExtendedStyle(candidate))
+            if (candidate != excludedWindow && candidate != PointerHostWindow &&
+                IsVisibleAtPoint(candidate, point) && !HasTransparentExtendedStyle(candidate))
             {
                 return candidate;
             }

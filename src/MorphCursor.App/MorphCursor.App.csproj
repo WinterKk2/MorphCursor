@@ -12,14 +12,18 @@
     <AssemblyName>MorphCursor</AssemblyName>
     <RootNamespace>MorphCursor.App</RootNamespace>
     <DefineConstants Condition="'$(MorphCursorPreview)' == 'true'">$(DefineConstants);MORPHCURSOR_PREVIEW</DefineConstants>
-    <Version>7.3.3</Version>
-    <Version Condition="'$(MorphCursorPreview)' == 'true'">7.3.3-preview.1</Version>
-    <AssemblyVersion>7.3.3.0</AssemblyVersion>
-    <FileVersion>7.3.3.0</FileVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Version>7.3.4</Version>
+    <ReleaseNotesFile>../../docs/RELEASE-$(Version).md</ReleaseNotesFile>
+    <AssemblyVersion>$(Version).0</AssemblyVersion>
+    <FileVersion>$(Version).0</FileVersion>
+    <Version Condition="'$(MorphCursorPreview)' == 'true'">$(Version)-preview.6</Version>
     <InformationalVersion>$(Version)</InformationalVersion>
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="$(ReleaseNotesFile)" LogicalName="MorphCursor.ReleaseNotes.md" />
+    <InternalsVisibleTo Include="MorphCursor.NativeTests" />
     <ProjectReference Include="..\MorphCursor.Core\MorphCursor.Core.csproj" />
   </ItemGroup>
 
@@ -33,4 +37,21 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>
+  <!-- Always rebuild the exact display-only helper before embedding it.
+       The installer never accepts an external executable or signing target. -->
+  <PropertyGroup>
+    <IncludePointerHost Condition="'$(IncludePointerHost)' == '' and '$(MorphCursorPreview)' == 'true'">true</IncludePointerHost>
+    <PointerBuild>$(MSBuildProjectDirectory)\obj\$(Configuration)\native</PointerBuild>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(IncludePointerHost)' == 'true'">
+    <EmbeddedResource Include="$(PointerBuild)\MorphCursor.PointerHost.exe" LogicalName="MorphCursor.PointerHost.exe" />
+  </ItemGroup>
+  <Target Name="BuildEmbeddedPointer" BeforeTargets="PrepareForBuild"
+          Condition="'$(IncludePointerHost)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+    <MakeDir Directories="$(PointerBuild)" />
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)\..\MorphCursor.PointerHost"
+          Command="windres.exe host.rc -O coff -o &quot;$(PointerBuild)\host.res&quot;" />
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)\..\MorphCursor.PointerHost"
+          Command="g++.exe -std=c++17 -O2 -Wall -Wextra -Werror -s -static -municode -mwindows -Wl,--nxcompat,--dynamicbase,--no-insert-timestamp pointer.cpp &quot;$(PointerBuild)\host.res&quot; -o &quot;$(PointerBuild)\MorphCursor.PointerHost.exe&quot; -ldwmapi -lgdi32 -luser32 -ladvapi32" />
+  </Target>
 </Project>

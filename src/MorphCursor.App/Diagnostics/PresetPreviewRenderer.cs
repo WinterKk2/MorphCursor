@@ -301,7 +301,7 @@ internal static class PresetPreviewRenderer
                 0);
         }
 
-        surface.RenderForBenchmark(context);
+        surface.RenderContent(context);
     }
 
     private static void DrawState(
@@ -330,7 +330,7 @@ internal static class PresetPreviewRenderer
                 updateMilliseconds: 0);
         }
 
-        surface.RenderForBenchmark(context);
+        surface.RenderContent(context);
     }
 
     private static void DrawTransitionFrame(
@@ -384,7 +384,7 @@ internal static class PresetPreviewRenderer
                 0);
         }
 
-        surface.RenderForBenchmark(context);
+        surface.RenderContent(context);
     }
 
     private static void DrawLabel(

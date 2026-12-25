@@ -440,14 +440,14 @@
                     </Grid>
                     <Grid x:Name="AppearancePane" Grid.Row="1">
                         <Grid.RowDefinitions>
-                            <RowDefinition Height="70"/>
-                            <RowDefinition Height="50"/>
-                            <RowDefinition Height="56"/>
-                            <RowDefinition Height="56"/>
-                            <RowDefinition Height="*" MinHeight="7"/>
-                            <RowDefinition Height="56"/>
-                            <RowDefinition Height="48"/>
-                            <RowDefinition Height="48"/>
+                            <RowDefinition Height="58"/>
+                            <RowDefinition Height="38"/>
+                            <RowDefinition Height="40"/>
+                            <RowDefinition Height="132"/>
+                            <RowDefinition Height="*" MinHeight="6"/>
+                            <RowDefinition Height="38"/>
+                            <RowDefinition Height="42"/>
+                            <RowDefinition Height="42"/>
                         </Grid.RowDefinitions>
                         <TextBlock Grid.Row="0" Text="链接指针样式" VerticalAlignment="Center"/>
                         <ListBox Grid.Row="0" x:Name="LinkStyleBox" VerticalAlignment="Center" HorizontalAlignment="Right" Width="274" Height="38" SelectionChanged="LinkStyleBox_OnSelectionChanged" AutomationProperties.Name="链接样式">
@@ -455,30 +455,63 @@
                             <ListBoxItem Content="灵动手型"/>
                         </ListBox>
 
-                        <Border Grid.Row="1" BorderBrush="{StaticResource Edge}" BorderThickness="0,1,0,0" Padding="0,9,0,0">
-                            <TextBlock Text="指针配色" Style="{StaticResource Heading}"/>
-                        </Border>
-                        <StackPanel Grid.Row="2" Grid.RowSpan="2" VerticalAlignment="Center" Margin="0">
-                            <Grid Height="52">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="94"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="100"/>
-                                    <ColumnDefinition Width="45"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="主色" VerticalAlignment="Center"/>
-                                <UniformGrid Grid.Column="1" Rows="1" x:Name="AccentPalette" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                <TextBox x:Name="AccentColorBox" Grid.Column="2" AutomationProperties.Name="主色" VerticalAlignment="Center"
-                                         FontFamily="Cascadia Mono, Consolas" FontSize="12" Padding="6,0" TextAlignment="Center"
-                                         LostKeyboardFocus="ColorBox_OnLostKeyboardFocus" KeyDown="ColorBox_OnKeyDown"/>
-                                <Button Grid.Column="3" HorizontalAlignment="Right" VerticalAlignment="Center" Height="34" Padding="5" ToolTip="打开色谱，自定义主色" AutomationProperties.Name="自定义主色" Click="AccentColorPicker_OnClick">
-                                    <Grid Width="22" Height="22">
-                                        <Border CornerRadius="6" x:Name="AccentColorSwatch" BorderThickness="1" BorderBrush="#26000000"/>
-                                        <Path Stroke="#59483D" StrokeThickness="1.6" Data="M5 16 L9 15 L17 7 L14 4 L6 12 Z M12 6 L15 9" Fill="White"/>
-                                    </Grid>
-                                </Button>
+                        <Border Grid.Row="1" BorderBrush="{StaticResource Edge}" BorderThickness="0,1,0,0">
+                            <Grid VerticalAlignment="Center">
+                                <TextBlock Text="指针配色" Style="{StaticResource Heading}"/>
+                                <TextBlock x:Name="ColorModeHint" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                           Style="{StaticResource Small}"/>
                             </Grid>
-                            <Grid Height="52">
+                        </Border>
+                        <ListBox x:Name="ColorModeBox" Grid.Row="2" Height="36" VerticalAlignment="Top"
+                                 AutomationProperties.Name="配色模式与黑白反转" SelectionChanged="ColorModeBox_OnSelectionChanged">
+                            <ListBoxItem Content="原色" ToolTip="使用当前预设保存的主色与描边色"/>
+                            <ListBoxItem Content="颜色反转" ToolTip="主色和描边分别取 RGB 反色，保留透明度和按键动效色"/>
+                            <ListBoxItem Content="内外互换" ToolTip="交换主色和描边色"/>
+                            <ListBoxItem Content="黑底白边" ToolTip="黑白反转 · 黑色指针，白色描边"/>
+                            <ListBoxItem Content="白底黑边" ToolTip="黑白反转 · 白色指针，黑色描边"/>
+                        </ListBox>
+                        <StackPanel Grid.Row="3" VerticalAlignment="Center">
+                            <StackPanel x:Name="EditableColors">
+                                <Grid Height="44">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="94"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="100"/>
+                                        <ColumnDefinition Width="45"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="主色" VerticalAlignment="Center"/>
+                                    <UniformGrid Grid.Column="1" Rows="1" x:Name="AccentPalette" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                    <TextBox x:Name="AccentColorBox" Grid.Column="2" AutomationProperties.Name="主色" VerticalAlignment="Center"
+                                             FontFamily="Cascadia Mono, Consolas" FontSize="12" Padding="6,0" TextAlignment="Center"
+                                             LostKeyboardFocus="ColorBox_OnLostKeyboardFocus" KeyDown="ColorBox_OnKeyDown"/>
+                                    <Button Grid.Column="3" HorizontalAlignment="Right" VerticalAlignment="Center" Height="34" Padding="5" ToolTip="打开色谱，自定义主色" AutomationProperties.Name="自定义主色" Click="AccentColorPicker_OnClick">
+                                        <Grid Width="22" Height="22">
+                                            <Border CornerRadius="6" x:Name="AccentColorSwatch" BorderThickness="1" BorderBrush="#26000000"/>
+                                            <Path Stroke="#59483D" StrokeThickness="1.6" Data="M5 16 L9 15 L17 7 L14 4 L6 12 Z M12 6 L15 9" Fill="White"/>
+                                        </Grid>
+                                    </Button>
+                                </Grid>
+                                <Grid Height="44">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="94"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="100"/>
+                                        <ColumnDefinition Width="45"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="描边色" VerticalAlignment="Center"/>
+                                    <UniformGrid Grid.Column="1" Rows="1" x:Name="OutlinePalette" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                    <TextBox x:Name="OutlineColorBox" Grid.Column="2" AutomationProperties.Name="描边色" VerticalAlignment="Center"
+                                             FontFamily="Cascadia Mono, Consolas" FontSize="12" Padding="6,0" TextAlignment="Center"
+                                             LostKeyboardFocus="ColorBox_OnLostKeyboardFocus" KeyDown="ColorBox_OnKeyDown"/>
+                                    <Button Grid.Column="3" HorizontalAlignment="Right" VerticalAlignment="Center" Height="34" Padding="5" ToolTip="打开色谱，自定义描边色" AutomationProperties.Name="自定义描边色" Click="OutlineColorPicker_OnClick">
+                                        <Grid Width="22" Height="22">
+                                            <Border CornerRadius="6" x:Name="OutlineColorSwatch" BorderThickness="1" BorderBrush="#26000000"/>
+                                            <Path Stroke="#59483D" StrokeThickness="1.6" Data="M5 16 L9 15 L17 7 L14 4 L6 12 Z M12 6 L15 9" Fill="White"/>
+                                        </Grid>
+                                    </Button>
+                                </Grid>
+                            </StackPanel>
+                            <Grid Height="44">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="94"/>
                                     <ColumnDefinition Width="*"/>
@@ -503,7 +536,7 @@
                             <TextBlock Text="尺寸与描边" Style="{StaticResource Heading}"/>
                         </Border>
 
-                        <Grid Grid.Row="6" Height="52" VerticalAlignment="Center">
+                        <Grid Grid.Row="6" Height="42" VerticalAlignment="Center">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="118"/>
                                 <ColumnDefinition Width="*"/>
@@ -516,7 +549,7 @@
                             </Border>
                         </Grid>
 
-                        <Grid Grid.Row="7" Height="52" VerticalAlignment="Center">
+                        <Grid Grid.Row="7" Height="42" VerticalAlignment="Center">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="118"/>
                                 <ColumnDefinition Width="*"/>
@@ -734,7 +767,11 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Margin="0,0,12,0">
-                                        <TextBlock x:Name="VersionText" Style="{StaticResource Heading}"/>
+                                        <WrapPanel>
+                                            <TextBlock x:Name="VersionText" Style="{StaticResource Heading}" Margin="0,0,6,0"/>
+                                            <Button x:Name="ReleaseNotesButton" Content="本版更新" Style="{StaticResource Plain}"
+                                                    Foreground="#416458" Padding="7,2" MinHeight="26" ToolTip="重看当前版本的更新说明"/>
+                                        </WrapPanel>
                                         <TextBlock x:Name="UpdateStatusText" Style="{StaticResource Small}" Margin="0,6,0,0"
                                                    TextWrapping="Wrap" LineHeight="19" AutomationProperties.LiveSetting="Polite"/>
                                     </StackPanel>
@@ -745,12 +782,34 @@
                                 <ProgressBar x:Name="UpdateProgress" Minimum="0" Maximum="100" Height="4" Margin="0,12,0,0"
                                              Background="#DCE5D9" Foreground="#416458" Visibility="Collapsed"/>
                                 <CheckBox x:Name="AutoUpdateBox" Content="自动检查并安装正式版" Margin="0,4,0,0"
-                                          ToolTip="启动后及每隔 24 小时检查 GitHub。下载并校验后自动切换，保留原有预设。"/>
+                                          ToolTip="启动后及每隔 24 小时检查 GitHub。下载并校验后自动切换，保留原有预设，成功后显示本版更新。"/>
                             </StackPanel>
                         </Border>
                         <TextBlock Text="系统行为" Style="{StaticResource Heading}" Margin="0,8,0,6"/>
                         <CheckBox x:Name="HideNativeCursorBox" Content="隐藏 Windows 原生指针" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
-                        <CheckBox x:Name="ShellFallbackBox" Content="系统界面使用备用指针" ToolTip="鼠标移到开始菜单、任务栏或微软输入法候选框上时，显示当前主题的静态指针。移开后恢复动画。" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
+                        <CheckBox x:Name="ShellFallbackBox" Content="系统界面使用备用指针" ToolTip="开始菜单、任务栏、Alt+Tab、Win+G 和输入法候选框使用同主题的备用指针。箭头和链接指针支持摇晃放大，尺寸受系统指针画布限制。" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
+                        <Border Margin="20,4,0,8" Padding="12,8" Background="#F0F5EF" CornerRadius="10">
+                            <StackPanel>
+                                <CheckBox x:Name="UiAccessBox" Content="优先使用 UIAccess 辅助显示"
+                                          ToolTip="在系统界面优先使用受信任的指针显示组件，遮挡或断开时自动切回备用指针。"/>
+                                <TextBlock x:Name="UiAccessHint" Style="{StaticResource Small}" TextWrapping="Wrap"
+                                           Margin="0,2,0,0" LineHeight="19"/>
+                                <DockPanel LastChildFill="True" Margin="0,6,0,2">
+                                    <Button x:Name="RetryUiAccess" DockPanel.Dock="Right" Content="重新检测"
+                                            IsEnabled="{Binding IsChecked, ElementName=UiAccessBox}" Margin="12,0,0,0"
+                                            Padding="10,4" MinWidth="80" Height="30" FontSize="12"/>
+                                    <TextBlock x:Name="UiAccessStatus" Style="{StaticResource Small}"
+                                               VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#32594C"
+                                               AutomationProperties.LiveSetting="Polite"/>
+                                </DockPanel>
+                                <Button x:Name="RemoveUiAccess" Content="卸载组件和证书" Margin="0,6,0,2" Visibility="Collapsed"
+                                        HorizontalAlignment="Left" Padding="10,4" Height="30" FontSize="12"/>
+                            </StackPanel>
+                        </Border>
+                        <CheckBox x:Name="ShellAnimationBox" Content="备用指针保留弹性和按键动效" Margin="20,0,0,0"
+                                  IsEnabled="{Binding IsChecked, ElementName=ShellFallbackBox}"
+                                  ToolTip="适用于箭头和链接指针。遇到卡顿或闪烁可单独关闭动效，继续使用静态备用指针。"
+                                  Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
                         <CheckBox x:Name="PauseInFullscreenBox" Content="全屏游戏与视频时自动避让" ToolTip="暂停动画，使用当前主题的静态指针。退出程序可还原原来的 Windows 指针。" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
                         <CheckBox x:Name="ClickAnchorSnapBox" Content="点击瞬间热点吸附防偏" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
                         <CheckBox x:Name="AutoStartBox" Content="登录 Windows 后自动启动" Checked="AutoStartBox_OnChanged" Unchecked="AutoStartBox_OnChanged"/>

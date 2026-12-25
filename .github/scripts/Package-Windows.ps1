@@ -16,7 +16,11 @@ if ($fileVersion -ne "$version.0") {
 
 $notes = "docs/RELEASE-$version.md"
 if (Test-Path -LiteralPath $notes -PathType Leaf) {
+    if (!(Select-String -LiteralPath $notes -Pattern '^### 本版更新$' -Quiet)) {
+        throw "Release notes must include the in-app highlights section."
+    }
     Copy-Item -LiteralPath $notes -Destination $dir
+    Copy-Item -LiteralPath 'docs/UIAccess.zh-CN.md' -Destination $dir
 } elseif ($Tag) {
     throw "Missing release notes at $notes."
 }

@@ -16,6 +16,10 @@ public sealed record CursorSettings
 
     public string AccentColor { get; init; } = "#70F6D2";
 
+    public string OutlineColor { get; init; } = CursorColors.DefaultOutline;
+
+    public CursorColorMode ColorMode { get; init; }
+
     public string RightClickColor { get; init; } = "#FF987A";
 
     public double StrokeWidth { get; init; } = 2.0;
@@ -31,6 +35,8 @@ public sealed record CursorSettings
     public bool HideNativeCursor { get; init; } = true;
 
     public bool ShellCursorFallback { get; init; } = true;
+
+    public bool ShellCursorAnimation { get; init; } = true;
 
     public bool PauseInFullscreen { get; init; } = true;
 
@@ -99,14 +105,17 @@ public sealed record CursorSettings
         GlowStrength = Math.Clamp(GlowStrength, 0, 2),
         StrokeWidth = Math.Clamp(StrokeWidth, 0.8, 4.0),
         AccentColor = IsHexColor(AccentColor) ? AccentColor : "#70F6D2",
+        OutlineColor = IsHexColor(OutlineColor) && !CursorColors.BothTransparent(AccentColor, OutlineColor)
+            ? OutlineColor : CursorColors.DefaultOutline,
+        ColorMode = Enum.IsDefined(ColorMode) ? ColorMode : CursorColorMode.Original,
         RightClickColor = IsHexColor(RightClickColor)
             ? RightClickColor
             : "#FF987A"
     };
 
-    private static bool IsHexColor(string value)
+    public static bool IsHexColor(string? value)
     {
-        if (value.Length is not (7 or 9) || value[0] != '#')
+        if (value is null || value.Length is not (7 or 9) || value[0] != '#')
         {
             return false;
         }

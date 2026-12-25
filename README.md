@@ -10,7 +10,7 @@
   &nbsp;·&nbsp; <a href="README.zh-CN.md" lang="zh-CN">简体中文</a>
 </p>
 
-**[v7.3.3](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.3)** keeps the pointer visible over the Microsoft Pinyin candidate list. Running 7.3.1 or later? [Update in place](#update-in-place).
+**[v7.3.4](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.4)** adds independent outlines, color inversion, monochrome modes and shake-to-find in supported Windows menus. [Update in place](#update-in-place) from 7.3.1 or later.
 
 ![MorphCursor 7.3.0 compares Chevron, Cut Arrow, Soft Dot and Windows Classic during left, middle and right clicks, text selection, link clicks and resizing](assets/morphcursor-presets.gif)
 
@@ -36,7 +36,13 @@ Under **寻找指针**, compare the gentle and fast previews. Choose a maximum s
 
 A straight sweep, a single circle, dragging and fullscreen use do not trigger the effect.
 
+## Pointer colors
+
+Edit the fill, outline and button effects separately under **指针外观**. Invert the RGB channels while keeping alpha, swap the fill and outline, or select black with a white outline or the reverse. Switch to **原色** to restore the custom palette for that preset.
+
 ## Update in place
+
+After a successful automatic or manual in-app update, a non-blocking window shows the release highlights. Fullscreen use delays the popup. Open **系统设置 → 本版更新** to read them again offline.
 
 Select **检查更新** in System Settings or the tray menu and choose **立即更新** when a new stable version is available. Automatic installation is opt-in. When enabled, checks run about 15 seconds after launch and every 24 hours while running.
 
@@ -68,12 +74,12 @@ The settings window and tray menu are in Simplified Chinese. Changes take effect
 
 ## When the pointer changes back
 
-- **Microsoft IME candidates.** A static pointer in your current theme appears over the candidate list. Animation resumes when you move away or dismiss the list. The same **系统界面使用备用指针** option controls this behavior and Start menu fallback. It is on by default.
-- **Start, Search, and the taskbar.** With the default settings, MorphCursor hides the native pointer on the desktop and uses a static, theme-matched system pointer on these surfaces. [v7.2.4](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.2.4) covers `Win+S` and the menu that appears when you right-click Start while the Start menu is open.
+- **Windows menus.** Start, taskbar context menus, Search, Alt+Tab, Microsoft Pinyin candidates and supported Game Bar surfaces use themed fallback cursors. Arrows and links support animation and shake-to-find. Disable **备用指针保留弹性和按键动效** to keep the fallback static.
+- **Optional UIAccess display helper.** Off by default. The standard fallback works without it. Local installation requires explicit administrator approval and adds a self-signed code-signing certificate to the machine's Trusted Root store for all users. Automatic updates never install the helper or certificate. [Installation and removal guide (Chinese)](https://github.com/WinterKk2/MorphCursor/blob/main/docs/UIAccess.zh-CN.md).
 - **Brushes, zoom tools, and custom cursors.** MorphCursor hides its overlay when it detects an unfamiliar cursor so you can see the tool the app provides.
 - **Fullscreen games and video.** Automatic fullscreen pause is on by default. MorphCursor draws a click-through overlay outside other processes. If a game or protected app has trouble with overlays, pause MorphCursor with `Ctrl+Alt+M`.
 
-By default, Alt+Tab, fullscreen pause and manual pause use a static version of your theme. Games that draw their own cursors may still show those cursors. Disable 隐藏 Windows 原生指针 to retain native pointers.
+Fullscreen pause, manual pause and oversized fallback images use a static version of your theme. Games that draw their own cursors may still show those cursors. Disable 隐藏 Windows 原生指针 to retain native pointers.
 
 A recovery process waits for the main process to exit and restores any remaining cursor backup. If both processes stop together or power is lost, launch MorphCursor again and quit from the tray to restore the original scheme.
 
@@ -92,7 +98,7 @@ Get-FileHash .\MorphCursor-*-windows-x64.zip -Algorithm SHA256
 
 For a manual update from 7.3.0 or earlier, exit the old version from the tray. Extract the new ZIP into a fresh folder. If you installed MorphCursor, run the new `Install.cmd`. It installs for the current Windows user.
 
-To uninstall, quit MorphCursor, then use Windows **Installed apps** or run `Uninstall.cmd`. Both keep personal settings and presets by default.
+If you installed the local UIAccess helper, use **卸载组件和证书** in Settings first. To uninstall, quit MorphCursor, then use Windows **Installed apps** or run `Uninstall.cmd`. Both keep personal settings and presets by default.
 
 </details>
 

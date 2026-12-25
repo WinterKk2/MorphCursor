@@ -20,6 +20,60 @@ public partial class App
 #endif
 
     private DispatcherTimer? _updateTimer;
+    private DispatcherTimer? _notesTimer;
+    private ReleaseNotesWindow? _notesWindow;
+
+    // Schedule only after a confirmed handoff. A background update must
+    // never require dismissal to finish, or interrupt fullscreen work.
+    private void ScheduleReleaseNotes()
+    {
+        _notesTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+        _notesTimer.Tick += (_, _) =>
+        {
+            if (_notesTimer == null) return;
+            if (_secureDesktopActive || _fullscreenYieldActive ||
+                FullscreenDetector.IsFullscreenForegroundActive(0, 0))
+            {
+                _notesTimer.Interval = TimeSpan.FromSeconds(5);
+                return;
+            }
+            ShowReleaseNotes(updated: true);
+        };
+        _notesTimer.Start();
+    }
+
+    private void ShowReleaseNotes(bool updated)
+    {
+        _notesTimer?.Stop();
+        _notesTimer = null;
+        if (_switchingUpdate || Dispatcher.HasShutdownStarted) return;
+        if (_notesWindow != null)
+        {
+            if (!updated) _notesWindow.Activate();
+            return;
+        }
+        try
+        {
+            var notes = new ReleaseNotesWindow(updated) { ShowActivated = !updated };
+            if (_settingsWindow is { IsVisible: true, WindowState: not WindowState.Minimized } owner)
+            {
+                notes.Owner = owner;
+                notes.ShowInTaskbar = false;
+                notes.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
+            notes.Closed += (_, _) => _notesWindow = null;
+            _notesWindow = notes;
+            notes.Show();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or
+            Win32Exception or System.Windows.Markup.XamlParseException)
+        {
+            _notesWindow = null;
+            Debug.WriteLine(ex);
+            SetUpdateStatus($"当前版本 v{GitHubUpdates.Current}，可在 GitHub 查看更新说明。");
+        }
+    }
+
     private CancellationTokenSource? _updateCancellation;
     private StableRelease? _availableRelease;
     private bool _switchingUpdate;
@@ -52,6 +106,7 @@ public partial class App
 
     private void BindUpdateControls(SettingsWindow window)
     {
+        window.ReleaseNotesButton.Click += (_, _) => ShowReleaseNotes(updated: false);
         window.AutoUpdateBox.IsChecked = File.Exists(UpdatePreference);
         window.AutoUpdateBox.Click += (_, _) =>
         {
@@ -122,7 +177,7 @@ public partial class App
 
     private async Task RunUpdateAsync(bool automatic = false, bool install = false)
     {
-        if (_updateCancellation != null || _systemCursorMode == null) return;
+        if (_setupBusy || _updateCancellation != null || _systemCursorMode == null) return;
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         _updateCancellation = cancellation;
         var token = cancellation.Token;
@@ -169,7 +224,7 @@ public partial class App
                 throw new IOException("设置未保存，已停止更新。");
             // Keep trial preferences isolated even after installing a stable executable.
             if (UsesTrialProfile && !File.Exists(Path.Combine(AppContext.BaseDirectory, "MorphCursor.preview")))
-                File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "MorphCursor.preview"), "ImeFallback");
+                File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "MorphCursor.preview"), "LocalAccess");
             _switchingUpdate = true;
             SetUpdateStatus($"正在切换至 v{latest.Version}，保留当前配置…");
             if (_settingsWindow != null) _settingsWindow.IsEnabled = false;
@@ -213,6 +268,7 @@ public partial class App
     {
         _secureSchemeSyncTimer?.Stop();
         _pointerYielded = true;
+        StopUiAccess("", refresh: false);
         _overlayWindow?.SetPaused(true);
         _overlayWindow?.Close();
         _overlayWindow = null;

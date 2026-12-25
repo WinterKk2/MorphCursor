@@ -53,18 +53,15 @@ public partial class SettingsWindow : Window
         PreviewKeyDown += (_, _) => FinderPreview.Interrupt();
         PreviewMouseDown += (_, _) => FinderPreview.Interrupt();
         PopulatePalette(AccentPalette, AccentColorBox);
+        PopulatePalette(OutlinePalette, OutlineColorBox);
         PopulatePalette(RightClickPalette, RightClickColorBox);
-#if MORPHCURSOR_PREVIEW
-        SystemTab.IsChecked = true;
-#else
         AppearanceTab.IsChecked = true;
-#endif
         var workArea = SystemParameters.WorkArea;
         Height = Math.Min(Height, workArea.Height);
         Width = Math.Min(Width, workArea.Width);
 #if MORPHCURSOR_PREVIEW
         Title = $"MorphCursor {GetType().Assembly.GetName().Version?.ToString(3)} 试用版";
-        EditionText.Text = "输入法试用";
+        EditionText.Text = "配色试用";
 #endif
         if (App.UsesTrialProfile)
         {
@@ -105,11 +102,17 @@ public partial class SettingsWindow : Window
         ("丁香紫", "#B1A4CE"), ("陶土红", "#DA9176"), ("麦芽金", "#E3BC77")
     ];
 
+    private static readonly (string Name, string Color)[] OutlineSwatches =
+    [
+        ("默认墨色", CursorColors.DefaultOutline), ("纯黑", "#000000"), ("松绿", "#264B41"),
+        ("靛蓝", "#334169"), ("可可", "#66463D"), ("纯白", "#FFFFFF")
+    ];
+
     private static readonly Brush SelectionBrush = CreateFrozenBrush(Color.FromRgb(62, 87, 76));
 
     private void PopulatePalette(System.Windows.Controls.Primitives.UniformGrid panel, WpfTextBox target)
     {
-        foreach (var (name, hex) in Palette)
+        foreach (var (name, hex) in target == OutlineColorBox ? OutlineSwatches : Palette)
         {
             var swatch = new System.Windows.Controls.Button
             {
@@ -119,7 +122,7 @@ public partial class SettingsWindow : Window
                 Tag = hex
             };
             System.Windows.Automation.AutomationProperties.SetName(swatch,
-                (target == AccentColorBox ? "主色" : "按键动效色") + name);
+                (target == AccentColorBox ? "主色" : target == OutlineColorBox ? "描边色" : "按键动效色") + name);
             swatch.Click += (_, _) =>
             {
                 target.Text = hex;
@@ -150,7 +153,9 @@ public partial class SettingsWindow : Window
             var preset = (CursorPreset)i;
             samples[i].Configure(preset == _settings.Preset ? _settings : _getPresetSettings(preset));
         }
-        foreach (var (panel, hex) in new[] { (AccentPalette, _settings.AccentColor), (RightClickPalette, _settings.RightClickColor) })
+        var colors = CursorColors.Resolve(_settings);
+        foreach (var (panel, hex) in new[] { (AccentPalette, colors.Fill),
+            (OutlinePalette, colors.Outline), (RightClickPalette, _settings.RightClickColor) })
         {
             foreach (System.Windows.Controls.Button button in panel.Children)
             {
@@ -272,12 +277,13 @@ public partial class SettingsWindow : Window
         TransitionSlider.Value = settings.TransitionSpeed;
         BounceSlider.Value = settings.ReleaseBounceEnergy;
         StrokeWidthSlider.Value = settings.StrokeWidth;
-        AccentColorBox.Text = settings.AccentColor;
+        ColorModeBox.SelectedIndex = (int)settings.ColorMode;
+        LoadPointerColors();
         RightClickColorBox.Text = settings.RightClickColor;
-        AccentColorBox.BorderBrush = NormalBorderBrush;
         RightClickColorBox.BorderBrush = NormalBorderBrush;
         HideNativeCursorBox.IsChecked = settings.HideNativeCursor;
         ShellFallbackBox.IsChecked = settings.ShellCursorFallback;
+        ShellAnimationBox.IsChecked = settings.ShellCursorAnimation;
         PauseInFullscreenBox.IsChecked = settings.PauseInFullscreen;
         ClickAnchorSnapBox.IsChecked = settings.ClickAnchorSnap;
         AutoStartBox.IsChecked = settings.AutoStart;
@@ -436,6 +442,38 @@ public partial class SettingsWindow : Window
             LivePointer.ReplayLastPress();
     }
 
+    private void LoadPointerColors()
+    {
+        var colors = CursorColors.Resolve(_settings);
+        AccentColorBox.Text = colors.Fill;
+        OutlineColorBox.Text = colors.Outline;
+        AccentColorBox.BorderBrush = OutlineColorBox.BorderBrush = NormalBorderBrush;
+        EditableColors.IsEnabled = !CursorColors.IsMonochrome(_settings.ColorMode);
+        EditableColors.Opacity = EditableColors.IsEnabled ? 1 : .62;
+        ColorModeHint.Text = _settings.ColorMode switch
+        {
+            CursorColorMode.Inverted => "显示反色后的色值，透明度不变",
+            CursorColorMode.Swapped => "主色与描边已交换",
+            CursorColorMode.BlackOnWhite or CursorColorMode.WhiteOnBlack => "黑白反转 · 选原色可继续调色",
+            _ => "每套预设单独保存"
+        };
+    }
+
+    private void ColorModeBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoading) return;
+        if (ColorModeBox.SelectedIndex < 0)
+        {
+            ColorModeBox.SelectedIndex = (int)_settings.ColorMode;
+            return;
+        }
+        var mode = (CursorColorMode)ColorModeBox.SelectedIndex;
+        if (mode == _settings.ColorMode) return;
+        _settings = _settings with { ColorMode = mode };
+        LoadPointerColors();
+        ApplyCurrentControls("已切换配色 · 按键动效色保持不变");
+    }
+
     private void ColorBox_OnLostKeyboardFocus(
         object sender,
         KeyboardFocusChangedEventArgs e)
@@ -462,6 +500,8 @@ public partial class SettingsWindow : Window
         }
 
         var accentValid = IsHexColor(AccentColorBox.Text);
+        var outlineValid = IsHexColor(OutlineColorBox.Text);
+        OutlineColorBox.BorderBrush = outlineValid ? NormalBorderBrush : ErrorBorderBrush;
         var rightValid = IsHexColor(RightClickColorBox.Text);
         AccentColorBox.BorderBrush = accentValid
             ? NormalBorderBrush
@@ -470,12 +510,25 @@ public partial class SettingsWindow : Window
             ? NormalBorderBrush
             : ErrorBorderBrush;
 
-        if (!accentValid || !rightValid)
+        if (!accentValid || !outlineValid || !rightValid)
         {
             StatusText.Text = "颜色格式应为 #RRGGBB 或 #AARRGGBB。";
             return;
         }
 
+        if (!CursorColors.IsMonochrome(_settings.ColorMode))
+        {
+            var display = new CursorColors(AccentColorBox.Text.ToUpperInvariant(),
+                OutlineColorBox.Text.ToUpperInvariant());
+            if (CursorColors.BothTransparent(display.Fill, display.Outline))
+            {
+                AccentColorBox.BorderBrush = OutlineColorBox.BorderBrush = ErrorBorderBrush;
+                StatusText.Text = "主色和描边不能同时完全透明。";
+                return;
+            }
+            var original = display.Transform(_settings.ColorMode);
+            _settings = _settings with { AccentColor = original.Fill, OutlineColor = original.Outline };
+        }
         ApplyCurrentControls("颜色已应用并自动保存。");
     }
 
@@ -483,6 +536,10 @@ public partial class SettingsWindow : Window
         object sender,
         RoutedEventArgs e) =>
         ShowColorPicker(AccentColorBox);
+
+    private void OutlineColorPicker_OnClick(
+        object sender, RoutedEventArgs e) =>
+        ShowColorPicker(OutlineColorBox);
 
     private void RightClickColorPicker_OnClick(
         object sender,
@@ -560,14 +617,12 @@ public partial class SettingsWindow : Window
             TransitionSpeed = TransitionSlider.Value,
             ReleaseBounceEnergy = BounceSlider.Value,
             StrokeWidth = StrokeWidthSlider.Value,
-            AccentColor = IsHexColor(AccentColorBox.Text)
-                ? AccentColorBox.Text.ToUpperInvariant()
-                : _settings.AccentColor,
             RightClickColor = IsHexColor(RightClickColorBox.Text)
                 ? RightClickColorBox.Text.ToUpperInvariant()
                 : _settings.RightClickColor,
             HideNativeCursor = HideNativeCursorBox.IsChecked == true,
             ShellCursorFallback = ShellFallbackBox.IsChecked == true,
+            ShellCursorAnimation = ShellAnimationBox.IsChecked == true,
             PauseInFullscreen = PauseInFullscreenBox.IsChecked == true,
             ClickAnchorSnap = ClickAnchorSnapBox.IsChecked == true,
             FinderEnabled = FinderEnabledBox.IsChecked == true,
@@ -754,16 +809,7 @@ public partial class SettingsWindow : Window
         return brush;
     }
 
-    private static bool IsHexColor(string value)
-    {
-        if (value.Length is not (7 or 9) || value[0] != '#')
-        {
-            return false;
-        }
-
-        return value.AsSpan(1).IndexOfAnyExcept(
-            "0123456789abcdefABCDEF".AsSpan()) < 0;
-    }
+    private static bool IsHexColor(string value) => CursorSettings.IsHexColor(value);
 
     private static string GetPresetDisplayName(CursorPreset preset) =>
         preset switch
@@ -781,6 +827,12 @@ public partial class SettingsWindow : Window
             AccentColorSwatch.Background = new SolidColorBrush(
                 (Color)WpfColorConverter.ConvertFromString(
                     AccentColorBox.Text));
+        }
+
+        if (IsHexColor(OutlineColorBox.Text))
+        {
+            OutlineColorSwatch.Background = new SolidColorBrush(
+                (Color)WpfColorConverter.ConvertFromString(OutlineColorBox.Text));
         }
 
         if (IsHexColor(RightClickColorBox.Text))

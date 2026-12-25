@@ -14,6 +14,15 @@ public static class CursorVisibilityPolicy
          (settings.ShellCursorFallback && protectedShell) ||
          (settings.PauseInFullscreen && fullscreen));
 
+    // Native frames are for interactive Shell surfaces only. Never animate
+    // the system cursor during a pause, secure desktop or fullscreen yield.
+    public static bool ShouldAnimateShell(
+        CursorSettings settings, bool animationEnabled, bool secureDesktop,
+        bool protectedShell, bool elevatedWindow, bool fullscreen) =>
+        settings.HideNativeCursor && settings.ShellCursorFallback &&
+        settings.ShellCursorAnimation && protectedShell && animationEnabled &&
+        !secureDesktop && !elevatedWindow && !(settings.PauseInFullscreen && fullscreen);
+
     public static bool ShouldRenderOverlay(
         CursorState state,
         bool shellFallbackEnabled,

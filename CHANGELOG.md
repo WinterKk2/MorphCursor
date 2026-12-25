@@ -1,5 +1,19 @@
 # Changelog
 
+## 7.3.4
+
+[Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.4)
+
+- Edit the outline separately, invert or swap colors, and choose either monochrome contrast direction.
+- Keep motion and shake-to-find on supported Shell arrows and links. Improve switcher, taskbar popup and Game Bar detection. UIAccess is optional and off by default.
+- Show embedded release highlights after a successful in-app upgrade and on demand in Settings.
+
+### 配色、系统界面与更新说明
+
+- 新增独立描边、RGB 反色、内外互换和两种黑白配色，保留按键动效色。
+- 改进任务切换、任务栏右键菜单和游戏栏的指针显示。系统菜单支持箭头与链接动效、摇晃放大和可选的 UIAccess 辅助显示。
+- 手动或自动热切换成功后弹出本版更新，系统设置可离线重看。
+
 ## 7.3.3
 
 [Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.3)

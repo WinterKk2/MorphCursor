@@ -8,6 +8,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MorphCursor.App", "src\Morp
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MorphCursor.SmokeTests", "tests\MorphCursor.SmokeTests\MorphCursor.SmokeTests.csproj", "{8E873797-6555-4E0F-97E7-1CB39C0A2D8B}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MorphCursor.NativeTests", "tests\MorphCursor.NativeTests\MorphCursor.NativeTests.csproj", "{EF4B6681-AAA6-4655-82D2-DB8B09081B04}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -26,5 +28,9 @@ Global
 		{8E873797-6555-4E0F-97E7-1CB39C0A2D8B}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{8E873797-6555-4E0F-97E7-1CB39C0A2D8B}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{8E873797-6555-4E0F-97E7-1CB39C0A2D8B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{EF4B6681-AAA6-4655-82D2-DB8B09081B04}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{EF4B6681-AAA6-4655-82D2-DB8B09081B04}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{EF4B6681-AAA6-4655-82D2-DB8B09081B04}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{EF4B6681-AAA6-4655-82D2-DB8B09081B04}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal

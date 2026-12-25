@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Threading;
 using Microsoft.Win32;
 using MorphCursor.App.Interop;
+using MorphCursor.App.Rendering;
 using MorphCursor.Core;
 
 namespace MorphCursor.App.Services;
@@ -53,6 +54,9 @@ internal sealed class SystemCursorModeService : IDisposable
     private readonly Process _guard;
     private SystemCursorMode _mode;
     private ThemeKey? _themeKey;
+    private ShellCursorAnimator? _animator;
+    private CursorSettings? _animationSettings;
+    private bool _animationFailed;
     private ThemeKey? _secureThemeKey;
     private CursorSchemeSnapshot? _originalCursorScheme;
     private bool _disposed;
@@ -88,6 +92,7 @@ internal sealed class SystemCursorModeService : IDisposable
     {
         lock (_sync)
         {
+            StopShellAnimation();
             _originalCursorScheme = null;
             _mode = SystemCursorMode.Original;
         }
@@ -112,6 +117,7 @@ internal sealed class SystemCursorModeService : IDisposable
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            StopShellAnimation();
             var key = CreateThemeKey(settings, targetDpi);
             if (_mode == SystemCursorMode.Hidden &&
                 (!deferSecureSchemeSync || _originalCursorScheme is not null) &&
@@ -171,60 +177,58 @@ internal sealed class SystemCursorModeService : IDisposable
 
     public void ApplyShellTheme(
         CursorSettings settings,
-        uint targetDpi = 0)
+        uint targetDpi = 0,
+        bool animate = false)
     {
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             var key = CreateThemeKey(settings, targetDpi);
+            // Moving between monitors must not rewrite the registry or reload
+            // the secure desktop scheme. Only the live image follows window DPI.
+            var secureKey = CreateThemeKey(settings, 0);
+            // Very large pointer/DPI combinations keep the static artwork.
+            var next = animate && !_animationFailed &&
+                ShellCursorAnimator.FrameSize(settings, key.SystemDpi) <= 256
+                ? settings : null;
             if (_mode == SystemCursorMode.ShellTheme &&
-                _themeKey == key &&
-                _secureThemeKey == key)
+                _themeKey == key && _secureThemeKey == secureKey &&
+                _animationSettings == next)
             {
                 return;
             }
 
+            StopShellAnimation();
             var systemDpi = key.SystemDpi;
-            var accent = ParseColor(settings.AccentColor);
+            var colors = NativeColors.From(settings);
             var canvasSize = SystemCursorScale.ResolveCanvasSize(
                 settings.CursorSize,
                 systemDpi);
 
             try
             {
-                EnsureSecureDesktopScheme(settings, systemDpi);
+                EnsureSecureDesktopScheme(settings, secureKey.SystemDpi);
                 // Cover every ID hidden by ApplyHidden. This also avoids a
                 // reload of the original scheme between the two display modes.
                 var tip = settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1;
-                void Base(Graphics graphics, Color color) =>
+                void Base(Graphics graphics, NativeColors color) =>
                     DrawBase(graphics, color, settings.BaseStyle, settings.StrokeWidth);
 
-                Install(NativeMethods.IdcArrow, CreateThemeCursor(accent, canvasSize, tip, tip, Base));
-                Install(NativeMethods.IdcUpArrow, CreateThemeCursor(accent, canvasSize, tip, tip, Base));
-                Install(NativeMethods.IdcWait, CreateThemeCursor(accent, canvasSize, 16, 16,
+                RestoreShellSlot(NativeMethods.IdcArrow, settings, systemDpi);
+                Install(NativeMethods.IdcUpArrow, CreateThemeCursor(colors, canvasSize, tip, tip, Base));
+                Install(NativeMethods.IdcWait, CreateThemeCursor(colors, canvasSize, 16, 16,
                     (g, c) => DrawBusyRing(g, c, settings.StrokeWidth, 16, 16, 9)));
-                Install(NativeMethods.IdcAppStarting, CreateThemeCursor(accent, canvasSize, tip, tip,
+                Install(NativeMethods.IdcAppStarting, CreateThemeCursor(colors, canvasSize, tip, tip,
                     (g, c) =>
                     {
                         Base(g, c);
                         DrawBusyRing(g, c, settings.StrokeWidth, 24, 7, 4);
                     }));
-                Install(
-                    NativeMethods.IdcHand,
-                    CreateThemeCursor(
-                        accent,
-                        canvasSize,
-                        hotspotX: settings.LinkStyle == LinkCursorStyle.Hand ? 10 : 16,
-                        hotspotY: settings.LinkStyle == LinkCursorStyle.Hand ? 2 : 16,
-                        (graphics, color) => DrawLinkCursor(
-                            graphics,
-                            color,
-                            settings.LinkStyle,
-                            settings.StrokeWidth)));
+                RestoreShellSlot(NativeMethods.IdcHand, settings, systemDpi);
                 Install(
                     NativeMethods.IdcIBeam,
                     CreateThemeCursor(
-                        accent,
+                        colors,
                         canvasSize,
                         hotspotX: 16,
                         hotspotY: 16,
@@ -235,7 +239,7 @@ internal sealed class SystemCursorModeService : IDisposable
                 Install(
                     NativeMethods.IdcNo,
                     CreateThemeCursor(
-                        accent,
+                        colors,
                         canvasSize,
                         hotspotX: 16,
                         hotspotY: 16,
@@ -246,7 +250,7 @@ internal sealed class SystemCursorModeService : IDisposable
                 Install(
                     NativeMethods.IdcCross,
                     CreateThemeCursor(
-                        accent,
+                        colors,
                         canvasSize,
                         hotspotX: 16,
                         hotspotY: 16,
@@ -257,7 +261,7 @@ internal sealed class SystemCursorModeService : IDisposable
                 Install(
                     NativeMethods.IdcHelp,
                     CreateThemeCursor(
-                        accent,
+                        colors,
                         canvasSize,
                         hotspotX: settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1,
                         hotspotY: settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1,
@@ -269,7 +273,7 @@ internal sealed class SystemCursorModeService : IDisposable
                 Install(
                     NativeMethods.IdcSizeWe,
                     CreateThemeCursor(
-                        accent,
+                        colors,
                         canvasSize,
                         hotspotX: 16,
                         hotspotY: 16,
@@ -281,7 +285,7 @@ internal sealed class SystemCursorModeService : IDisposable
                 Install(
                     NativeMethods.IdcSizeNs,
                     CreateThemeCursor(
-                        accent,
+                        colors,
                         canvasSize,
                         hotspotX: 16,
                         hotspotY: 16,
@@ -293,7 +297,7 @@ internal sealed class SystemCursorModeService : IDisposable
                 Install(
                     NativeMethods.IdcSizeNwSe,
                     CreateThemeCursor(
-                        accent,
+                        colors,
                         canvasSize,
                         hotspotX: 16,
                         hotspotY: 16,
@@ -305,7 +309,7 @@ internal sealed class SystemCursorModeService : IDisposable
                 Install(
                     NativeMethods.IdcSizeNeSw,
                     CreateThemeCursor(
-                        accent,
+                        colors,
                         canvasSize,
                         hotspotX: 16,
                         hotspotY: 16,
@@ -317,7 +321,7 @@ internal sealed class SystemCursorModeService : IDisposable
                 Install(
                     NativeMethods.IdcSizeAll,
                     CreateThemeCursor(
-                        accent,
+                        colors,
                         canvasSize,
                         hotspotX: 16,
                         hotspotY: 16,
@@ -328,6 +332,7 @@ internal sealed class SystemCursorModeService : IDisposable
 
                 _mode = SystemCursorMode.ShellTheme;
                 _themeKey = key;
+                _animationSettings = next;
             }
             catch
             {
@@ -337,6 +342,75 @@ internal sealed class SystemCursorModeService : IDisposable
                 throw;
             }
         }
+    }
+
+    private void StopShellAnimation()
+    {
+        _animationSettings = null;
+        _animator?.Reset();
+    }
+
+    internal bool ShellAnimationEnabled => _mode == SystemCursorMode.ShellTheme && _animationSettings != null;
+
+    // Called on the render dispatcher. No registry, file or cursor-scheme
+    // reload on this path. Never install a frame during handoff or recovery.
+    internal bool UpdateShellFrame(CursorSnapshot snapshot, long now, float delta, FinderFrame finding = default)
+    {
+        lock (_sync)
+        {
+            if (_disposed || _mode != SystemCursorMode.ShellTheme ||
+                _animationSettings is not { } settings || _themeKey is not { } key)
+                return false;
+
+            try
+            {
+                _animator ??= new ShellCursorAnimator();
+                if (_animator.ActiveId != 0 && _animator.ActiveId != ShellCursorAnimator.Slot(snapshot))
+                {
+                    // A hand/arrow must not retain a pressed pose if the next
+                    // window uses a different cursor or hides the pointer.
+                    RestoreShellSlot(_animator.ActiveId, settings, key.SystemDpi);
+                    _animator.Reset();
+                }
+                return _animator.Step(snapshot, settings, key.SystemDpi, now, delta,
+                    static (id, bitmap, hotspot) => Install(id, CreateBitmapCursor(bitmap, hotspot, hotspot)), finder: finding);
+            }
+            catch (Exception ex) when (IsFrameError(ex))
+            {
+                // A failed optional frame should not disable cursor recovery
+                // or make the last visible native image transparent.
+                Debug.WriteLine($"Native animation disabled: {ex.Message}");
+                _animationFailed = true;
+                var last = _animator?.ActiveId ?? 0;
+                StopShellAnimation();
+                if (last != 0)
+                {
+                    try { RestoreShellSlot(last, settings, key.SystemDpi); }
+                    catch (Exception restore) when (IsFrameError(restore)) { Debug.WriteLine(restore); }
+                }
+                return false;
+            }
+        }
+    }
+
+    private static bool IsFrameError(Exception ex) =>
+        CursorRecoveryGuard.IsRecoveryError(ex) || ex is ExternalException or ArgumentException
+            or NotSupportedException or OutOfMemoryException;
+
+    private static void RestoreShellSlot(int id, CursorSettings settings, uint dpi)
+    {
+        var size = SystemCursorScale.ResolveCanvasSize(settings.CursorSize, dpi);
+        var colors = NativeColors.From(settings);
+        if (id == NativeMethods.IdcHand)
+        {
+            var hand = settings.LinkStyle == LinkCursorStyle.Hand;
+            Install(id, CreateThemeCursor(colors, size, hand ? 10 : 16, hand ? 2 : 16,
+                (g, c) => DrawLinkCursor(g, c, settings.LinkStyle, settings.StrokeWidth)));
+            return;
+        }
+        var tip = settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1;
+        Install(id, CreateThemeCursor(colors, size, tip, tip,
+            (g, c) => DrawBase(g, c, settings.BaseStyle, settings.StrokeWidth)));
     }
 
     public void Restore()
@@ -401,17 +475,23 @@ internal sealed class SystemCursorModeService : IDisposable
     }
 
     private static nint CreateThemeCursor(
-        Color accent,
+        NativeColors colors,
         int canvasSize,
         double hotspotX,
         double hotspotY,
-        Action<Graphics, Color> draw)
+        Action<Graphics, NativeColors> draw)
     {
         using var bitmap = CreateThemeBitmap(
-            accent,
+            colors,
             canvasSize,
             draw);
 
+        var scale = canvasSize / 32d;
+        return CreateBitmapCursor(bitmap, (int)Math.Round(hotspotX * scale), (int)Math.Round(hotspotY * scale));
+    }
+
+    internal static nint CreateBitmapCursor(Bitmap bitmap, int x, int y)
+    {
         var icon = bitmap.GetHicon();
         try
         {
@@ -423,15 +503,8 @@ internal sealed class SystemCursorModeService : IDisposable
             try
             {
                 iconInfo.IsIcon = false;
-                var hotspotScale = canvasSize / 32d;
-                iconInfo.HotspotX = (uint)Math.Clamp(
-                    (int)Math.Round(hotspotX * hotspotScale),
-                    0,
-                    canvasSize - 1);
-                iconInfo.HotspotY = (uint)Math.Clamp(
-                    (int)Math.Round(hotspotY * hotspotScale),
-                    0,
-                    canvasSize - 1);
+                iconInfo.HotspotX = (uint)Math.Clamp(x, 0, bitmap.Width - 1);
+                iconInfo.HotspotY = (uint)Math.Clamp(y, 0, bitmap.Height - 1);
                 var cursor = NativeMethods.CreateIconIndirect(ref iconInfo);
                 if (cursor == nint.Zero)
                 {
@@ -460,9 +533,9 @@ internal sealed class SystemCursorModeService : IDisposable
     }
 
     private static Bitmap CreateThemeBitmap(
-        Color accent,
+        NativeColors colors,
         int canvasSize,
-        Action<Graphics, Color> draw)
+        Action<Graphics, NativeColors> draw)
     {
         var bitmap = new Bitmap(
             canvasSize,
@@ -474,7 +547,7 @@ internal sealed class SystemCursorModeService : IDisposable
         graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
         var scale = canvasSize / 32f;
         graphics.ScaleTransform(scale, scale);
-        draw(graphics, accent);
+        draw(graphics, colors);
         return bitmap;
     }
 
@@ -498,7 +571,7 @@ internal sealed class SystemCursorModeService : IDisposable
             _originalCursorScheme = original;
         }
 
-        var accent = ParseColor(settings.AccentColor);
+        var colors = NativeColors.From(settings);
         var canvasSize = SystemCursorScale.ResolveCanvasSize(
             settings.CursorSize,
             key.SystemDpi);
@@ -516,7 +589,7 @@ internal sealed class SystemCursorModeService : IDisposable
 
         SaveThemeCursor(
             arrowPath,
-            accent,
+            colors,
             canvasSize,
             settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1,
             settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1,
@@ -528,7 +601,7 @@ internal sealed class SystemCursorModeService : IDisposable
                     settings.StrokeWidth));
         SaveThemeCursor(
             handPath,
-            accent,
+            colors,
             canvasSize,
             settings.LinkStyle == LinkCursorStyle.Hand ? 10 : 16,
             settings.LinkStyle == LinkCursorStyle.Hand ? 2 : 16,
@@ -540,7 +613,7 @@ internal sealed class SystemCursorModeService : IDisposable
                     settings.StrokeWidth));
         SaveThemeCursor(
             iBeamPath,
-            accent,
+            colors,
             canvasSize,
             16,
             16,
@@ -587,7 +660,7 @@ internal sealed class SystemCursorModeService : IDisposable
             settings.Preset,
             settings.BaseStyle,
             settings.LinkStyle,
-            settings.AccentColor,
+            CursorColors.Resolve(settings),
             settings.StrokeWidth,
             settings.CursorSize,
             systemDpi);
@@ -595,14 +668,14 @@ internal sealed class SystemCursorModeService : IDisposable
 
     private static void SaveThemeCursor(
         string path,
-        Color accent,
+        NativeColors colors,
         int canvasSize,
         int hotspotX,
         int hotspotY,
-        Action<Graphics, Color> draw)
+        Action<Graphics, NativeColors> draw)
     {
         using var bitmap = CreateThemeBitmap(
-            accent,
+            colors,
             canvasSize,
             draw);
         var scale = canvasSize / 32d;
@@ -807,6 +880,7 @@ internal sealed class SystemCursorModeService : IDisposable
 
     private void RestoreOriginalCursorScheme()
     {
+        StopShellAnimation();
         if (_originalCursorScheme is null)
         {
             ReloadSystemScheme();
@@ -898,10 +972,10 @@ internal sealed class SystemCursorModeService : IDisposable
     }
 
     private static void DrawBusyRing(
-        Graphics graphics, Color accent, double width, float x, float y, float radius)
+        Graphics graphics, NativeColors colors, double width, float x, float y, float radius)
     {
-        using var outline = CreateRoundedPen(Color.FromArgb(225, 10, 15, 20), (float)width + 2.4f);
-        using var line = CreateRoundedPen(accent, (float)width);
+        using var outline = CreateRoundedPen(colors.Outline, (float)width + 2.4f);
+        using var line = CreateRoundedPen(colors.Fill, (float)width);
         var bounds = new RectangleF(x - radius, y - radius, 2 * radius, 2 * radius);
         graphics.DrawArc(outline, bounds, -55, 275);
         graphics.DrawArc(line, bounds, -55, 275);
@@ -909,7 +983,7 @@ internal sealed class SystemCursorModeService : IDisposable
 
     private static void DrawBase(
         Graphics graphics,
-        Color accent,
+        NativeColors colors,
         CursorBaseStyle style,
         double strokeWidth)
     {
@@ -917,9 +991,9 @@ internal sealed class SystemCursorModeService : IDisposable
         {
             case CursorBaseStyle.Dot:
                 using (var outline = new Pen(
-                           Color.FromArgb(225, 10, 15, 20),
+                           colors.Outline,
                            (float)strokeWidth + 2.2f))
-                using (var fill = new SolidBrush(accent))
+                using (var fill = new SolidBrush(colors.Fill))
                 {
                     graphics.FillEllipse(fill, 12, 12, 8, 8);
                     graphics.DrawEllipse(outline, 12, 12, 8, 8);
@@ -927,10 +1001,10 @@ internal sealed class SystemCursorModeService : IDisposable
                 break;
             case CursorBaseStyle.Chevron:
                 using (var outline = CreateRoundedPen(
-                           Color.FromArgb(225, 10, 15, 20),
+                           colors.Outline,
                            (float)strokeWidth + 2.8f))
                 using (var line = CreateRoundedPen(
-                           accent,
+                           colors.Fill,
                            (float)strokeWidth))
                 {
                     var points = new[]
@@ -959,7 +1033,7 @@ internal sealed class SystemCursorModeService : IDisposable
                     FillOutlined(
                         graphics,
                         path,
-                        accent,
+                        colors,
                         (float)strokeWidth);
                 }
                 break;
@@ -976,7 +1050,7 @@ internal sealed class SystemCursorModeService : IDisposable
                     FillOutlined(
                         graphics,
                         path,
-                        accent,
+                        colors,
                         (float)strokeWidth);
                 }
                 break;
@@ -985,22 +1059,22 @@ internal sealed class SystemCursorModeService : IDisposable
 
     private static void DrawLinkCursor(
         Graphics graphics,
-        Color accent,
+        NativeColors colors,
         LinkCursorStyle linkStyle,
         double strokeWidth)
     {
         if (linkStyle == LinkCursorStyle.Hand)
         {
-            DrawHand(graphics, accent, strokeWidth);
+            DrawHand(graphics, colors, strokeWidth);
             return;
         }
 
-        DrawCircle(graphics, accent, strokeWidth);
+        DrawCircle(graphics, colors, strokeWidth);
     }
 
     private static void DrawHand(
         Graphics graphics,
-        Color accent,
+        NativeColors colors,
         double strokeWidth)
     {
         using var path = new GraphicsPath();
@@ -1025,19 +1099,19 @@ internal sealed class SystemCursorModeService : IDisposable
             new PointF(11.8f, 3.0f)
         ]);
         path.CloseFigure();
-        FillOutlined(graphics, path, accent, (float)strokeWidth);
+        FillOutlined(graphics, path, colors, (float)strokeWidth);
     }
 
     private static void DrawCircle(
         Graphics graphics,
-        Color accent,
+        NativeColors colors,
         double strokeWidth)
     {
         using var outline = CreateRoundedPen(
-            Color.FromArgb(225, 10, 15, 20),
+            colors.Outline,
             (float)strokeWidth + 2.8f);
         using var accentPen = CreateRoundedPen(
-            accent,
+            colors.Fill,
             (float)strokeWidth);
         graphics.DrawEllipse(outline, 8, 8, 16, 16);
         graphics.DrawEllipse(accentPen, 8, 8, 16, 16);
@@ -1045,14 +1119,14 @@ internal sealed class SystemCursorModeService : IDisposable
 
     private static void DrawIBeam(
         Graphics graphics,
-        Color accent,
+        NativeColors colors,
         double strokeWidth)
     {
         using var outline = CreateRoundedPen(
-            Color.FromArgb(225, 10, 15, 20),
+            colors.Outline,
             (float)strokeWidth + 2.8f);
         using var accentPen = CreateRoundedPen(
-            accent,
+            colors.Fill,
             (float)strokeWidth);
         using var path = new GraphicsPath();
         path.StartFigure();
@@ -1067,14 +1141,14 @@ internal sealed class SystemCursorModeService : IDisposable
 
     private static void DrawForbidden(
         Graphics graphics,
-        Color accent,
+        NativeColors colors,
         double strokeWidth)
     {
         using var outline = CreateRoundedPen(
-            Color.FromArgb(225, 10, 15, 20),
+            colors.Outline,
             (float)strokeWidth + 2.8f);
         using var accentPen = CreateRoundedPen(
-            accent,
+            colors.Fill,
             (float)strokeWidth);
         using var path = new GraphicsPath();
         path.AddEllipse(7, 7, 18, 18);
@@ -1086,14 +1160,14 @@ internal sealed class SystemCursorModeService : IDisposable
 
     private static void DrawCrosshair(
         Graphics graphics,
-        Color accent,
+        NativeColors colors,
         double strokeWidth)
     {
         using var outline = CreateRoundedPen(
-            Color.FromArgb(225, 10, 15, 20),
+            colors.Outline,
             (float)strokeWidth + 2.8f);
         using var accentPen = CreateRoundedPen(
-            accent,
+            colors.Fill,
             (float)strokeWidth);
         using var path = new GraphicsPath();
         path.AddEllipse(12, 12, 8, 8);
@@ -1111,19 +1185,19 @@ internal sealed class SystemCursorModeService : IDisposable
 
     private static void DrawHelp(
         Graphics graphics,
-        Color accent,
+        NativeColors colors,
         CursorBaseStyle style,
         double strokeWidth)
     {
-        DrawBase(graphics, accent, style, strokeWidth);
+        DrawBase(graphics, colors, style, strokeWidth);
         using var outline = CreateRoundedPen(
-            Color.FromArgb(225, 10, 15, 20),
+            colors.Outline,
             (float)strokeWidth + 2.6f);
         using var accentPen = CreateRoundedPen(
-            accent,
+            colors.Fill,
             (float)strokeWidth);
-        using var dotBrush = new SolidBrush(accent);
-        using var dotOutline = new SolidBrush(Color.FromArgb(225, 10, 15, 20));
+        using var dotBrush = new SolidBrush(colors.Fill);
+        using var dotOutline = new SolidBrush(colors.Outline);
 
         graphics.DrawArc(outline, 19, 3, 7, 7, 195, 245);
         graphics.DrawLine(outline, 22.5f, 10, 22.5f, 12.5f);
@@ -1135,7 +1209,7 @@ internal sealed class SystemCursorModeService : IDisposable
 
     private static void DrawResize(
         Graphics graphics,
-        Color accent,
+        NativeColors colors,
         double strokeWidth,
         float angle)
     {
@@ -1144,10 +1218,10 @@ internal sealed class SystemCursorModeService : IDisposable
         graphics.RotateTransform(angle);
         graphics.TranslateTransform(-16, -16);
         using var outline = CreateRoundedPen(
-            Color.FromArgb(225, 10, 15, 20),
+            colors.Outline,
             (float)strokeWidth + 2.8f);
         using var accentPen = CreateRoundedPen(
-            accent,
+            colors.Fill,
             (float)strokeWidth);
         foreach (var pen in new[] { outline, accentPen })
         {
@@ -1162,14 +1236,14 @@ internal sealed class SystemCursorModeService : IDisposable
 
     private static void DrawMove(
         Graphics graphics,
-        Color accent,
+        NativeColors colors,
         double strokeWidth)
     {
         using var outline = CreateRoundedPen(
-            Color.FromArgb(225, 10, 15, 20),
+            colors.Outline,
             (float)strokeWidth + 2.8f);
         using var accentPen = CreateRoundedPen(
-            accent,
+            colors.Fill,
             (float)strokeWidth);
         using var path = new GraphicsPath();
         // 水平双向箭头
@@ -1193,16 +1267,16 @@ internal sealed class SystemCursorModeService : IDisposable
     private static void FillOutlined(
         Graphics graphics,
         GraphicsPath path,
-        Color accent,
+        NativeColors colors,
         float strokeWidth)
     {
         using var outline = new Pen(
-            Color.FromArgb(225, 10, 15, 20),
+            colors.Outline,
             strokeWidth + 1.8f)
         {
             LineJoin = LineJoin.Round
         };
-        using var fill = new SolidBrush(accent);
+        using var fill = new SolidBrush(colors.Fill);
         graphics.DrawPath(outline, path);
         graphics.FillPath(fill, path);
     }
@@ -1214,6 +1288,15 @@ internal sealed class SystemCursorModeService : IDisposable
             EndCap = LineCap.Round,
             LineJoin = LineJoin.Round
         };
+
+    private readonly record struct NativeColors(Color Fill, Color Outline)
+    {
+        public static NativeColors From(CursorSettings settings)
+        {
+            var colors = CursorColors.Resolve(settings);
+            return new(ParseColor(colors.Fill), ParseColor(colors.Outline));
+        }
+    }
 
     private static Color ParseColor(string value)
     {
@@ -1246,7 +1329,7 @@ internal sealed class SystemCursorModeService : IDisposable
         CursorPreset Preset,
         CursorBaseStyle BaseStyle,
         LinkCursorStyle LinkStyle,
-        string AccentColor,
+        CursorColors Colors,
         double StrokeWidth,
         double CursorSize,
         uint SystemDpi);

@@ -129,13 +129,15 @@ For IME candidates, the detector checks the window under the pointer and its roo
 
 ## Static pointers and recovery
 
-By default the switcher, fullscreen yield and manual pause use the same 14 static pointer roles as the Shell. Only Arrow, Hand and IBeam need temporary registry paths. Resuming the overlay resets its position and velocity at the current hotspot.
+Fullscreen yield and manual pause keep a static themed pointer. ShellCursorAnimator shares rendering and shake state with the overlay for Shell arrows and links. Native frames are the default. The optional UIAccess display helper must acknowledge its first frame before the native cursor is hidden. Only Arrow, Hand and IBeam need temporary registry paths. Resuming the overlay resets its position and velocity at the current hotspot.
 
 The recovery process opens the owner process handle before signaling readiness. A backup records the session ID, original registry values, types and missing entries. The owner restores on normal exit. After owner termination the guard only consumes the matching backup. A mutex serializes recovery with a fast restart. If both processes stop, startup recovers the remaining backup.
 
 Follow profiles pair frequency and damping. Soft uses 18 / 1.00, Balanced 24 / 0.86 and Responsive 28 / 0.94. Old settings and imported themes select the nearest frequency, with ties going to Balanced.
 
 ## In-app updates
+
+Embed the versioned release notes with the EXE. Write bold-titled bullets under the level-three 本版更新 heading. The new process schedules a modeless summary only after signaling Running. Settings can reopen it offline.
 
 The updater accepts only stable release metadata and the expected Windows x64 ZIP from WinterKk2/MorphCursor. It checks the size, GitHub SHA-256 digest and embedded product version, extracts only the single-file executable and uses a same-directory replacement. Automatic installation is controlled by `auto-update.enabled` outside theme data.
 
@@ -184,7 +186,7 @@ Stage 4 installs transparent standard cursors while the overlay is active:
 
 - Normal-exit restoration and startup recovery.
 - A global `Ctrl+Alt+M` emergency hotkey and tray exit command.
-- Static theme-matched fallback cursors for the Windows Start menu, taskbar,
+- Theme-matched fallback cursors for the Windows Start menu, taskbar,
   notification area, and task-icon preview flyouts.
 - Fallback cursor canvases and hotspots scale with both the live cursor-size
   setting and the DPI of the protected Shell window under the pointer.

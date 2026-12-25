@@ -35,9 +35,16 @@ var tests = new (string Name, Action Run)[]
             GuardTest.OwnerExit();
     }),
     ("Invalid color uses fallback", InvalidColorUsesFallback),
+    ("Pointer colors preserve alpha and support both contrast directions", PointerColorModes),
+    ("Pointer colors survive theme round trips and preset switches", PointerColorPersistence),
+    ("Legacy and invisible palettes retain a visible outline", PointerColorMigration),
     ("Link style defaults to circle", LinkStyleDefaultsToCircle),
     ("Hand link style is preserved", HandLinkStyleIsPreserved),
     ("Preset profiles remember link style", PresetProfilesRememberLinkStyle),
+    ("Game Bar widgets and hosted children use native pointer", GameBarRouting),
+    ("Task switcher and search survive hosted children", SwitcherRouting),
+    ("Shell motion honors safety and preference gates", ShellAnimationGates),
+    ("Shell motion survives preset changes", ShellAnimationPreferences),
     ("Shell fallback is enabled by default", ShellFallbackIsEnabledByDefault),
     ("Auto start is opt-in", AutoStartIsOptIn),
     ("Native cursor hiding is enabled by default", NativeCursorHidingIsEnabledByDefault),
@@ -56,6 +63,8 @@ var tests = new (string Name, Action Run)[]
     ("Win+S fallback respects user settings and exit", SearchPanelFallbackTransitions),
     ("Only search-hosted WebViews get the search fallback", SearchHostedChildUsesFallback),
     ("Stacked Start context menu uses native fallback", StackedStartContextMenuUsesFallback),
+    ("Classic taskbar menus survive Start dismissal", ClassicTaskbarMenuTransitions),
+    ("Taskbar ownership stays scoped to Explorer classic popups", ClassicTaskbarMenuScope),
     ("Start menu children use their real shell host", StartMenuChildrenUseFallback),
     ("Explorer popup classification follows the current menu stack", ExplorerPopupStackTransitions),
     ("WinX host identity stays scoped to the popup", PopupHostIdentity),
@@ -225,6 +234,51 @@ static void StaticPointerPolicy()
     Assert(!Static(false, true, true), "respect native cursor opt-out");
 }
 
+static void PointerColorModes()
+{
+    var colors = new CursorColors("#8070F6D2", "#0A0F14");
+    var inverted = colors.Transform(CursorColorMode.Inverted);
+    Assert(inverted == new CursorColors("#808F092D", "#F5F0EB"), "RGB complement preserves alpha");
+    Assert(inverted.Transform(CursorColorMode.Inverted) == colors, "double inversion");
+    var swapped = colors.Transform(CursorColorMode.Swapped);
+    Assert(swapped == new CursorColors("#0A0F14", "#8070F6D2"), "fill and outline swap");
+    Assert(swapped.Transform(CursorColorMode.Swapped) == colors, "double swap");
+    Assert(colors.Transform(CursorColorMode.BlackOnWhite) == new CursorColors("#000000", "#FFFFFF"), "black fill");
+    Assert(colors.Transform(CursorColorMode.WhiteOnBlack) == new CursorColors("#FFFFFF", "#000000"), "white fill");
+}
+
+static void PointerColorPersistence()
+{
+    var settings = new CursorSettings
+    {
+        AccentColor = "#FFEEDD", OutlineColor = "#80462412", RightClickColor = "#F3B440",
+        ColorMode = CursorColorMode.BlackOnWhite
+    }.Normalize();
+    var restored = CursorThemeCodec.Deserialize(CursorThemeCodec.Serialize(settings)).Settings;
+    Assert(restored == settings, "mode, raw palette and click color round trip");
+    var profiles = new PresetProfiles(restored);
+    var other = profiles.Get(CursorPreset.SoftDot, restored);
+    Assert(other.OutlineColor == CursorColors.DefaultOutline && other.ColorMode == CursorColorMode.Original,
+        "per-preset color settings");
+    Assert(profiles.Get(settings.Preset, other) == settings, "palette restored on return");
+    Assert(CursorColors.Resolve(settings with { ColorMode = CursorColorMode.Original }) ==
+        new CursorColors(settings.AccentColor, settings.OutlineColor), "monochrome retains original colors");
+    var reset = profiles.Reset(settings.Preset, settings);
+    Assert(reset.ColorMode == CursorColorMode.Original && reset.OutlineColor == CursorColors.DefaultOutline,
+        "reset current preset palette");
+}
+
+static void PointerColorMigration()
+{
+    var old = CursorThemeCodec.Deserialize("""{"settings":{"accentColor":"#ABABAB"}}""").Settings;
+    Assert(CursorColors.Resolve(old) == new CursorColors("#ABABAB", "#E10A0F14"), "legacy appearance");
+    var invalid = new CursorSettings { OutlineColor = null!, ColorMode = (CursorColorMode)999 }.Normalize();
+    Assert(invalid.OutlineColor == CursorColors.DefaultOutline &&
+        invalid.ColorMode == CursorColorMode.Original, "invalid settings");
+    var invisible = new CursorSettings { AccentColor = "#00ABCDEF", OutlineColor = "#00000000" }.Normalize();
+    Assert(invisible.OutlineColor == CursorColors.DefaultOutline, "visible fallback");
+}
+
 static void InvalidColorUsesFallback()
 {
     var settings = new CursorSettings { AccentColor = "turquoise" }.Normalize();
@@ -263,6 +317,72 @@ static void PresetProfilesRememberLinkStyle()
 
     var restored = profiles.Get(CursorPreset.SoftDot, active);
     Assert(restored.LinkStyle == LinkCursorStyle.Hand, "preset remembers hand link style");
+}
+
+static void GameBarRouting()
+{
+    foreach (var host in new[] { "GameBar", "gamebar", "XboxGameBar" })
+    {
+        Assert(ProtectedShellClassifier.IsProtectedSurface(host, "Widget", "Windows.UI.Core.CoreWindow"), host);
+        Assert(ProtectedShellClassifier.IsProtectedSurface("msedgewebview2", "InputSite", "Root",
+            rootProcessName: host), "Game Bar web child");
+        Assert(ProtectedShellClassifier.IsSystemOverlay(host, "Overlay"), "foreground game bar");
+    }
+    foreach (var other in new[] { "GameBarFTServer", "GameBarHelper", "Xbox", "GameOverlayUI", "Game" })
+    {
+        Assert(!ProtectedShellClassifier.IsProtectedSurface(other, "Widget", "Windows.UI.Core.CoreWindow"), other);
+        Assert(!ProtectedShellClassifier.IsSystemOverlay(other, "Overlay"), "unrelated foreground");
+    }
+}
+
+static void SwitcherRouting()
+{
+    const string island = "XamlExplorerHostIslandWindow";
+    Assert(ProtectedShellClassifier.IsSystemOverlay("explorer", island, true), "Windows 11 Alt+Tab island");
+    Assert(!ProtectedShellClassifier.IsSystemOverlay("explorer", island, false), "small flyout stays local");
+    Assert(!ProtectedShellClassifier.IsSystemOverlay("Game", island, true), "unrelated fullscreen application");
+    Assert(!ProtectedShellClassifier.IsSystemOverlay(null, island, true), "unknown fullscreen owner");
+    foreach (var cls in new[] { "MultitaskingViewFrame", "TaskSwitcherWnd" })
+    {
+        Assert(ProtectedShellClassifier.IsSystemOverlay(null, cls), "system switcher class");
+        Assert(ProtectedShellClassifier.IsProtectedSurface("Widget", "Child", cls, rootProcessName: "explorer"),
+            "hosted task switcher");
+    }
+    foreach (var host in new[] { "SearchUI", "SearchApp", "SearchHost", "StartMenuExperienceHost" })
+    {
+        Assert(ProtectedShellClassifier.IsProtectedSurface(host, "InputSite", "View"), host);
+        Assert(ProtectedShellClassifier.IsProtectedSurface("Widget", "InputSite", "View", rootProcessName: host),
+            "hosted search");
+        Assert(!ProtectedShellClassifier.IsSystemOverlay(host, "View"), "not desktop-wide");
+    }
+    Assert(!ProtectedShellClassifier.IsProtectedSurface("Widget", "Child", "CabinetWClass",
+        rootProcessName: "explorer"), "ordinary Explorer");
+}
+
+static void ShellAnimationGates()
+{
+    var s = new CursorSettings();
+    bool Animated(bool running = true, bool secure = false, bool shell = true,
+        bool elevated = false, bool fullscreen = false) =>
+        CursorVisibilityPolicy.ShouldAnimateShell(s, running, secure, shell, elevated, fullscreen);
+    Assert(Animated(), "enabled shell motion");
+    Assert(!Animated(false) && !Animated(secure: true) && !Animated(shell: false) &&
+        !Animated(elevated: true) && !Animated(fullscreen: true), "yield");
+    s = s with { ShellCursorAnimation = false };
+    Assert(!Animated() && CursorVisibilityPolicy.ShouldUseStaticTheme(s, true, false, true, false, false),
+        "disable motion without losing fallback");
+    s = s with { ShellCursorAnimation = true, ShellCursorFallback = false };
+    Assert(!Animated(), "fallback disabled");
+    s = s with { ShellCursorFallback = true, HideNativeCursor = false };
+    Assert(!Animated(), "preserve native scheme");
+}
+
+static void ShellAnimationPreferences()
+{
+    var s = new CursorSettings { ShellCursorAnimation = false };
+    var profiles = new PresetProfiles(s);
+    Assert(!profiles.Get(CursorPreset.SoftDot, s).ShellCursorAnimation, "switch preset");
+    Assert(!profiles.Reset(CursorPreset.WindowsClassic, s).ShellCursorAnimation, "reset preset");
 }
 
 static void ShellFallbackIsEnabledByDefault()
@@ -583,6 +703,49 @@ static void TaskSwitcherSurfacesUseFallback()
         "Windows 11 XAML task switcher");
 }
 
+static void ClassicTaskbarMenuTransitions()
+{
+    const string menu = "#32768";
+    Assert(ProtectedShellClassifier.IsTaskbarRoot("Shell_TrayWnd") &&
+        ProtectedShellClassifier.IsTaskbarRoot("Shell_SecondaryTrayWnd") &&
+        !ProtectedShellClassifier.IsTaskbarRoot("CabinetWClass"), "only primary and secondary trays");
+
+    foreach (var enabled in new[] { true, false })
+    {
+        var settings = new CursorSettings { ShellCursorFallback = enabled };
+        var start = ProtectedShellClassifier.IsProtectedSurface("StartMenuExperienceHost", "Panel", "Panel");
+        var tray = ProtectedShellClassifier.IsProtectedSurface("explorer", "ReBarWindow32", "Shell_TrayWnd");
+        var popup = ProtectedShellClassifier.IsProtectedSurface("explorer", menu, menu, taskbarMenu: true);
+        var child = ProtectedShellClassifier.IsProtectedSurface("Widget", "Child", menu,
+            rootProcessName: "EXPLORER", taskbarMenu: true);
+        var normal = ProtectedShellClassifier.IsProtectedSurface("explorer", "DirectUIHWND", "CabinetWClass");
+        foreach (var hit in new[] { start, tray, popup, child, popup, tray })
+        {
+            var useStatic = CursorVisibilityPolicy.ShouldUseStaticTheme(settings, true, false, hit, false, false);
+            Assert(useStatic == enabled, "keep the themed pointer through the menu transition");
+            Assert(CursorVisibilityPolicy.ShouldRenderOverlay(CursorState.Arrow, enabled, hit) == !useStatic,
+                "draw exactly one pointer while the menu is open");
+        }
+        Assert(!normal && CursorVisibilityPolicy.ShouldRenderOverlay(CursorState.Arrow, enabled, normal),
+            "resume animation after leaving the tray menu");
+    }
+}
+
+static void ClassicTaskbarMenuScope()
+{
+    const string menu = "#32768";
+    Assert(!ProtectedShellClassifier.IsProtectedSurface("explorer", menu, menu),
+        "ordinary Explorer context menu");
+    Assert(!ProtectedShellClassifier.IsProtectedSurface("Other", menu, menu, taskbarMenu: true),
+        "third-party menus cannot inherit the taskbar hint");
+    Assert(!ProtectedShellClassifier.IsProtectedSurface("Widget", menu, "CabinetWClass",
+        rootProcessName: "explorer", taskbarMenu: true), "the matching menu class must belong to Explorer");
+    Assert(!ProtectedShellClassifier.IsProtectedSurface("explorer", "Child", menu,
+        rootProcessName: "Other", taskbarMenu: true), "an unrelated root cannot borrow the child's PID");
+    Assert(!ProtectedShellClassifier.IsProtectedSurface("explorer", "Xaml_WindowedPopupClass",
+        "Xaml_WindowedPopupClass", taskbarMenu: true), "standalone Win+X keeps its existing behavior");
+}
+
 static void StackedStartContextMenuUsesFallback()
 {
     Assert(
@@ -658,7 +821,7 @@ static void OtherXamlPopupsStayAnimated()
         "unrelated Explorer window");
     Assert(!ProtectedShellClassifier.IsProtectedSurface(
         "explorer", "#32768", "#32768", popupOutsideDesktop: true),
-        "classic menus still require visible Start");
+        "unlisted classic menus need evidence of Start or the taskbar");
 }
 
 static void PopupHostIdentity()

@@ -1,0 +1,159 @@
+using System.Diagnostics;
+using System.Drawing.Imaging;
+using System.Numerics;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using MorphCursor.App.Interop;
+using MorphCursor.App.Services;
+using MorphCursor.Core;
+using PixelFormat = System.Drawing.Imaging.PixelFormat;
+using Bitmap = System.Drawing.Bitmap;
+using Point = System.Windows.Point;
+
+namespace MorphCursor.App.Rendering;
+
+/// <summary>
+/// Render the existing WPF shapes off-screen, with the real cursor hotspot
+/// fixed. Only the current standard arrow or link slot receives frames.
+/// </summary>
+internal sealed class ShellCursorAnimator
+{
+    private readonly CursorSurface _surface = new();
+    private readonly SpringMotion _motion = new();
+    private readonly DrawingVisual _visual = new();
+    private readonly DrawingGroup _shape = new();
+    private bool _finding;
+    private RenderTargetBitmap? _target;
+    private CursorSettings? _settings;
+    private long _lastFrame;
+    private bool _pending;
+    internal int ActiveId { get; private set; }
+
+    // High stretch settings need extra headroom for the trailing end.
+    private static int Extent(CursorSettings settings) => settings.VelocityStretchStrength > 1.5 ? 80 : 64;
+
+    internal static int FrameSize(CursorSettings settings, uint dpi) =>
+        SystemCursorScale.ResolveCanvasSize(settings.CursorSize, dpi) * Extent(settings) / 32;
+
+    internal void Reset()
+    {
+        ActiveId = 0;
+        _finding = false;
+        _lastFrame = 0;
+        _pending = false;
+    }
+
+    internal static int Slot(CursorSnapshot snapshot) => !snapshot.IsVisible ? 0 : snapshot.State switch
+    {
+        CursorState.Arrow => NativeMethods.IdcArrow,
+        CursorState.Link => NativeMethods.IdcHand,
+        _ => 0
+    };
+
+    // Keep normal rendering independent of native writes. Reuse the buffer
+    // and stop issuing frames once the animation (including release) settles.
+    internal bool Step(CursorSnapshot snapshot, CursorSettings settings, uint dpi,
+        long now, float delta, Action<int, Bitmap, int> present, int frameRate = 40,
+        FinderFrame finder = default)
+    {
+        var id = Slot(snapshot);
+        if (id == 0) return false;
+        var position = new Vector2((float)snapshot.ScreenX, (float)snapshot.ScreenY);
+        var first = ActiveId != id || _settings != settings;
+        if (first)
+        {
+            if (_settings != settings)
+            {
+                _surface.Configure(settings with { ShowDiagnostics = false });
+                _settings = settings;
+            }
+            _surface.ResetNativeFrame(snapshot.State);
+            _motion.Reset(position);
+            ActiveId = id;
+            _pending = true;
+        }
+
+        var wasMoving = _surface.IsAnimating || !_motion.IsSettled(position);
+        if (_finding && !finder.Active)
+        {
+            _motion.Reset(position);
+            _surface.CancelFinder();
+            _pending = true;
+        }
+        _finding = finder.Active;
+        _surface.SetFinder(_finding ? finder : FinderFrame.Rest);
+        _motion.Step(position, delta, (float)settings.FollowFrequency, (float)settings.DampingRatio);
+        // 24 units before the hotspot allow for the centred link and dot.
+        // Leave at least 40 after it so the arrow can stretch towards its tail.
+        var size = FrameSize(settings, dpi);
+        var hotspot = (int)Math.Round(size * 0.375);
+        var scale = size / (Extent(settings) * settings.CursorSize);
+        var anchor = _finding ? 0 : hotspot / scale;
+        if (_finding) size = PointerChannel.MaxSide;
+        _surface.UpdateCursor(new Point(anchor, anchor), snapshot.State, snapshot.IsLeftButtonDown,
+            snapshot.IsRightButtonDown, snapshot.IsMiddleButtonDown, delta, _motion.Velocity, 0, 0);
+        var moving = _surface.IsAnimating || !_motion.IsSettled(position);
+        _pending |= wasMoving || moving;
+        if (!_pending || (!first && now - _lastFrame < Stopwatch.Frequency / Math.Clamp(frameRate, 1, 120)))
+            return moving || _pending;
+
+        // Only the image changes. Windows continues to position it and to
+        // process clicks, independently of the image update limit.
+        if (_target is null || _target.PixelWidth != size)
+            _target = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
+        else
+            _target.Clear();
+        using (var dc = _visual.RenderOpen())
+        {
+            if (_finding)
+                hotspot = DrawFinder(dc, size, scale);
+            else
+            {
+                dc.PushTransform(new ScaleTransform(scale, scale));
+                _surface.RenderContent(dc);
+                dc.Pop();
+            }
+        }
+        _target.Render(_visual);
+        using var bitmap = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
+        var data = bitmap.LockBits(new System.Drawing.Rectangle(0, 0, size, size),
+            ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+        try
+        {
+            _target.CopyPixels(System.Windows.Int32Rect.Empty, data.Scan0, data.Stride * size, data.Stride);
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
+        present(id, bitmap, hotspot);
+        _pending = false;
+        _lastFrame = now;
+        return moving;
+    }
+
+    private int DrawFinder(DrawingContext dc, int size, double scale)
+    {
+        // Measure the deformed shape around the real click point (0,0).
+        // Both display paths accept one integer hotspot for the two axes.
+        using (var shape = _shape.Open())
+            _surface.RenderContent(shape, includeStars: false);
+        var bounds = _shape.Bounds;
+        var before = Math.Max(0, -Math.Min(bounds.Left, bounds.Top));
+        var after = Math.Max(0, Math.Max(bounds.Right, bounds.Bottom));
+        const int margin = 22;
+        var zoom = Math.Min(scale, (size - margin - 4) / Math.Max(1, before + after));
+        var hotspot = Math.Clamp(size / 2,
+            Math.Max(margin, (int)Math.Ceiling(before * zoom) + 1),
+            Math.Min(size - margin, size - (int)Math.Ceiling(after * zoom) - 1));
+
+        var starScale = Math.Min(scale, 1);
+        dc.PushTransform(new MatrixTransform(starScale, 0, 0, starScale, hotspot, hotspot));
+        _surface.DrawStars(dc, hotspot / starScale, (size - hotspot) / starScale);
+        dc.Pop();
+        dc.PushTransform(new MatrixTransform(zoom, 0, 0, zoom, hotspot, hotspot));
+        dc.DrawDrawing(_shape);
+        dc.Pop();
+        return hotspot;
+    }
+}

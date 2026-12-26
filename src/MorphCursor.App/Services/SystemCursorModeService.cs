@@ -7,6 +7,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using MorphCursor.App.Interop;
 using MorphCursor.App.Rendering;
@@ -373,7 +374,7 @@ internal sealed class SystemCursorModeService : IDisposable
                     _animator.Reset();
                 }
                 return _animator.Step(snapshot, settings, key.SystemDpi, now, delta,
-                    static (id, bitmap, hotspot) => Install(id, CreateBitmapCursor(bitmap, hotspot, hotspot)), finder: finding);
+                    static (id, bitmap, hotspot) => Install(id, CreateFrameCursor(bitmap, hotspot)), finding);
             }
             catch (Exception ex) when (IsFrameError(ex))
             {
@@ -409,6 +410,16 @@ internal sealed class SystemCursorModeService : IDisposable
             return;
         }
         var tip = settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1;
+        if (id == NativeMethods.IdcAppStarting)
+        {
+            Install(id, CreateThemeCursor(colors, size, tip, tip,
+                (g, c) =>
+                {
+                    DrawBase(g, c, settings.BaseStyle, settings.StrokeWidth);
+                    DrawBusyRing(g, c, settings.StrokeWidth, 24, 7, 4);
+                }));
+            return;
+        }
         Install(id, CreateThemeCursor(colors, size, tip, tip,
             (g, c) => DrawBase(g, c, settings.BaseStyle, settings.StrokeWidth)));
     }
@@ -488,6 +499,69 @@ internal sealed class SystemCursorModeService : IDisposable
 
         var scale = canvasSize / 32d;
         return CreateBitmapCursor(bitmap, (int)Math.Round(hotspotX * scale), (int)Math.Round(hotspotY * scale));
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BitmapInfoHeader
+    {
+        public uint Size;
+        public int Width, Height;
+        public ushort Planes, BitCount;
+        public uint Compression, SizeImage;
+        public int XPelsPerMeter, YPelsPerMeter;
+        public uint ColorsUsed, ColorsImportant;
+    }
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern nint CreateDIBSection(nint dc, ref BitmapInfoHeader header,
+        uint usage, out nint bits, nint section, uint offset);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern nint CreateBitmap(int width, int height, uint planes, uint depth, nint bits);
+
+    // WPF already produces premultiplied BGRA. Copy directly into a top-down
+    // DIB instead of converting through GDI+, HICON and GetIconInfo each frame.
+    internal static unsafe nint CreateFrameCursor(BitmapSource image, int hotspot)
+    {
+        int size = image.PixelWidth;
+        if (size is < 1 or > PointerChannel.MaxSide || image.PixelHeight != size ||
+            image.Format != System.Windows.Media.PixelFormats.Pbgra32 || (uint)hotspot >= size)
+            throw new ArgumentException("Invalid cursor frame.");
+        var header = new BitmapInfoHeader
+        {
+            Size = (uint)Marshal.SizeOf<BitmapInfoHeader>(), Width = size, Height = -size,
+            Planes = 1, BitCount = 32
+        };
+        var info = new NativeMethods.IconInfo { HotspotX = (uint)hotspot, HotspotY = (uint)hotspot };
+        try
+        {
+            info.ColorBitmap = CreateDIBSection(0, ref header, 0, out var bits, 0, 0);
+            if (info.ColorBitmap == 0 || bits == 0) throw new Win32Exception();
+            image.CopyPixels(System.Windows.Int32Rect.Empty, bits, size * size * 4, size * 4);
+            // CreateIconIndirect premultiplies the color plane itself. Undo
+            // WPF's multiplication for translucent pixels only, in place.
+            var pixels = new Span<uint>((void*)bits, size * size);
+            foreach (ref uint pixel in pixels)
+            {
+                uint alpha = pixel >> 24;
+                if (alpha is 0 or 255) continue;
+                uint half = alpha / 2;
+                uint r = (((pixel >> 16) & 255) * 255 + half) / alpha;
+                uint g = (((pixel >> 8) & 255) * 255 + half) / alpha;
+                uint b = ((pixel & 255) * 255 + half) / alpha;
+                pixel = (alpha << 24) | (r << 16) | (g << 8) | b;
+            }
+            info.MaskBitmap = CreateBitmap(size, size, 1, 1, 0);
+            if (info.MaskBitmap == 0) throw new Win32Exception();
+            var cursor = NativeMethods.CreateIconIndirect(ref info);
+            if (cursor == 0) throw new Win32Exception();
+            return cursor;
+        }
+        finally
+        {
+            if (info.ColorBitmap != 0) NativeMethods.DeleteObject(info.ColorBitmap);
+            if (info.MaskBitmap != 0) NativeMethods.DeleteObject(info.MaskBitmap);
+        }
     }
 
     internal static nint CreateBitmapCursor(Bitmap bitmap, int x, int y)

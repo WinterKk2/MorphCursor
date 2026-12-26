@@ -61,7 +61,8 @@ public partial class SettingsWindow : Window
         Width = Math.Min(Width, workArea.Width);
 #if MORPHCURSOR_PREVIEW
         Title = $"MorphCursor {GetType().Assembly.GetName().Version?.ToString(3)} 试用版";
-        EditionText.Text = "配色试用";
+        EditionText.Text = "性能试用";
+        MotionTab.IsChecked = true;
 #endif
         if (App.UsesTrialProfile)
         {
@@ -266,6 +267,7 @@ public partial class SettingsWindow : Window
         LinkStyleBox.SelectedIndex =
             settings.LinkStyle == LinkCursorStyle.Hand ? 1 : 0;
         RefreshRateSlider.Value = settings.RefreshRate;
+        LowPowerModeBox.IsChecked = settings.LowPowerMode;
         FollowBox.SelectedValue = FollowProfile.FromFrequency(settings.FollowFrequency);
         FinderEnabledBox.IsChecked = settings.FinderEnabled;
         FinderStarsBox.IsChecked = settings.FinderStars;
@@ -287,6 +289,7 @@ public partial class SettingsWindow : Window
         PauseInFullscreenBox.IsChecked = settings.PauseInFullscreen;
         ClickAnchorSnapBox.IsChecked = settings.ClickAnchorSnap;
         AutoStartBox.IsChecked = settings.AutoStart;
+        TrayIconBox.IsChecked = settings.ShowTrayIcon;
         DiagnosticsBox.IsChecked = settings.ShowDiagnostics;
         UpdateValueLabels();
         UpdateSamples();
@@ -610,6 +613,7 @@ public partial class SettingsWindow : Window
                 ? LinkCursorStyle.Hand
                 : LinkCursorStyle.Circle,
             RefreshRate = (int)Math.Round(RefreshRateSlider.Value),
+            LowPowerMode = LowPowerModeBox.IsChecked == true,
             FollowFrequency = ((FollowProfile)FollowBox.SelectedValue).Frequency,
             CursorSize = CursorSizeSlider.Value,
             VelocityStretchStrength = StretchSlider.Value,
@@ -630,6 +634,7 @@ public partial class SettingsWindow : Window
             FinderZoom = FinderZoomBox.SelectedIndex + 2,
             FinderElasticity = FinderElasticityBox.SelectedIndex + 1,
             AutoStart = AutoStartBox.IsChecked == true,
+            ShowTrayIcon = TrayIconBox.IsChecked == true,
             ShowDiagnostics = DiagnosticsBox.IsChecked == true
         }).Normalize();
 
@@ -640,7 +645,13 @@ public partial class SettingsWindow : Window
 
     private void UpdateValueLabels()
     {
-        RefreshRateValue.Text = $"{RefreshRateSlider.Value:0} Hz";
+        var lowPower = LowPowerModeBox.IsChecked == true;
+        var effectiveRate = lowPower ? Math.Min(60, RefreshRateSlider.Value) : RefreshRateSlider.Value;
+        RefreshRateValue.Text = $"{effectiveRate:0} Hz";
+        RefreshRateSlider.IsEnabled = !lowPower;
+        LowPowerHint.Text = lowPower
+            ? $"备用指针最高 30 帧。关闭后恢复到 {RefreshRateSlider.Value:0} Hz。"
+            : "桌面和辅助显示最高 60 帧，备用指针最高 30 帧。所有预设通用。";
         CursorSizeValue.Text = $"{CursorSizeSlider.Value:0.00}×";
         StretchValue.Text = $"{StretchSlider.Value:0.00}×";
         InertiaSpeedValue.Text = $"{InertiaSpeedSlider.Value:0.0}";
@@ -670,7 +681,8 @@ public partial class SettingsWindow : Window
                 File.ReadAllText(dialog.FileName));
             UpdateSettings(document.Settings with
             {
-                AutoStart = _settings.AutoStart
+                AutoStart = _settings.AutoStart,
+                LowPowerMode = _settings.LowPowerMode
             });
             _settingsChanged(_settings);
             StatusText.Text = $"已导入主题：{document.Name}";

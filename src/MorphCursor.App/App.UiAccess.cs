@@ -286,7 +286,8 @@ public partial class App
                         _accessAnimator.Reset();
                     }
                     var moving = _accessAnimator.Step(snapshot, _settings, _protectedShellDpi,
-                        ticks, delta, channel.Present, Math.Min(120, _settings.RefreshRate), finding);
+                        ticks, delta, channel.Submit, finding, viaHelper: true);
+                    if (_accessAnimator.PositionOnly) channel.UpdatePosition();
                     // Until the first visible frame is acknowledged, leave
                     // the original native cursor active, including at rest.
                     if (channel.Presented)

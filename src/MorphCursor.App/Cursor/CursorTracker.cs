@@ -6,6 +6,7 @@ namespace MorphCursor.App.Cursor;
 
 internal sealed class CursorTracker
 {
+    private static readonly int InfoSize = Marshal.SizeOf<NativeMethods.CursorInfo>();
     private readonly IReadOnlyDictionary<nint, CursorState> _knownCursors;
 
     public CursorTracker()
@@ -33,7 +34,7 @@ internal sealed class CursorTracker
     {
         var info = new NativeMethods.CursorInfo
         {
-            Size = Marshal.SizeOf<NativeMethods.CursorInfo>()
+            Size = InfoSize
         };
 
         if (!NativeMethods.GetCursorInfo(ref info))
@@ -52,9 +53,16 @@ internal sealed class CursorTracker
         var isMiddleButtonDown =
             (NativeMethods.GetAsyncKeyState(NativeMethods.VkMButton) & 0x8000) != 0;
 
+        // GetCursorInfo can return a DPI-virtualized coordinate while the
+        // pointer crosses monitors with different scaling. The physical API
+        // keeps the spring target continuous in the virtual screen space.
+        var position = NativeMethods.GetPhysicalCursorPos(out var physical)
+            ? physical
+            : info.ScreenPosition;
+
         snapshot = new CursorSnapshot(
-            info.ScreenPosition.X,
-            info.ScreenPosition.Y,
+            position.X,
+            position.Y,
             state,
             (info.Flags & NativeMethods.CursorShowing) != 0,
             isLeftButtonDown,

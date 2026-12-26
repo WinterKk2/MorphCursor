@@ -35,6 +35,7 @@ internal sealed class TrayIconService : IDisposable
         bool initialFullscreenPause,
         Action<bool> setDiagnostics,
         bool initialDiagnostics,
+        bool initialShowTrayIcon,
         Action exitApplication)
     {
         var menu = new ContextMenuStrip();
@@ -180,7 +181,7 @@ internal sealed class TrayIconService : IDisposable
             Icon = _appIcon,
             Text = "MorphCursor",
             ContextMenuStrip = menu,
-            Visible = true
+            Visible = initialShowTrayIcon
         };
         _notifyIcon.DoubleClick += (_, _) => openSettings();
     }
@@ -205,6 +206,7 @@ internal sealed class TrayIconService : IDisposable
 
     public void UpdateSettings(CursorSettings settings)
     {
+        _notifyIcon.Visible = settings.ShowTrayIcon;
         _isSynchronizing = true;
         try
         {

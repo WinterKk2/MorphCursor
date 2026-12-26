@@ -58,6 +58,7 @@ public sealed class PresetProfiles
         CursorSettings globalSource) =>
         settings with
         {
+            LowPowerMode = globalSource.LowPowerMode,
             HideNativeCursor = globalSource.HideNativeCursor,
             ShellCursorFallback = globalSource.ShellCursorFallback,
             ShellCursorAnimation = globalSource.ShellCursorAnimation,
@@ -68,6 +69,7 @@ public sealed class PresetProfiles
             FinderStars = globalSource.FinderStars,
             FinderElasticity = globalSource.FinderElasticity,
             AutoStart = globalSource.AutoStart,
+            ShowTrayIcon = globalSource.ShowTrayIcon,
             ShowDiagnostics = globalSource.ShowDiagnostics
         };
 }

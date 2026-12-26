@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography.X509Certificates;
 using System.Drawing;
-using System.Drawing.Imaging;
+using System.Windows.Media.Imaging;
 using System.Runtime.InteropServices;
 using MorphCursor.App.Interop;
 using MorphCursor.App.Rendering;
@@ -17,6 +17,52 @@ internal static class Program
     [DllImport("user32.dll")]
     private static extern bool DrawIconEx(nint hdc, int x, int y, nint icon, int width,
         int height, uint step, nint brush, uint flags);
+
+    [DllImport("gdi32.dll")] private static extern nint CreateCompatibleDC(nint dc);
+    [DllImport("gdi32.dll")] private static extern nint SelectObject(nint dc, nint obj);
+    [DllImport("gdi32.dll")] private static extern nint CreateBitmap(int width, int height, uint planes, uint depth, nint bits);
+    [DllImport("gdi32.dll")] private static extern int DeleteDC(nint dc);
+    [DllImport("gdi32.dll")] private static extern uint GetPixel(nint dc, int x, int y);
+    [DllImport("gdi32.dll")] private static extern uint SetPixel(nint dc, int x, int y, uint color);
+
+    private static void TestTransparency()
+    {
+        var pixels = new int[64 * 64];
+        pixels[6 * 64 + 10] = unchecked((int)0x80804020);
+        pixels[7 * 64 + 10] = unchecked((int)0xffff8040);
+        var image = BitmapSource.Create(64, 64, 96, 96, System.Windows.Media.PixelFormats.Pbgra32,
+            null, pixels, 64 * 4);
+        var cursor = SystemCursorModeService.CreateFrameCursor(image, 10);
+        var dc = CreateCompatibleDC(0);
+        var bitmap = CreateBitmap(64, 64, 1, 32, 0);
+        var old = SelectObject(dc, bitmap);
+        try
+        {
+            for (int y = 5; y < 8; y++) SetPixel(dc, 10, y, 0xffffff);
+            Check(DrawIconEx(dc, 0, 0, cursor, 64, 64, 0, 0, 3), "draw alpha sample");
+            Check(GetPixel(dc, 10, 5) == 0xffffff && GetPixel(dc, 10, 7) == 0x4080ff, "top-down color and transparency");
+            var result = GetPixel(dc, 10, 6);
+            Check(Math.Abs((int)(result & 255) - 255) <= 1 &&
+                Math.Abs((int)((result >> 8) & 255) - 191) <= 1 &&
+                Math.Abs((int)((result >> 16) & 255) - 159) <= 1, $"double alpha {result:x}");
+            Console.WriteLine("PASS native half-opacity color on white, top-down orientation and transparency");
+        }
+        finally
+        {
+            SelectObject(dc, old);
+            NativeMethods.DeleteObject(bitmap);
+            DeleteDC(dc);
+            NativeMethods.DestroyCursor(cursor);
+        }
+    }
+
+    private static BitmapSource Sample()
+    {
+        var pixels = new int[64 * 64];
+        pixels[24 * 64 + 24] = Color.Gold.ToArgb();
+        return BitmapSource.Create(64, 64, 96, 96, System.Windows.Media.PixelFormats.Pbgra32,
+            null, pixels, 64 * 4);
+    }
 
     private static void Check(bool ok, string label)
     {
@@ -42,11 +88,15 @@ internal static class Program
         Check(ShellCursorAnimator.Slot(arrow with { State = CursorState.Unknown }) == 0, "custom");
         Check(ShellCursorAnimator.Slot(arrow with { State = CursorState.Text }) == 0, "text");
         Check(ShellCursorAnimator.Slot(arrow with { State = CursorState.Link }) == NativeMethods.IdcHand, "link");
+    Check(ShellCursorAnimator.Slot(arrow with { State = CursorState.AppStarting }) == NativeMethods.IdcAppStarting, "app starting");
+        TestTransparency();
         TestRenderedColors(arrow);
-        TestShellFinder(arrow, 40);
-        TestShellFinder(arrow, 120);
-        TestShellFinder(arrow with { State = CursorState.Link }, 120);
-        TestShellFinder(arrow, 40, oversized: true);
+        TestSteadyMotion(arrow);
+        TestOverlayBounds();
+        TestShellFinder(arrow, 72);
+        TestShellFinder(arrow, 144);
+        TestShellFinder(arrow with { State = CursorState.Link }, 144);
+        TestShellFinder(arrow, 72, oversized: true);
         using var process = Process.GetCurrentProcess();
         foreach (var style in Enum.GetValues<CursorBaseStyle>())
         foreach (var dpi in new uint[] { 96, 144, 192 })
@@ -93,8 +143,7 @@ internal static class Program
             throw new TimeoutException("No reply from isolated pointer host.");
         }
         WaitFor(() => channel.Pulse() && channel.Window != 0);
-        using var image = new Bitmap(64, 64, PixelFormat.Format32bppPArgb);
-        image.SetPixel(24, 24, Color.Gold);
+        var image = Sample();
         for (var i = 0; i < 50; i++)
         {
             channel.Present(NativeMethods.IdcArrow, image, 24);
@@ -195,11 +244,21 @@ internal static class Program
         memory.Write(40, PointerChannel.Now);
         memory.Write(24, 1);
         Check(channel.Pulse(), "ready heartbeat");
-        using var sample = new Bitmap(64, 64, PixelFormat.Format32bppPArgb);
-        sample.SetPixel(24, 24, Color.Gold);
+        var sample = Sample();
         channel.Present(NativeMethods.IdcArrow, sample, 24);
         Check(memory.ReadInt32(8) == 2 && memory.ReadInt32(12) == 64 && memory.ReadInt32(16) == 24 &&
               memory.ReadInt32(64 + (24 * 64 + 24) * 4) == Color.Gold.ToArgb(), "pixel transport");
+        channel.UpdatePosition();
+        Check(memory.ReadInt32(8) == 2, "position without pixel transfer");
+        foreach (var bad in new[] { BitmapSource.Create(257, 257, 96, 96, System.Windows.Media.PixelFormats.Pbgra32,
+                    null, new int[257 * 257], 257 * 4),
+                BitmapSource.Create(64, 64, 96, 96, System.Windows.Media.PixelFormats.Bgra32,
+                    null, new int[64 * 64], 64 * 4) })
+        {
+            try { channel.Present(0, bad, 24); throw new Exception("invalid frame accepted"); }
+            catch (ArgumentException) { }
+            Check(memory.ReadInt32(8) == 2, "invalid image must not enter mailbox");
+        }
         var epoch = memory.ReadInt32(20);
         Check(!channel.Presented, "no hiding until acknowledgement");
         memory.Write(28, epoch);
@@ -254,17 +313,69 @@ internal static class Program
             animator.Step(arrow with { State = state }, settings, 192, 0, 1f / 120,
                 (_, image, _) =>
                 {
-                    var pixels = new int[image.Width * image.Height];
-                    var data = image.LockBits(new Rectangle(0, 0, image.Width, image.Height),
-                        ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
-                    try { Marshal.Copy(data.Scan0, pixels, 0, pixels.Length); }
-                    finally { image.UnlockBits(data); }
+                    var pixels = new int[image.PixelWidth * image.PixelHeight];
+                    image.CopyPixels(pixels, image.PixelWidth * 4, 0);
                     Check(pixels.Contains(fill) && pixels.Contains(outline), $"rendered {state} {mode}");
                     checkedImages++;
                 });
         }
         Check(checkedImages == 10, "palette changes must invalidate the rendered cursor");
         Console.WriteLine("PASS 10 rendered arrow and link palettes, independent fill and outline");
+    }
+
+    private static void TestSteadyMotion(CursorSnapshot arrow)
+    {
+        var animator = new ShellCursorAnimator();
+        var settings = new CursorSettings { VelocityStretchStrength = 0 };
+        var draws = 0;
+        for (int i = 0; i < 280; i++)
+        {
+            var snap = arrow with { ScreenX = i * 5, IsLeftButtonDown = i is >= 120 and < 130 };
+            animator.Step(snap, settings, 144, i * Stopwatch.Frequency / 144, 1f / 144,
+                (_, _, _) => draws++, viaHelper: true);
+            if (i is > 0 and < 120)
+                Check(draws == 1 && animator.PositionOnly, "motion must still update host position");
+            if (i == 120) Check(draws == 2 && !animator.PositionOnly, "press after cached motion");
+        }
+        Check(draws > 4 && draws < 150 && animator.PositionOnly, "release and cache");
+        animator.Reset();
+        animator.Step(arrow, settings, 144, 0, 1f / 144, (_, _, _) => draws = -1, viaHelper: true);
+        Check(draws == -1 && !animator.PositionOnly, "first image after re-entry");
+        Console.WriteLine("PASS constant motion, position wake, click, release and re-entry");
+    }
+
+    private static void TestOverlayBounds()
+    {
+        var drawing = new System.Windows.Media.DrawingGroup();
+        int poses = 0;
+        foreach (var style in Enum.GetValues<CursorBaseStyle>())
+        foreach (var strength in new[] { .32, 1.5, 5 })
+        foreach (var size in new[] { .5, .74, 1, 1.5, 2.0, 3 })
+        {
+            var settings = new CursorSettings { CursorSize = size, VelocityStretchStrength = strength,
+                BaseStyle = style, StrokeWidth = 4, GlowStrength = 1, LinkStyle = LinkCursorStyle.Hand };
+            var anchor = MorphCursor.App.OverlayWindow.NormalAnchor(settings);
+            if (anchor >= 128) continue; // Existing maximum canvas retained.
+            var surface = new CursorSurface();
+            surface.Configure(settings);
+            foreach (var state in Enum.GetValues<CursorState>())
+            {
+                surface.ResetNativeFrame(state);
+                for (int i = 0; i < 24; i++)
+                {
+                    var v = new System.Numerics.Vector2(i < 12 ? -1200 : 1200, i % 12 < 6 ? -1200 : 1200);
+                    surface.UpdateCursor(new System.Windows.Point(anchor, anchor), state, i < 6,
+                        i is >= 8 and < 12, i is >= 16 and < 19, 1d / 30, v, 0, 0);
+                    if (i % 3 != 2) continue;
+                    using (var dc = drawing.Open()) surface.RenderContent(dc);
+                    var b = drawing.Bounds;
+                    Check(b.Left >= 1 && b.Top >= 1 && b.Right <= 2 * anchor - 1 && b.Bottom <= 2 * anchor - 1,
+                        $"overlay clipping {style} {state} {strength} {size} {anchor} {b}");
+                    poses++;
+                }
+            }
+        }
+        Console.WriteLine($"PASS compact overlay bounds, {poses} poses");
     }
 
     private static void TestShellFinder(CursorSnapshot snapshot, int rate, bool oversized = false)
@@ -290,17 +401,17 @@ internal static class Program
         var jelly = false;
         var active = false;
         var moving = false;
-        void Present(int id, Bitmap image, int hotspot)
+        void Present(int id, BitmapSource image, int hotspot)
         {
             last = i;
-            var size = image.Width;
+            var size = image.PixelWidth;
             Check(id == ShellCursorAnimator.Slot(snapshot), "finder slot");
             Check(size == (finder.Frame.Active ? PointerChannel.MaxSide :
                 ShellCursorAnimator.FrameSize(settings, dpi)), "finder bitmap size");
-            if (rate == 120) channel.Present(id, image, hotspot);
+            if (rate == 144) channel.Present(id, image, hotspot);
             else
             {
-                var cursor = SystemCursorModeService.CreateBitmapCursor(image, hotspot, hotspot);
+                var cursor = SystemCursorModeService.CreateFrameCursor(image, hotspot);
                 try
                 {
                     Check(NativeMethods.GetIconInfo(cursor, out var info), "finder GetIconInfo");
@@ -314,10 +425,7 @@ internal static class Program
                 finally { NativeMethods.DestroyCursor(cursor); }
             }
             var pixels = new int[size * size];
-            var data = image.LockBits(new Rectangle(0, 0, size, size),
-                ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
-            try { Marshal.Copy(data.Scan0, pixels, 0, pixels.Length); }
-            finally { image.UnlockBits(data); }
+            image.CopyPixels(pixels, image.PixelWidth * 4, 0);
             int area = pixels.Count(p => p < 0);
             Check(area > 0, "empty finder");
             for (int x = 0; x < size; x++)
@@ -343,7 +451,7 @@ internal static class Program
             if (i == 164) Check(frame.Active && frame.Scale > 3, "lost finder on renderer change");
             active |= frame.Scale >= 6.9;
             moving = animator.Step(snapshot with { ScreenX = x, ScreenY = 540, IsLeftButtonDown = i == press },
-                settings, dpi, i * Stopwatch.Frequency / 144, 1f / 144, Present, rate, frame);
+                settings, dpi, i * Stopwatch.Frequency / 144, 1f / 144, Present, frame, viaHelper: rate == 144);
         }
         Check(active && jelly && peak > 4 * initial, $"no enlargement {initial} {peak}");
         Check(stars, "no rendered stars");
@@ -357,31 +465,38 @@ internal static class Program
         animator.Reset();
         var frame = 0;
         var hashes = new HashSet<int>();
+        settings = settings with { RefreshRate = 120 };
         var lastFrame = -100;
         var first = 0;
         var latest = 0;
         var pressed = 0;
         var frames = 0;
-        void Present(int id, Bitmap bitmap, int hotspot)
+        void Present(int id, BitmapSource bitmap, int hotspot)
         {
             Check(id == ShellCursorAnimator.Slot(start), "wrong slot");
-            Check(bitmap.Width == ShellCursorAnimator.FrameSize(settings, dpi), "DPI");
-            Check(frame - lastFrame >= 3, "40 Hz cap");
+            Check(bitmap.PixelWidth == ShellCursorAnimator.FrameSize(settings, dpi), "DPI");
+            Check(frame - lastFrame >= 2, "native write spacing");
             lastFrame = frame;
-            var cursor = SystemCursorModeService.CreateBitmapCursor(bitmap, hotspot, hotspot);
+            var cursor = SystemCursorModeService.CreateFrameCursor(bitmap, hotspot);
             try
             {
                 if (frame == 0)
                 {
-                    using var actual = new Bitmap(bitmap.Width, bitmap.Height);
+                    using var actual = new Bitmap(bitmap.PixelWidth, bitmap.PixelHeight);
                     using var graphics = Graphics.FromImage(actual);
-                    graphics.Clear(Color.Black);
+                    graphics.Clear(Color.MidnightBlue);
                     var dc = graphics.GetHdc();
-                    try { Check(DrawIconEx(dc, 0, 0, cursor, bitmap.Width, bitmap.Height, 0, 0, 3), "DrawIconEx"); }
+                    try { Check(DrawIconEx(dc, 0, 0, cursor, bitmap.PixelWidth, bitmap.PixelHeight, 0, 0, 3), "DrawIconEx"); }
                     finally { graphics.ReleaseHdc(dc); }
-                    Check(actual.GetPixel(0, 0).ToArgb() == Color.Black.ToArgb(), "native transparency");
-                    Check(Enumerable.Range(0, bitmap.Width).Any(x =>
-                        Enumerable.Range(0, bitmap.Height).Any(y => actual.GetPixel(x, y).G > 80)), "native image");
+                    Check(actual.GetPixel(0, 0).ToArgb() == Color.MidnightBlue.ToArgb(), "native transparency");
+                    var source = new int[bitmap.PixelWidth * bitmap.PixelHeight];
+                    bitmap.CopyPixels(source, bitmap.PixelWidth * 4, 0);
+                    int index = Array.FindIndex(source, p => (uint)p >> 24 >= 250);
+                    Check(index >= 0, "opaque pixel");
+                    var sample = actual.GetPixel(index % bitmap.PixelWidth, index / bitmap.PixelWidth);
+                    var channel = Color.FromArgb(source[index]);
+                    Check(Math.Abs(sample.G - channel.G - Color.MidnightBlue.G * (255 - channel.A) / 255) <= 2,
+                        $"top-down native image and premultiplied alpha {settings.BaseStyle} {dpi} {index} src {channel} actual {sample}");
                 }
                 Check(NativeMethods.GetIconInfo(cursor, out var info), "GetIconInfo");
                 try
@@ -400,16 +515,13 @@ internal static class Program
                 Check(NativeMethods.DestroyCursor(cursor), "destroy HCURSOR");
             }
 
-            var pixels = new int[bitmap.Width * bitmap.Height];
-            var data = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height),
-                ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
-            try { Marshal.Copy(data.Scan0, pixels, 0, pixels.Length); }
-            finally { bitmap.UnlockBits(data); }
+            var pixels = new int[bitmap.PixelWidth * bitmap.PixelHeight];
+            bitmap.CopyPixels(pixels, bitmap.PixelWidth * 4, 0);
             Check(pixels.Any(p => p < 0), "empty cursor");
-            for (var edge = 0; edge < bitmap.Width; edge++)
+            for (var edge = 0; edge < bitmap.PixelWidth; edge++)
             {
                 Check(pixels[edge] == 0 && pixels[^(edge + 1)] == 0 &&
-                    pixels[edge * bitmap.Width] == 0 && pixels[(edge + 1) * bitmap.Width - 1] == 0, "clipping");
+                    pixels[edge * bitmap.PixelWidth] == 0 && pixels[(edge + 1) * bitmap.PixelWidth - 1] == 0, "clipping");
             }
             var hash = new HashCode();
             hash.AddBytes(MemoryMarshal.AsBytes(pixels.AsSpan()));

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using MorphCursor.Core;
 using Brush = System.Windows.Media.Brush;
 using Brushes = System.Windows.Media.Brushes;
@@ -67,6 +68,49 @@ internal sealed class CursorSurface : FrameworkElement
     private static readonly Pen StarHalo = Freeze(new Pen(new SolidColorBrush(Color.FromArgb(180,255,253,221)), .36)
         { LineJoin = PenLineJoin.Round });
 
+    // The off-screen software renderer repeatedly tessellates each star's
+    // halo and gradient. Rasterize the three tiny styles once at 2x resolution.
+    // Desktop drawing remains vector-based at the monitor's own resolution.
+    private static class StarSprites
+    {
+        // Pushing opacity groups creates a full intermediate layer per star.
+        // An image brush blends directly into the destination instead.
+        internal static readonly ImageBrush[,] Brushes = CreateBrushes();
+
+        private static ImageBrush[,] CreateBrushes()
+        {
+            var brushes = new ImageBrush[3, 32];
+            for (int i = 0; i < 3; i++)
+            {
+                var sprite = Create(i);
+                for (int j = 0; j < 32; j++)
+                    brushes[i, j] = Freeze(new ImageBrush(sprite) { Opacity = j / 31d });
+            }
+            return brushes;
+        }
+
+        private static BitmapSource Create(int style)
+        {
+            var visual = new DrawingVisual();
+            using (var dc = visual.RenderOpen())
+            {
+                dc.PushTransform(new MatrixTransform(24, 0, 0, 24, 30, 30));
+                DrawStar(dc, style);
+                dc.Pop();
+            }
+            var image = new RenderTargetBitmap(60, 60, 96, 96, PixelFormats.Pbgra32);
+            image.Render(visual);
+            return Freeze(image);
+        }
+    }
+
+    private static void DrawStar(DrawingContext dc, int style)
+    {
+        var shape = style == 0 ? StarShape : GlintShape;
+        dc.DrawGeometry(null, StarHalo, shape);
+        dc.DrawGeometry(style == 1 ? StarCream : StarGold, StarEdge, shape);
+    }
+
     internal void DrawStars(DrawingContext dc, double before = double.PositiveInfinity,
         double after = double.PositiveInfinity)
     {
@@ -80,12 +124,18 @@ internal sealed class CursorSurface : FrameworkElement
             var margin = star.Radius * 1.5 + 2;
             double Fit(double x) => Math.Clamp(x, Math.Min(0, margin - before), Math.Max(0, after - margin));
             transform.Translate(_position.X + Fit(star.Offset.X), _position.Y + Fit(star.Offset.Y));
-            dc.PushOpacity(star.Opacity);
             dc.PushTransform(new MatrixTransform(transform));
-            var shape = star.Style == 0 ? StarShape : GlintShape;
-            dc.DrawGeometry(null, StarHalo, shape);
-            dc.DrawGeometry(star.Style == 1 ? StarCream : StarGold, StarEdge, shape);
-            dc.Pop();
+            if (double.IsFinite(before))
+            {
+                var alpha = Math.Clamp((int)Math.Round(star.Opacity * 31), 0, 31);
+                dc.DrawRectangle(StarSprites.Brushes[star.Style, alpha], null, new Rect(-1.25, -1.25, 2.5, 2.5));
+            }
+            else
+            {
+                dc.PushOpacity(star.Opacity);
+                DrawStar(dc, star.Style);
+                dc.Pop();
+            }
             dc.Pop();
         }
     }
@@ -104,6 +154,10 @@ internal sealed class CursorSurface : FrameworkElement
     }
 
     private bool _isVisible;
+    private ScaleTransform? _normalScale;
+    private bool _simpleFrame;
+    private Vector2 _lastDrawnInertia;
+    internal bool FrameChanged { get; private set; }
     private double _framesPerSecond;
     private double _updateMilliseconds;
 
@@ -158,6 +212,7 @@ internal sealed class CursorSurface : FrameworkElement
         else if (_settings.BaseStyle != settings.BaseStyle ||
                  (_state == CursorState.Link && _settings.LinkStyle != settings.LinkStyle))
             _click.OnShapeChanged();
+        _simpleFrame = false;
         _settings = settings.Normalize();
         if (_settings.LeftButtonAnimation == ButtonAnimation.None)
             _forbiddenShakeRemaining = 0;
@@ -177,6 +232,7 @@ internal sealed class CursorSurface : FrameworkElement
             return;
         }
 
+        _simpleFrame = false;
         _isVisible = visible;
         if (!visible)
         {
@@ -234,6 +290,7 @@ internal sealed class CursorSurface : FrameworkElement
         double updateMilliseconds)
     {
         var delta = Math.Clamp(deltaSeconds, 0, 0.05);
+        var samePose = _simpleFrame && _position == position && state == _state;
         _position = position;
         if (_finder.Active)
             _stars.Step(_finder, deltaSeconds, _settings.CursorSize,
@@ -290,6 +347,19 @@ internal sealed class CursorSurface : FrameworkElement
             _forbiddenShakeRemaining = Math.Max(0, _forbiddenShakeRemaining - delta);
         }
 
+        // Windows moves the window (or HCURSOR) separately. Once a steady
+        // glide produces the same shape, keep its pixels. Compare against the
+        // last drawn pose, not the previous sample, so tiny changes accumulate.
+        _simpleFrame = state is CursorState.Arrow or CursorState.Link &&
+            !_settings.ShowDiagnostics && !_finder.Active && _transitionProgress >= 1 &&
+            !leftPressed && !rightPressed && !middlePressed && !_click.IsAnimating &&
+            _forbiddenShakeRemaining <= 0;
+        var pose = _settings.VelocityStretchStrength <= 0.001 ? Vector2.Zero : _inertiaAmount;
+        var changed = Vector2.DistanceSquared(_lastDrawnInertia, pose) > 0.00000025f ||
+            (_lastDrawnInertia.LengthSquared() < 0.000001f) != (pose.LengthSquared() < 0.000001f);
+        FrameChanged = !samePose || !_simpleFrame || changed;
+        if (!FrameChanged) return;
+        _lastDrawnInertia = pose;
         InvalidateVisual();
     }
 
@@ -421,11 +491,19 @@ internal sealed class CursorSurface : FrameworkElement
         double scale,
         double foldAmount = 0)
     {
-        context.PushTransform(new ScaleTransform(
-            _settings.CursorSize * scale,
-            _settings.CursorSize * scale,
-            _position.X,
-            _position.Y));
+        if (scale == 1)
+        {
+            if (_normalScale == null || _normalScale.ScaleX != _settings.CursorSize ||
+                _normalScale.CenterX != _position.X || _normalScale.CenterY != _position.Y)
+                _normalScale = Freeze(new ScaleTransform(_settings.CursorSize, _settings.CursorSize,
+                    _position.X, _position.Y));
+            context.PushTransform(_normalScale);
+        }
+        else
+        {
+            context.PushTransform(new ScaleTransform(_settings.CursorSize * scale, _settings.CursorSize * scale,
+                _position.X, _position.Y));
+        }
         _stateFoldAmount = foldAmount;
         DrawState(context, state);
         _stateFoldAmount = 0;

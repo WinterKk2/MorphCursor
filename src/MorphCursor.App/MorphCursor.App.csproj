@@ -13,11 +13,11 @@
     <RootNamespace>MorphCursor.App</RootNamespace>
     <DefineConstants Condition="'$(MorphCursorPreview)' == 'true'">$(DefineConstants);MORPHCURSOR_PREVIEW</DefineConstants>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <Version>7.3.4</Version>
+    <Version>7.3.5</Version>
     <ReleaseNotesFile>../../docs/RELEASE-$(Version).md</ReleaseNotesFile>
     <AssemblyVersion>$(Version).0</AssemblyVersion>
     <FileVersion>$(Version).0</FileVersion>
-    <Version Condition="'$(MorphCursorPreview)' == 'true'">$(Version)-preview.6</Version>
+    <Version Condition="'$(MorphCursorPreview)' == 'true'">$(Version)-preview.1</Version>
     <InformationalVersion>$(Version)</InformationalVersion>
   </PropertyGroup>
 

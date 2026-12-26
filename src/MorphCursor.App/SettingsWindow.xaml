@@ -609,6 +609,14 @@
                             </Border>
                         </Grid>
 
+                        <CheckBox x:Name="LowPowerModeBox" Margin="0,6,0,12"
+                                  Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged">
+                            <StackPanel>
+                                <TextBlock Text="轻量模式" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="LowPowerHint" Style="{StaticResource Small}" TextWrapping="Wrap"
+                                           Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </CheckBox>
                         <Grid Height="54">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="118"/>
@@ -813,6 +821,7 @@
                         <CheckBox x:Name="PauseInFullscreenBox" Content="全屏游戏与视频时自动避让" ToolTip="暂停动画，使用当前主题的静态指针。退出程序可还原原来的 Windows 指针。" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
                         <CheckBox x:Name="ClickAnchorSnapBox" Content="点击瞬间热点吸附防偏" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
                         <CheckBox x:Name="AutoStartBox" Content="登录 Windows 后自动启动" Checked="AutoStartBox_OnChanged" Unchecked="AutoStartBox_OnChanged"/>
+                        <CheckBox x:Name="TrayIconBox" Content="显示托盘图标" ToolTip="关闭后 MorphCursor 仍会在后台运行。再次启动程序可以重新打开设置。" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
                         <CheckBox x:Name="DiagnosticsBox" Content="显示性能信息" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
                         <Border Height="1" Margin="0,14,0,18" Background="{StaticResource Edge}"/>
                         <TextBlock Text="配置文件" Style="{StaticResource Heading}"/>

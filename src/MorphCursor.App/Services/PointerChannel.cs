@@ -1,5 +1,5 @@
-using System.Drawing;
-using System.Drawing.Imaging;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -16,7 +16,7 @@ internal sealed class PointerChannel : IDisposable
     private readonly MemoryMappedFile _file;
     private readonly MemoryMappedViewAccessor _view;
     private readonly EventWaitHandle _wake;
-    private readonly byte[] _pixels = new byte[4 * MaxSide * MaxSide];
+    internal Action<int, BitmapSource, int> Submit { get; }
     private int _epoch, _sequence;
     private long _requestedAt;
     internal bool Active { get; private set; }
@@ -32,6 +32,7 @@ internal sealed class PointerChannel : IDisposable
 
     internal PointerChannel()
     {
+        Submit = Present;
         _file = MemoryMappedFile.CreateNew(Name, Capacity, MemoryMappedFileAccess.ReadWrite);
         _view = _file.CreateViewAccessor(0, Capacity);
         _wake = new EventWaitHandle(false, EventResetMode.AutoReset, Name + ".Wake");
@@ -47,47 +48,68 @@ internal sealed class PointerChannel : IDisposable
         return Ready && now - _view.ReadInt64(40) is >= -100 and <= 500;
     }
 
-    internal void Present(int slot, Bitmap image, int hotspot)
+    internal void Present(int slot, BitmapSource image, int hotspot)
     {
-        int side = image.Width;
-        if (side is < 1 or > MaxSide || image.Height != side || hotspot < 0 || hotspot >= side)
+        int side = image.PixelWidth;
+        if (side is < 1 or > MaxSide || image.PixelHeight != side ||
+            image.Format != PixelFormats.Pbgra32 || hotspot < 0 || hotspot >= side)
             throw new ArgumentException("Invalid pointer image.");
-        var bytes = side * side * 4;
-        var data = image.LockBits(new Rectangle(0, 0, side, side),
-            ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
-        try
-        {
-            if (data.Stride != side * 4) throw new ArgumentException("Unexpected native stride.");
-            Marshal.Copy(data.Scan0, _pixels, 0, bytes);
-        }
-        finally { image.UnlockBits(data); }
         if (!Active)
         {
             _epoch = _epoch == int.MaxValue ? 1 : _epoch + 1;
             _requestedAt = Now;
             Active = true;
         }
-        Publish(side, hotspot);
+        Publish(image, hotspot);
     }
 
-    private void Publish(int side, int hotspot)
+    // The host reads the cursor position on wake, even when the shape
+    // has not changed and there is no new image to copy.
+    internal void UpdatePosition() => _wake.Set();
+
+    private unsafe void Publish(BitmapSource? image, int hotspot)
     {
         _view.Write(8, ++_sequence);
         Thread.MemoryBarrier();
-        _view.Write(12, side);
-        _view.Write(16, hotspot);
-        _view.Write(20, _epoch);
-        if (side > 0) _view.WriteArray(64, _pixels, 0, side * side * 4);
-        Thread.MemoryBarrier();
-        _view.Write(8, ++_sequence);
-        _wake.Set();
+        try
+        {
+            int side = image?.PixelWidth ?? 0;
+            _view.Write(12, side);
+            _view.Write(16, hotspot);
+            _view.Write(20, _epoch);
+            if (image == null) return;
+
+            // Capacity is fixed. Present validates dimensions and format before
+            // taking the write lock. The host accepts only a stable even sequence.
+            var handle = _view.SafeMemoryMappedViewHandle;
+            byte* buffer = null;
+            handle.AcquirePointer(ref buffer);
+            try
+            {
+                image.CopyPixels(System.Windows.Int32Rect.Empty,
+                    (nint)(buffer + _view.PointerOffset + 64), side * side * 4, side * 4);
+            }
+            finally { handle.ReleasePointer(); }
+        }
+        catch
+        {
+            Active = false;
+            _view.Write(12, 0);
+            throw;
+        }
+        finally
+        {
+            Thread.MemoryBarrier();
+            _view.Write(8, ++_sequence);
+            _wake.Set();
+        }
     }
 
     internal void Hide()
     {
         if (!Active) return;
         Active = false;
-        Publish(0, 0);
+        Publish(null, 0);
     }
 
     internal void Disconnect()

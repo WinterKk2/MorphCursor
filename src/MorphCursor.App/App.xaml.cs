@@ -25,6 +25,8 @@ public partial class App : System.Windows.Application
     private StartupRegistrationService? _startupRegistration;
     private System.Windows.Threading.DispatcherTimer? _saveTimer;
     private System.Windows.Threading.DispatcherTimer? _secureSchemeSyncTimer;
+    private System.Windows.Threading.DispatcherTimer? _shellModeDebounceTimer;
+    private bool _shellModeUpdatePending;
     private CursorSettings? _pendingSave;
     private System.Windows.Threading.DispatcherTimer? _diagnosticTimer;
     private string? _metricsOutputPath;
@@ -258,6 +260,7 @@ public partial class App : System.Windows.Application
             initialFullscreenPause: _settings.PauseInFullscreen,
             setDiagnostics: SetDiagnostics,
             initialDiagnostics: _settings.ShowDiagnostics,
+            initialShowTrayIcon: _settings.ShowTrayIcon,
             exitApplication: ExitApplication);
     }
 
@@ -268,6 +271,7 @@ public partial class App : System.Windows.Application
         _updateTimer?.Stop();
         _updateCancellation?.Cancel();
         _secureSchemeSyncTimer?.Stop();
+        _shellModeDebounceTimer?.Stop();
         FlushSettingsSave();
         WriteMetricsIfRequested();
         _desktopSwitchMonitor?.Dispose();
@@ -457,6 +461,31 @@ public partial class App : System.Windows.Application
         _pointerOverProtectedShell = isProtectedShell;
         _pointerOverElevatedWindow = isElevatedWindow;
         _protectedShellDpi = dpi;
+        QueueNativeCursorModeUpdate();
+    }
+
+    // Popup child windows can report a short-lived desktop hit while a shell
+    // menu is being composed. Coalesce those transitions so SetSystemCursor
+    // does not reload the whole scheme for every boundary crossing.
+    private void QueueNativeCursorModeUpdate()
+    {
+        _shellModeUpdatePending = true;
+        _shellModeDebounceTimer ??= new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(70)
+        };
+        _shellModeDebounceTimer.Stop();
+        _shellModeDebounceTimer.Tick -= ShellModeDebounceTimer_OnTick;
+        _shellModeDebounceTimer.Tick += ShellModeDebounceTimer_OnTick;
+        _shellModeDebounceTimer.Start();
+    }
+
+    private void ShellModeDebounceTimer_OnTick(object? sender, EventArgs e)
+    {
+        _shellModeDebounceTimer?.Stop();
+        if (!_shellModeUpdatePending)
+            return;
+        _shellModeUpdatePending = false;
         UpdateNativeCursorMode();
     }
 

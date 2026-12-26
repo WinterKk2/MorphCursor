@@ -1,13 +1,10 @@
 using System.Diagnostics;
-using System.Drawing.Imaging;
 using System.Numerics;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MorphCursor.App.Interop;
 using MorphCursor.App.Services;
 using MorphCursor.Core;
-using PixelFormat = System.Drawing.Imaging.PixelFormat;
-using Bitmap = System.Drawing.Bitmap;
 using Point = System.Windows.Point;
 
 namespace MorphCursor.App.Rendering;
@@ -24,8 +21,11 @@ internal sealed class ShellCursorAnimator
     private readonly DrawingGroup _shape = new();
     private bool _finding;
     private RenderTargetBitmap? _target;
+    private ScaleTransform? _normalScale;
     private CursorSettings? _settings;
-    private long _lastFrame;
+    private readonly ShellFrameBudget _budget = new();
+    private Vector2 _lastPosition;
+    internal bool PositionOnly { get; private set; }
     private bool _pending;
     internal int ActiveId { get; private set; }
 
@@ -39,7 +39,7 @@ internal sealed class ShellCursorAnimator
     {
         ActiveId = 0;
         _finding = false;
-        _lastFrame = 0;
+        _budget.Reset();
         _pending = false;
     }
 
@@ -47,15 +47,17 @@ internal sealed class ShellCursorAnimator
     {
         CursorState.Arrow => NativeMethods.IdcArrow,
         CursorState.Link => NativeMethods.IdcHand,
+        CursorState.AppStarting => NativeMethods.IdcAppStarting,
         _ => 0
     };
 
     // Keep normal rendering independent of native writes. Reuse the buffer
     // and stop issuing frames once the animation (including release) settles.
     internal bool Step(CursorSnapshot snapshot, CursorSettings settings, uint dpi,
-        long now, float delta, Action<int, Bitmap, int> present, int frameRate = 40,
-        FinderFrame finder = default)
+        long now, float delta, Action<int, BitmapSource, int> present,
+        FinderFrame finder = default, bool viaHelper = false)
     {
+        PositionOnly = false;
         var id = Slot(snapshot);
         if (id == 0) return false;
         var position = new Vector2((float)snapshot.ScreenX, (float)snapshot.ScreenY);
@@ -67,13 +69,15 @@ internal sealed class ShellCursorAnimator
                 _surface.Configure(settings with { ShowDiagnostics = false });
                 _settings = settings;
             }
+            _budget.Reset();
             _surface.ResetNativeFrame(snapshot.State);
             _motion.Reset(position);
             ActiveId = id;
             _pending = true;
         }
 
-        var wasMoving = _surface.IsAnimating || !_motion.IsSettled(position);
+        PositionOnly = viaHelper && _lastPosition != position;
+        _lastPosition = position;
         if (_finding && !finder.Active)
         {
             _motion.Reset(position);
@@ -93,9 +97,11 @@ internal sealed class ShellCursorAnimator
         _surface.UpdateCursor(new Point(anchor, anchor), snapshot.State, snapshot.IsLeftButtonDown,
             snapshot.IsRightButtonDown, snapshot.IsMiddleButtonDown, delta, _motion.Velocity, 0, 0);
         var moving = _surface.IsAnimating || !_motion.IsSettled(position);
-        _pending |= wasMoving || moving;
-        if (!_pending || (!first && now - _lastFrame < Stopwatch.Frequency / Math.Clamp(frameRate, 1, 120)))
+        _pending |= _surface.FrameChanged;
+        if (!_pending || !_budget.Due(now, settings, viaHelper))
             return moving || _pending;
+
+        var start = Stopwatch.GetTimestamp();
 
         // Only the image changes. Windows continues to position it and to
         // process clicks, independently of the image update limit.
@@ -109,26 +115,21 @@ internal sealed class ShellCursorAnimator
                 hotspot = DrawFinder(dc, size, scale);
             else
             {
-                dc.PushTransform(new ScaleTransform(scale, scale));
+                if (_normalScale == null || _normalScale.ScaleX != scale)
+                {
+                    _normalScale = new ScaleTransform(scale, scale);
+                    _normalScale.Freeze();
+                }
+                dc.PushTransform(_normalScale);
                 _surface.RenderContent(dc);
                 dc.Pop();
             }
         }
         _target.Render(_visual);
-        using var bitmap = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
-        var data = bitmap.LockBits(new System.Drawing.Rectangle(0, 0, size, size),
-            ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
-        try
-        {
-            _target.CopyPixels(System.Windows.Int32Rect.Empty, data.Scan0, data.Stride * size, data.Stride);
-        }
-        finally
-        {
-            bitmap.UnlockBits(data);
-        }
-        present(id, bitmap, hotspot);
+        present(id, _target, hotspot);
+        _budget.Record(Stopwatch.GetTimestamp() - start);
+        PositionOnly = false;
         _pending = false;
-        _lastFrame = now;
         return moving;
     }
 

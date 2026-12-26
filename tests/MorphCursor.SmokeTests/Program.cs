@@ -7,6 +7,9 @@ if (OperatingSystem.IsWindows() && GuardTest.TryRunChild(args))
 var tests = new (string Name, Action Run)[]
 {
     ("Settings are clamped", SettingsAreClamped),
+    ("Clock deadlines respect rates, long stalls and resets", TimerDeadlines),
+    ("UIAccess and native cursor pacing, throttling and recovery", ShellPacing),
+    ("Low power mode persists across profiles without changing requested Hz", LowPowerRates),
     ("Finder detects rapid shakes across refresh rates and scale factors", FinderTests.Recognition),
     ("Finder ignores circles and quick corrections but recognizes diagonal shakes", FinderTests.Circle),
     ("Finder amplitude, stretch and spring return respond to input speed", FinderTests.Momentum),
@@ -929,6 +932,69 @@ static void SystemCursorSizeFollowsDpi()
         "large cursor at 200 percent");
 }
 
+static void TimerDeadlines()
+{
+    var pacer = new FramePacer();
+    foreach (var hz in new[] { 30, 60, 90, 120, 144, 165, 240 })
+    {
+        int frames = 0, wakes = 0;
+        for (int ms = 0; ms < 10000; ms += pacer.NextDelayMilliseconds(1000))
+        {
+            if (pacer.ShouldRender(ms, 1000, hz)) frames++;
+            wakes++;
+        }
+        Assert(Math.Abs(frames - 10 * hz) <= 1 && wakes <= 12 * hz, $"pacing {hz}: {frames}/{wakes}");
+        Assert(pacer.ShouldRender(13000, 1000, hz) && !pacer.ShouldRender(13001, 1000, hz), "stall");
+        pacer.Reset();
+        Assert(pacer.ShouldRender(13001, 1000, hz), "wake");
+    }
+}
+
+static void ShellPacing()
+{
+    const int hz = 144;
+    long frequency = System.Diagnostics.Stopwatch.Frequency;
+    var budget = new ShellFrameBudget();
+    foreach (var (rate, expected) in new[] { (60,60), (120,60), (144,72), (165,83), (240,80) })
+    foreach (var helper in new[] { true, false })
+    {
+        var settings = new CursorSettings { RefreshRate = rate };
+        budget.Reset();
+        int drawn = Enumerable.Range(0, rate).Count(i => budget.Due(i * frequency / rate, settings, helper));
+        Assert(drawn == (helper ? rate : expected), $"menu pacing {rate}/{helper}: {drawn}");
+    }
+    budget.Reset();
+    var profile = new CursorSettings { RefreshRate = hz };
+    bool Due(int frame) => budget.Due(frame * frequency / hz, profile, true);
+    for (int i = 0; i < 6; i++)
+    {
+        Assert(Due(i), "single expensive frame must not trigger throttle");
+        budget.Record(frequency / 250);
+    }
+    for (int i = 6; i < 30; i++)
+    {
+        bool due = Due(i);
+        Assert(due == (i % 2 == 1), $"sustained work throttle {i}");
+        if (due) budget.Record(frequency / 5000);
+    }
+    Assert(Due(30) && Due(31), "recovery");
+}
+
+static void LowPowerRates()
+{
+    var saved = new CursorSettings { RefreshRate = 165, LowPowerMode = true };
+    var low = PresetProfiles.ApplyGlobalSettings(new CursorSettings { RefreshRate = 144 }, saved);
+    Assert(low.EffectiveRefreshRate == 60 && low.RefreshRate == 144, "per-profile requested rate");
+    Assert((low with { RefreshRate = 45 }).EffectiveRefreshRate == 45, "respect lower cap");
+    Assert((low with { LowPowerMode = false }).EffectiveRefreshRate == 144, "restore requested rate");
+    var json = System.Text.Json.JsonSerializer.Serialize(saved);
+    Assert(!json.Contains("EffectiveRefreshRate") &&
+        System.Text.Json.JsonSerializer.Deserialize<CursorSettings>(json) == saved, "serialize requested rate only");
+    var budget = new ShellFrameBudget();
+    var draws = Enumerable.Range(0, 60).Count(i => budget.Due(i * System.Diagnostics.Stopwatch.Frequency / 60, low, false));
+    Assert(draws == 30, $"low-power native frames {draws}");
+}
+
 static void FramePacerSustains144Hz()
 {
     const long frequency = 1_000_000;
@@ -1448,12 +1514,14 @@ static void PresetResetPreservesNewGlobalFlags()
     var global = PresetCatalog.Create(CursorPreset.VibeMinimal) with
     {
         PauseInFullscreen = false,
-        ClickAnchorSnap = false
+        ClickAnchorSnap = false,
+        ShowTrayIcon = false
     };
     var profiles = new PresetProfiles(global);
     var reset = profiles.Reset(CursorPreset.SoftDot, global);
     Assert(!reset.PauseInFullscreen, "reset preserves PauseInFullscreen");
     Assert(!reset.ClickAnchorSnap, "reset preserves ClickAnchorSnap");
+    Assert(!reset.ShowTrayIcon, "reset preserves ShowTrayIcon");
 }
 
 static void AnchoredDragPreservesGeometryAcrossAllDiagonals()

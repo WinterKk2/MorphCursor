@@ -8,6 +8,11 @@ public sealed record CursorSettings
 
     public int RefreshRate { get; init; } = 144;
 
+    public bool LowPowerMode { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int EffectiveRefreshRate => Math.Clamp(RefreshRate, 30, LowPowerMode ? 60 : 240);
+
     public double FollowFrequency { get; init; } = FollowProfile.Balanced.Frequency;
 
     public double DampingRatio { get; init; } = FollowProfile.Balanced.Damping;
@@ -51,6 +56,8 @@ public sealed record CursorSettings
     public int FinderElasticity { get; init; } = 2;
 
     public bool AutoStart { get; init; }
+
+    public bool ShowTrayIcon { get; init; } = true;
 
     public int AnimationRevision { get; init; } = 3;
 

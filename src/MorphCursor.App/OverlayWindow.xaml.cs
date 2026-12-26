@@ -17,7 +17,6 @@ public partial class OverlayWindow : Window
     private const int EmergencyHotkeyId = 0x4D43;
     private const double OverlaySize = 256;
     private const double CursorAnchor = OverlaySize / 2;
-    private const int ActiveTimerPeriodMs = 2;
     private const int IdleTimerPeriodMs = 16;
 
     private CursorSettings _settings;
@@ -36,6 +35,9 @@ public partial class OverlayWindow : Window
     private long _renderLoopStartTicks;
     private long _lastRenderTicks;
     private long _lastTopmostTicks;
+    private nint _dpiMonitor;
+    private long _dpiExpires;
+    private (double X, double Y) _monitorScale;
     private long _lastProtectedShellCheckTicks;
     private long _lastFullscreenCheckTicks;
     private long _settledSinceTicks;
@@ -55,13 +57,14 @@ public partial class OverlayWindow : Window
     private uint _protectedShellDpi = 96;
     private bool _highResolutionTimerActive;
     private int _renderCallbackPending;
-    private bool _isClosing;
+    private volatile bool _isClosing;
+    private readonly Action _renderAction;
     private volatile bool _isPaused;
     private volatile bool _isIdle;
     private volatile bool _wakeJustTriggered;
 
     private CursorSnapshot _lastSnapshot;
-    private bool _hasLastSnapshot;
+    private volatile bool _hasLastSnapshot;
     private bool _previousLeftDown;
     private bool _previousRightDown;
     private bool _previousMiddleDown;
@@ -85,6 +88,7 @@ public partial class OverlayWindow : Window
     public OverlayWindow(CursorSettings settings)
     {
         _settings = settings;
+        _renderAction = RunQueuedFrame;
         InitializeComponent();
 
         Left = SystemParameters.VirtualScreenLeft;
@@ -144,9 +148,8 @@ public partial class OverlayWindow : Window
             _resetFollowOnResume = true;
             _isIdle = true;
             _settledSinceTicks = 0;
-            _renderTimer?.Change(
-                System.Threading.Timeout.Infinite,
-                System.Threading.Timeout.Infinite);
+            lock (_framePacer)
+                _renderTimer?.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
             SetHighResolutionTimer(false);
             StopFinder();
             Surface.SetVisible(false);
@@ -159,7 +162,7 @@ public partial class OverlayWindow : Window
         _isIdle = false;
         _wakeJustTriggered = true;
         SetHighResolutionTimer(true);
-        _renderTimer?.Change(0, ActiveTimerPeriodMs);
+        StartActiveTimer();
     }
 
     internal RendererMetrics GetMetrics()
@@ -182,7 +185,7 @@ public partial class OverlayWindow : Window
             elapsedSeconds,
             _renderedFrames / elapsedSeconds,
             averageUpdateMilliseconds,
-            _settings.RefreshRate);
+            _settings.EffectiveRefreshRate);
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -217,25 +220,26 @@ public partial class OverlayWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        if (_renderTimer != null || _isClosing) return;
         _renderLoopStartTicks = _clock.ElapsedTicks;
         if (!_isPaused)
         {
             SetHighResolutionTimer(true);
         }
 
-        _renderTimer = new System.Threading.Timer(
-            QueueRenderFrame,
-            null,
-            dueTime: _isPaused ? System.Threading.Timeout.Infinite : 0,
-            period: ActiveTimerPeriodMs);
+        _renderTimer = new System.Threading.Timer(QueueRenderFrame);
+        if (!_isPaused) StartActiveTimer();
     }
 
     private void OnClosed(object? sender, EventArgs e)
     {
         _isClosing = true;
         StopFinder();
-        _renderTimer?.Dispose();
-        _renderTimer = null;
+        lock (_framePacer)
+        {
+            _renderTimer?.Dispose();
+            _renderTimer = null;
+        }
         SetHighResolutionTimer(false);
         if (IsEmergencyHotkeyRegistered &&
             _windowHandle != nint.Zero)
@@ -277,20 +281,25 @@ public partial class OverlayWindow : Window
 
     private void WakeFromIdle()
     {
-        if (_isPaused || !_isIdle)
-        {
-            return;
-        }
-
-        _isIdle = false;
-        _wakeJustTriggered = true;
-        _settledSinceTicks = 0;
-        SetHighResolutionTimer(true);
         lock (_framePacer)
         {
-            _framePacer.Reset();
+            if (_isPaused || _isClosing || !_isIdle) return;
+            _isIdle = false;
+            _wakeJustTriggered = true;
+            _settledSinceTicks = 0;
+            SetHighResolutionTimer(true);
+            StartActiveTimer();
         }
-        _renderTimer?.Change(0, ActiveTimerPeriodMs);
+    }
+
+    private void StartActiveTimer()
+    {
+        lock (_framePacer)
+        {
+            if (_isPaused || _isIdle || _isClosing) return;
+            _framePacer.Reset();
+            _renderTimer?.Change(0, System.Threading.Timeout.Infinite);
+        }
     }
 
     // The task switcher can cover the screen without changing the window
@@ -327,23 +336,26 @@ public partial class OverlayWindow : Window
                 if (inputChanged)
                 {
                     WakeFromIdle();
+                    return; // StartActiveTimer queues an immediate first frame.
                 }
+            }
+            else if (!_hasLastSnapshot)
+            {
+                // No access to the input desktop. Keep probing at idle rate
+                // without dispatching repeated hides until the cursor returns.
+                return;
             }
         }
         else
         {
-            var schedulingRefreshRate = Math.Min(
-                240,
-                _settings.RefreshRate + 2);
             lock (_framePacer)
             {
-                if (!_framePacer.ShouldRender(
-                        now,
-                        Stopwatch.Frequency,
-                        schedulingRefreshRate))
-                {
-                    return;
-                }
+                if (_isIdle || _isPaused || _isClosing) return;
+                var due = _framePacer.ShouldRender(_clock.ElapsedTicks, Stopwatch.Frequency,
+                    _settings.EffectiveRefreshRate);
+                _renderTimer?.Change(_framePacer.NextDelayMilliseconds(Stopwatch.Frequency),
+                    System.Threading.Timeout.Infinite);
+                if (!due) return;
             }
         }
 
@@ -359,24 +371,18 @@ public partial class OverlayWindow : Window
         {
             Dispatcher.BeginInvoke(
                 System.Windows.Threading.DispatcherPriority.Send,
-                new Action(() =>
-                {
-                    try
-                    {
-                        RenderFrame();
-                    }
-                    finally
-                    {
-                        Interlocked.Exchange(
-                            ref _renderCallbackPending,
-                            0);
-                    }
-                }));
+                _renderAction);
         }
         catch (InvalidOperationException)
         {
             Interlocked.Exchange(ref _renderCallbackPending, 0);
         }
+    }
+
+    private void RunQueuedFrame()
+    {
+        try { RenderFrame(); }
+        finally { Interlocked.Exchange(ref _renderCallbackPending, 0); }
     }
 
     private void RenderFrame()
@@ -387,12 +393,12 @@ public partial class OverlayWindow : Window
         }
 
         var now = _clock.ElapsedTicks;
-        var elapsed = _lastRenderTicks == 0 ? 1d / _settings.RefreshRate
+        var elapsed = _lastRenderTicks == 0 ? 1d / _settings.EffectiveRefreshRate
             : (now - _lastRenderTicks) / (double)Stopwatch.Frequency;
         float deltaSeconds;
         if (_lastRenderTicks == 0 || _wakeJustTriggered)
         {
-            deltaSeconds = 1f / _settings.RefreshRate;
+            deltaSeconds = 1f / _settings.EffectiveRefreshRate;
             _wakeJustTriggered = false;
         }
         else
@@ -415,6 +421,7 @@ public partial class OverlayWindow : Window
             _resetFollowOnResume = true;
             _hasLastSnapshot = false;
             RecordUpdateTime(frameStart);
+            TryTransitionToIdle(now, inputChanged: false, canSleep: true);
             return;
         }
 
@@ -560,7 +567,7 @@ public partial class OverlayWindow : Window
         // Allow room for large user themes only while the finder is active.
         var anchor = finding.Active
             ? Math.Max(_settings.FinderStars ? 160 : CursorAnchor, 32 * Math.Ceiling(_settings.CursorSize * _settings.FinderZoom * 1.70))
-            : CursorAnchor;
+            : NormalAnchor(_settings);
         MoveOverlay(finding.Active ? target : smoothed, anchor, dpiScaleX, dpiScaleY);
         Surface.SetFinder(finding);
         Surface.UpdateCursor(
@@ -613,11 +620,24 @@ public partial class OverlayWindow : Window
 
         if (now - _settledSinceTicks >= Stopwatch.Frequency / 8)
         {
-            _isIdle = true;
             StopFinder();
-            SetHighResolutionTimer(false);
-            _renderTimer?.Change(IdleTimerPeriodMs, IdleTimerPeriodMs);
+            lock (_framePacer)
+            {
+                if (_isPaused || _isClosing) return;
+                _isIdle = true;
+                SetHighResolutionTimer(false);
+                _renderTimer?.Change(IdleTimerPeriodMs, IdleTimerPeriodMs);
+            }
         }
+    }
+
+    // Normal poses only need a fraction of the transparent window. Reserve
+    // extra room for high stretch, large themes, and the diagnostics panel.
+    internal static double NormalAnchor(CursorSettings settings)
+    {
+        if (settings.ShowDiagnostics) return CursorAnchor;
+        var radius = settings.VelocityStretchStrength > 1.5 ? 72 : 52;
+        return Math.Clamp(8 * Math.Ceiling(radius * settings.CursorSize / 8), 48, CursorAnchor);
     }
 
     private void MoveOverlay(Vector2 screenPosition, double anchor, double dpiScaleX, double dpiScaleY)
@@ -665,6 +685,8 @@ public partial class OverlayWindow : Window
         var monitor = NativeMethods.MonitorFromPoint(
             new NativeMethods.Point { X = screenX, Y = screenY },
             NativeMethods.MonitorDefaultToNearest);
+        if (monitor == _dpiMonitor && _clock.ElapsedTicks < _dpiExpires)
+            return _monitorScale;
         if (monitor != nint.Zero &&
             NativeMethods.GetDpiForMonitor(
                 monitor,
@@ -674,7 +696,9 @@ public partial class OverlayWindow : Window
             dpiX > 0 &&
             dpiY > 0)
         {
-            return (dpiX / 96d, dpiY / 96d);
+            _dpiMonitor = monitor;
+            _dpiExpires = _clock.ElapsedTicks + Stopwatch.Frequency / 4;
+            return _monitorScale = (dpiX / 96d, dpiY / 96d);
         }
 
         var dpi = VisualTreeHelper.GetDpi(this);

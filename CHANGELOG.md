@@ -1,5 +1,19 @@
 # Changelog
 
+## 7.3.5
+
+[Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.5)
+
+- Improve Shell and UIAccess pacing, reduce conversion overhead and coalesce short fallback transitions to reduce flicker.
+- Keep AppStarting's themed rotating line, use physical cursor coordinates across mixed-DPI monitors, and switch Excel's top-border resize pointer immediately.
+- Add a Show tray icon setting and preserve it across preset changes and theme imports.
+
+### 系统界面、跨屏与托盘
+
+- 优化开始菜单、任务栏、Alt+Tab 和 Win+G 的动效节奏，减少备用指针闪烁与资源占用。
+- 修复后台忙碌指针静止开口圆环、混合 DPI 跨屏跳变和 Excel 顶部边框缩放指针延迟。
+- 新增「显示托盘图标」开关，隐藏后仍可重新运行程序打开设置。
+
 ## 7.3.4
 
 [Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.4)

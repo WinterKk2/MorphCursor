@@ -14,4 +14,14 @@
 
 ### 使用与兼容性
 
-本地试用版。轻量模式默认关闭，适用于所有预设。已有的 UIAccess 辅助组件可以继续使用。
+轻量模式默认关闭，适用于所有预设。已有的 UIAccess 辅助组件可以继续使用。关闭托盘图标后，重新运行 MorphCursor.exe 可以再次打开设置。
+
+### English
+
+- **Shell performance** UIAccess and the native fallback now use one paced render path, with lower conversion and timer overhead when the pointer is still.
+- **Pointer compatibility** AppStarting keeps the themed rotating line. Mixed-DPI desktops use physical cursor coordinates, and short Shell transitions are coalesced to reduce flicker.
+- **Settings** Add a Show tray icon switch. Excel's top window border changes to the vertical resize pointer immediately.
+
+The low-power option is off by default. Existing UIAccess helper installations remain usable. If the tray icon is hidden, run MorphCursor.exe again to open Settings.
+
+[Full diff / 源码改动](https://github.com/WinterKk2/MorphCursor/compare/v7.3.4...v7.3.5)

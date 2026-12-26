@@ -10,7 +10,7 @@
   &nbsp;·&nbsp; <a href="README.zh-CN.md" lang="zh-CN">简体中文</a>
 </p>
 
-**[v7.3.4](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.4)** adds independent outlines, color inversion, monochrome modes and shake-to-find in supported Windows menus. [Update in place](#update-in-place) from 7.3.1 or later.
+**[v7.3.5](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.5)** improves Shell animation, mixed-DPI monitor crossings and Excel's top-border resize pointer, and adds a tray icon visibility switch. [Update in place](#update-in-place) from 7.3.1 or later.
 
 ![MorphCursor 7.3.0 compares Chevron, Cut Arrow, Soft Dot and Windows Classic during left, middle and right clicks, text selection, link clicks and resizing](assets/morphcursor-presets.gif)
 
@@ -26,7 +26,7 @@
 2. Run `MorphCursor.exe` from the extracted folder to try it. For a Start menu shortcut, run `Install.cmd` instead, then launch MorphCursor from Start.
 3. Pick a preset in Settings and try the interactive playground (**交互试验场**). Drag across the sample text, then hover over the link and move away halfway through the transition.
 
-**Press `Ctrl+Alt+M` to pause animation and keep a static themed pointer.** Press it again to resume. Closing Settings keeps MorphCursor running. Double-click the tray icon to reopen Settings or right-click it and choose **退出** to quit and restore your previous Windows pointers.
+**Press `Ctrl+Alt+M` to pause animation and keep a static themed pointer.** Press it again to resume. Closing Settings keeps MorphCursor running. Double-click the tray icon to reopen Settings or right-click it and choose **退出** to quit and restore your previous Windows pointers. You can hide the tray icon in Settings and run MorphCursor.exe again to reopen Settings.
 
 ## Find the pointer
 

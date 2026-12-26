@@ -682,7 +682,8 @@ public partial class SettingsWindow : Window
             UpdateSettings(document.Settings with
             {
                 AutoStart = _settings.AutoStart,
-                LowPowerMode = _settings.LowPowerMode
+                LowPowerMode = _settings.LowPowerMode,
+                ShowTrayIcon = _settings.ShowTrayIcon
             });
             _settingsChanged(_settings);
             StatusText.Text = $"已导入主题：{document.Name}";

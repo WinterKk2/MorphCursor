@@ -313,8 +313,18 @@ internal sealed class CursorSurface : FrameworkElement
         bool shapeChanged = state != _state;
         if (shapeChanged)
         {
+            // Window hit testing can expose a resize cursor for only a narrow
+            // border band. Showing the old arrow while that state is settling
+            // makes Excel's top edge feel delayed. Resize cursors are already
+            // complete geometric shapes, so switch them atomically and leave
+            // the elastic motion to the pointer position itself.
+            if (IsResizeState(state) || IsResizeState(_state))
+            {
+                _previousState = _state = state;
+                _transitionProgress = 1;
+            }
             // 若在过渡尚未完成时折返原状态（如快速扫过链接又移出），从当前进度无缝反转收回，避免折半跳帧。
-            if (state == _previousState && _transitionProgress < 1)
+            else if (state == _previousState && _transitionProgress < 1)
             {
                 (_previousState, _state) = (_state, state);
                 _transitionProgress = Math.Clamp(1.0 - _transitionProgress, 0, 1);
@@ -1354,6 +1364,12 @@ internal sealed class CursorSurface : FrameworkElement
 
     private static bool IsArrowState(CursorState state) =>
         state is CursorState.Arrow or CursorState.UpArrow;
+
+    private static bool IsResizeState(CursorState state) =>
+        state is CursorState.ResizeHorizontal
+            or CursorState.ResizeVertical
+            or CursorState.ResizeDiagonalDown
+            or CursorState.ResizeDiagonalUp;
 
     private static bool TryGetResizeAngle(
         CursorState state,

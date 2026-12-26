@@ -64,6 +64,24 @@ internal static class Program
             null, pixels, 64 * 4);
     }
 
+    private static void TestResizeSwitch()
+    {
+        var surface = new CursorSurface();
+        surface.Configure(new CursorSettings { TransitionSpeed = 8 });
+        var point = new System.Windows.Point(64, 64);
+        surface.UpdateCursor(point, CursorState.Arrow, false, false, false,
+            1d / 144, default, 0, 0);
+        surface.UpdateCursor(point, CursorState.ResizeVertical, false, false, false,
+            1d / 144, default, 0, 0);
+        Check(surface.CurrentState == CursorState.ResizeVertical &&
+            surface.TransitionProgress >= 1, "resize pointer must switch without transition delay");
+        surface.UpdateCursor(point, CursorState.Arrow, false, false, false,
+            1d / 144, default, 0, 0);
+        Check(surface.CurrentState == CursorState.Arrow && surface.TransitionProgress >= 1,
+            "arrow must return immediately after resize pointer");
+        Console.WriteLine("PASS Excel-style resize pointer switches immediately");
+    }
+
     private static void Check(bool ok, string label)
     {
         if (!ok) throw new InvalidOperationException(label);
@@ -88,8 +106,9 @@ internal static class Program
         Check(ShellCursorAnimator.Slot(arrow with { State = CursorState.Unknown }) == 0, "custom");
         Check(ShellCursorAnimator.Slot(arrow with { State = CursorState.Text }) == 0, "text");
         Check(ShellCursorAnimator.Slot(arrow with { State = CursorState.Link }) == NativeMethods.IdcHand, "link");
-    Check(ShellCursorAnimator.Slot(arrow with { State = CursorState.AppStarting }) == NativeMethods.IdcAppStarting, "app starting");
+        Check(ShellCursorAnimator.Slot(arrow with { State = CursorState.AppStarting }) == NativeMethods.IdcAppStarting, "app starting");
         TestTransparency();
+        TestResizeSwitch();
         TestRenderedColors(arrow);
         TestSteadyMotion(arrow);
         TestOverlayBounds();

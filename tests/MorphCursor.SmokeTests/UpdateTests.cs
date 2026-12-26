@@ -72,6 +72,37 @@ internal static class UpdateTests
         }
     }
 
+    internal static void LocalUpdateCheckThrottles()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"MorphCursor-update-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var state = Path.Combine(directory, "update-check.json");
+        try
+        {
+            File.WriteAllText(state, JsonSerializer.Serialize(new
+            {
+                nextAllowedAt = DateTimeOffset.UtcNow.AddMinutes(5)
+            }));
+            try
+            {
+                GitHubUpdates.CheckAsync(CancellationToken.None, state).GetAwaiter().GetResult();
+            }
+            catch (GitHubUpdateCheckThrottledException throttled)
+            {
+                if (throttled.RetryAt <= DateTimeOffset.UtcNow)
+                    throw new Exception("Throttle deadline was lost.");
+                return;
+            }
+            throw new Exception("A recent update check was not throttled.");
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
     private static void Reject(Action action)
     {
         try { action(); }

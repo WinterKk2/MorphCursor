@@ -28,6 +28,7 @@ var tests = new (string Name, Action Run)[]
     ("Stable versions upgrade matching previews but never downgrade", UpdateTests.CompareVersions),
     ("Untrusted or incomplete GitHub releases are rejected", UpdateTests.RejectBadReleases),
     ("Unsafe ZIP paths, size mismatches and corrupt hashes are rejected", UpdateTests.RejectBadArchives),
+    ("Update checks throttle locally before hitting GitHub", UpdateTests.LocalUpdateCheckThrottles),
     ("Legacy settings and themes map to safe follow pairs", FollowSettingsMigration),
     ("All three motion profiles converge at every supported rate", FollowProfilesConverge),
     ("Follow settings persist per preset", FollowProfilesPersist),

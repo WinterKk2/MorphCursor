@@ -84,6 +84,8 @@ public partial class App
     // Never enable automatic code updates via an imported theme.
     private string UpdatePreference => Path.Combine(
         Path.GetDirectoryName(_settingsStore!.UserSettingsPath)!, "auto-update.enabled");
+    private string UpdateCheckState => Path.Combine(
+        Path.GetDirectoryName(_settingsStore!.UserSettingsPath)!, "update-check.json");
 
     private void InitializeUpdates()
     {
@@ -186,8 +188,11 @@ public partial class App
         {
             var requested = install ? _availableRelease : null;
             _availableRelease = null;
-            SetUpdateStatus("正在检查 GitHub 正式版…");
-            var latest = await GitHubUpdates.CheckAsync(token);
+            if (requested is null)
+                SetUpdateStatus("正在检查 GitHub 正式版…");
+            else
+                SetUpdateStatus($"准备下载 v{requested.Version}…");
+            var latest = requested ?? await GitHubUpdates.CheckAsync(token, UpdateCheckState);
             if (!latest.IsNewerThan(GitHubUpdates.Current))
             {
                 SetUpdateStatus($"仓库正式版 v{latest.Version}，当前无需更新。");
@@ -237,11 +242,17 @@ public partial class App
         catch (Exception ex)
         {
             Debug.WriteLine(ex);
+            if (automatic && ex is GitHubRateLimitException rateLimit)
+                ScheduleAutomaticRetry(rateLimit.RetryAt);
+            else if (automatic && ex is GitHubUpdateCheckThrottledException throttled)
+                ScheduleAutomaticRetry(throttled.RetryAt);
             SetUpdateStatus(ex switch
             {
                 OperationCanceledException => cancellation.IsCancellationRequested ? "已取消更新或请求超时。" : "连接超时，请重试。",
+                GitHubRateLimitException rate => FormatUpdateRetryMessage("GitHub 暂时限制了请求频率", rate.RetryAt),
+                GitHubUpdateCheckThrottledException throttled => FormatUpdateRetryMessage("刚刚已经检查过更新", throttled.RetryAt),
                 HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden or
-                    System.Net.HttpStatusCode.TooManyRequests } => "GitHub 限制了请求频率，请稍后重试。",
+                    System.Net.HttpStatusCode.TooManyRequests } => "GitHub 暂时限制了请求频率，请稍后重试。",
                 HttpRequestException => "无法连接 GitHub，请检查网络后重试。",
                 UnauthorizedAccessException => "当前目录不可写，请将程序移到有写入权限的目录。",
                 InvalidDataException or UpdateRolledBackException => ex.Message,
@@ -262,6 +273,22 @@ public partial class App
             if (_settingsWindow != null) _settingsWindow.IsEnabled = true;
             RefreshUpdateControls();
         }
+    }
+
+    private void ScheduleAutomaticRetry(DateTimeOffset retryAt)
+    {
+        if (_updateTimer is null) return;
+        var delay = retryAt - DateTimeOffset.UtcNow;
+        _updateTimer.Interval = delay > TimeSpan.FromMinutes(1) ? delay : TimeSpan.FromMinutes(1);
+    }
+
+    private static string FormatUpdateRetryMessage(string prefix, DateTimeOffset retryAt)
+    {
+        var delay = retryAt - DateTimeOffset.UtcNow;
+        if (delay <= TimeSpan.FromMinutes(1)) return $"{prefix}，请在 1 分钟后重试。";
+        if (delay < TimeSpan.FromHours(1))
+            return $"{prefix}，请在 {Math.Ceiling(delay.TotalMinutes):0} 分钟后重试。";
+        return $"{prefix}，请在 {retryAt.ToLocalTime():HH:mm} 后重试。";
     }
 
     private void YieldForUpdate()

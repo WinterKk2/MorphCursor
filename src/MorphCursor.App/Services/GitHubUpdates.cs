@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Net;
 using System.Net.Http;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -21,10 +22,34 @@ internal sealed record StableRelease(Version Version, long Size, string Digest)
     }
 }
 
+internal sealed class GitHubRateLimitException : HttpRequestException
+{
+    internal DateTimeOffset RetryAt { get; }
+
+    internal GitHubRateLimitException(HttpStatusCode statusCode, DateTimeOffset retryAt)
+        : base("GitHub API rate limit exceeded.", null, statusCode)
+    {
+        RetryAt = retryAt;
+    }
+}
+
+internal sealed class GitHubUpdateCheckThrottledException : Exception
+{
+    internal DateTimeOffset RetryAt { get; }
+
+    internal GitHubUpdateCheckThrottledException(DateTimeOffset retryAt)
+        : base("The update check was throttled locally.")
+    {
+        RetryAt = retryAt;
+    }
+}
+
 internal static class GitHubUpdates
 {
     internal const string Releases = "https://github.com/WinterKk2/MorphCursor/releases";
     private const string Latest = "https://api.github.com/repos/WinterKk2/MorphCursor/releases/latest";
+    private static readonly TimeSpan LocalCheckInterval = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan FailedCheckInterval = TimeSpan.FromMinutes(1);
     private const long MaxArchive = 256L << 20;
     private const long MaxExecutable = 400L << 20;
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false })
@@ -37,11 +62,93 @@ internal static class GitHubUpdates
     internal static string Current => typeof(GitHubUpdates).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
 
-    internal static async Task<StableRelease> CheckAsync(CancellationToken token)
+    internal static async Task<StableRelease> CheckAsync(CancellationToken token, string? statePath = null)
     {
-        using var response = await Client.GetAsync(Latest, token).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-        return Parse(await response.Content.ReadAsStringAsync(token).ConfigureAwait(false));
+        var now = DateTimeOffset.UtcNow;
+        var state = statePath is null ? null : ReadCheckState(statePath);
+        if (state?.NextAllowedAt > now)
+            throw new GitHubUpdateCheckThrottledException(state.NextAllowedAt);
+
+        // A failed request still gets a short local cooldown. This protects users
+        // who repeatedly click the button while offline and leaves rate-limit
+        // responses to GitHub's own reset timestamp below.
+        WriteCheckState(statePath, now + FailedCheckInterval);
+        try
+        {
+            using var response = await Client.GetAsync(Latest, token).ConfigureAwait(false);
+            if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+            {
+                var retryAt = GetRetryAt(response, now);
+                WriteCheckState(statePath, retryAt);
+                throw new GitHubRateLimitException(response.StatusCode, retryAt);
+            }
+
+            response.EnsureSuccessStatusCode();
+            var result = Parse(await response.Content.ReadAsStringAsync(token).ConfigureAwait(false));
+            WriteCheckState(statePath, now + LocalCheckInterval);
+            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancellation is user-driven or the request timeout. Keep the short
+            // cooldown so a repeated click cannot create a request burst.
+            throw;
+        }
+    }
+
+    private static DateTimeOffset GetRetryAt(HttpResponseMessage response, DateTimeOffset now)
+    {
+        if (response.Headers.RetryAfter?.Delta is { } delay && delay > TimeSpan.Zero)
+            return now + delay;
+        if (response.Headers.TryGetValues("X-RateLimit-Reset", out var values) &&
+            long.TryParse(values.FirstOrDefault(), out var reset))
+        {
+            try
+            {
+                var resetAt = DateTimeOffset.FromUnixTimeSeconds(reset);
+                if (resetAt > now) return resetAt;
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                // Fall through to the documented one-minute backoff.
+            }
+        }
+        return now + TimeSpan.FromMinutes(1);
+    }
+
+    private sealed record CheckState(DateTimeOffset NextAllowedAt);
+
+    private static CheckState? ReadCheckState(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            return JsonSerializer.Deserialize<CheckState>(File.ReadAllText(path));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Debug.WriteLine(ex);
+            return null;
+        }
+    }
+
+    private static void WriteCheckState(string? path, DateTimeOffset nextAllowedAt)
+    {
+        if (path is null) return;
+        try
+        {
+            var directory = Path.GetDirectoryName(path);
+            if (directory is null) return;
+            Directory.CreateDirectory(directory);
+            var temporary = path + ".tmp";
+            File.WriteAllText(temporary, JsonSerializer.Serialize(new CheckState(nextAllowedAt)));
+            File.Move(temporary, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            // An unwritable cache must never prevent a valid update check.
+            Debug.WriteLine(ex);
+        }
     }
 
     internal static StableRelease Parse(string json)

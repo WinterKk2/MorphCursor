@@ -79,21 +79,25 @@ internal static class UpdateTests
         var state = Path.Combine(directory, "update-check.json");
         try
         {
-            File.WriteAllText(state, JsonSerializer.Serialize(new
+            var deadline = DateTimeOffset.UtcNow.AddMinutes(5);
+            foreach (var key in new[] { "NextAllowedAt", "nextAllowedAt" })
             {
-                nextAllowedAt = DateTimeOffset.UtcNow.AddMinutes(5)
-            }));
-            try
-            {
-                GitHubUpdates.CheckAsync(CancellationToken.None, state).GetAwaiter().GetResult();
+                File.WriteAllText(state, JsonSerializer.Serialize(
+                    new Dictionary<string, DateTimeOffset> { [key] = deadline }));
+                try
+                {
+                    // A missed throttle must fail this test without sending a live request.
+                    GitHubUpdates.CheckAsync(new CancellationToken(canceled: true), state)
+                        .GetAwaiter().GetResult();
+                }
+                catch (GitHubUpdateCheckThrottledException throttled)
+                {
+                    if (throttled.RetryAt != deadline)
+                        throw new Exception("Throttle deadline was lost.");
+                    continue;
+                }
+                throw new Exception("A recent update check was not throttled.");
             }
-            catch (GitHubUpdateCheckThrottledException throttled)
-            {
-                if (throttled.RetryAt <= DateTimeOffset.UtcNow)
-                    throw new Exception("Throttle deadline was lost.");
-                return;
-            }
-            throw new Exception("A recent update check was not throttled.");
         }
         finally
         {

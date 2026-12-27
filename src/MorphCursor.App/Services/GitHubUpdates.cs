@@ -117,13 +117,17 @@ internal static class GitHubUpdates
     }
 
     private sealed record CheckState(DateTimeOffset NextAllowedAt);
+    private static readonly JsonSerializerOptions CheckStateOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
 
     private static CheckState? ReadCheckState(string path)
     {
         try
         {
             if (!File.Exists(path)) return null;
-            return JsonSerializer.Deserialize<CheckState>(File.ReadAllText(path));
+            return JsonSerializer.Deserialize<CheckState>(File.ReadAllText(path), CheckStateOptions);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {

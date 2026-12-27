@@ -1,5 +1,19 @@
 # Changelog
 
+## 7.3.6
+
+[Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.6)
+
+- Install 15 static Windows cursors for the current account. Preserve the original scheme across updates and recover interrupted changes.
+- Draw 14 standard pointer shapes through UIAccess, improve transitions to and from the native fallback, and reuse settled frames during holds and drags.
+- Limit repeated update checks and schedule automatic retries after GitHub rate limits.
+
+### 系统指针主题与菜单切换
+
+- 新增「系统指针主题」，可安装、更新和还原 15 个静态指针。保留首次安装前的方案，操作中断时尝试回滚。
+- UIAccess 支持 14 种标准指针，调整进入和离开系统界面时的显示顺序，减少闪烁、重影和重复绘制。
+- 减少重复的更新请求，遇到 GitHub 限流时提示重试时间。
+
 ## 7.3.5
 
 [Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.5)

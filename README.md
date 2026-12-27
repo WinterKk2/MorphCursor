@@ -10,7 +10,7 @@
   &nbsp;·&nbsp; <a href="README.zh-CN.md" lang="zh-CN">简体中文</a>
 </p>
 
-**[v7.3.5](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.5)** improves Shell animation, mixed-DPI monitor crossings and Excel's top-border resize pointer, and adds a tray icon visibility switch. [Update in place](#update-in-place) from 7.3.1 or later.
+**[v7.3.6](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.6)** lets you keep your theme as static Windows cursors after exit, improves transitions across Windows menus, and reduces redundant redraws during holds and drags. [Update in place](#update-in-place) from 7.3.1 or later.
 
 ![MorphCursor 7.3.0 compares Chevron, Cut Arrow, Soft Dot and Windows Classic during left, middle and right clicks, text selection, link clicks and resizing](assets/morphcursor-presets.gif)
 

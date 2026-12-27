@@ -10,7 +10,7 @@
   &nbsp;·&nbsp; <a href="README.md" lang="en">English</a>
 </p>
 
-**[v7.3.5](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.5)** 优化系统界面动效、混合 DPI 跨屏和 Excel 顶部边框缩放指针，并新增隐藏托盘图标开关。v7.3.1 及以上版本可以[直接更新](#检查和安装更新)。
+**[v7.3.6](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.6)** 支持将当前主题安装为 Windows 静态指针，退出后仍可使用。改进系统菜单切换，减少长按和拖动时的重复绘制。v7.3.1 及以上版本可以[直接更新](#检查和安装更新)。
 
 ![MorphCursor 7.3.0 四款指针同步演示左、中、右键按压与回弹、拖选文字、点击链接和调整窗口宽度](assets/morphcursor-presets.zh-CN.gif)
 

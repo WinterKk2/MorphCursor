@@ -32,12 +32,22 @@ internal static class Program
         pixels[7 * 64 + 10] = unchecked((int)0xffff8040);
         var image = BitmapSource.Create(64, 64, 96, 96, System.Windows.Media.PixelFormats.Pbgra32,
             null, pixels, 64 * 4);
-        var cursor = SystemCursorModeService.CreateFrameCursor(image, 10);
+        using var frames = new SystemCursorModeService.NativeFrameBuffer();
+        var cursor = frames.CreateCursor(image, 10);
         var dc = CreateCompatibleDC(0);
         var bitmap = CreateBitmap(64, 64, 1, 32, 0);
         var old = SelectObject(dc, bitmap);
         try
         {
+            // Reuse the bitmaps, resize them for a finder frame, then drop
+            // both. The already issued cursor must retain its original pixels.
+            foreach (var side in new[] { 64, PointerChannel.MaxSide, 64 })
+            {
+                var next = BitmapSource.Create(side, side, 96, 96, System.Windows.Media.PixelFormats.Pbgra32,
+                    null, new int[side * side], side * 4);
+                Check(NativeMethods.DestroyCursor(frames.CreateCursor(next, side / 2)), "reuse/resize");
+            }
+            frames.Clear();
             for (int y = 5; y < 8; y++) SetPixel(dc, 10, y, 0xffffff);
             Check(DrawIconEx(dc, 0, 0, cursor, 64, 64, 0, 0, 3), "draw alpha sample");
             Check(GetPixel(dc, 10, 5) == 0xffffff && GetPixel(dc, 10, 7) == 0x4080ff, "top-down color and transparency");
@@ -101,6 +111,9 @@ internal static class Program
         PersistentThemeTests.Run();
         TestThemeSettings();
         ShellPerfTests.Run();
+        SurfaceFeedbackTests.Run();
+        InputSettingsUiTests.Run();
+        KeyStatisticsUiTests.Run();
         UiAccessTransitionTests.Run();
         TestPointerChannel();
         if (args.Contains("--test-transport")) TestTransport();
@@ -410,9 +423,8 @@ internal static class Program
         foreach (var size in new[] { .5, .74, 1, 1.5, 2.0, 3 })
         {
             var settings = new CursorSettings { CursorSize = size, VelocityStretchStrength = strength,
-                BaseStyle = style, StrokeWidth = 4, GlowStrength = 1, LinkStyle = LinkCursorStyle.Hand };
+                BaseStyle = style, StrokeWidth = 4, GlowStrength = 2, LinkStyle = LinkCursorStyle.Hand };
             var anchor = MorphCursor.App.OverlayWindow.NormalAnchor(settings);
-            if (anchor >= 128) continue; // Existing maximum canvas retained.
             var surface = new CursorSurface();
             surface.Configure(settings);
             foreach (var state in Enum.GetValues<CursorState>())
@@ -420,10 +432,10 @@ internal static class Program
                 surface.ResetNativeFrame(state);
                 for (int i = 0; i < 24; i++)
                 {
-                    var v = new System.Numerics.Vector2(i < 12 ? -1200 : 1200, i % 12 < 6 ? -1200 : 1200);
+                    var v = new System.Numerics.Vector2(i < 12 ? -6500 : 6500, i % 12 < 6 ? -6500 : 6500);
+                    surface.SetFeedback(i % 3 == 0 ? 0 : i % 3 == 1 ? -1 : 1, default);
                     surface.UpdateCursor(new System.Windows.Point(anchor, anchor), state, i < 6,
                         i is >= 8 and < 12, i is >= 16 and < 19, 1d / 30, v, 0, 0);
-                    if (i % 3 != 2) continue;
                     using (var dc = drawing.Open()) surface.RenderContent(dc);
                     var b = drawing.Bounds;
                     Check(b.Left >= 1 && b.Top >= 1 && b.Right <= 2 * anchor - 1 && b.Bottom <= 2 * anchor - 1,
@@ -449,6 +461,7 @@ internal static class Program
         var finder = new PointerFinder();
         var animator = new ShellCursorAnimator();
         using var channel = new PointerChannel();
+        using var buffer = new SystemCursorModeService.NativeFrameBuffer();
         var i = 0;
         var peak = 0;
         var initial = 0;
@@ -468,7 +481,7 @@ internal static class Program
             if (rate == 144) channel.Present(id, image, hotspot);
             else
             {
-                var cursor = SystemCursorModeService.CreateFrameCursor(image, hotspot);
+                var cursor = buffer.CreateCursor(image, hotspot);
                 try
                 {
                     Check(NativeMethods.GetIconInfo(cursor, out var info), "finder GetIconInfo");
@@ -528,13 +541,14 @@ internal static class Program
         var latest = 0;
         var pressed = 0;
         var frames = 0;
+        using var buffer = new SystemCursorModeService.NativeFrameBuffer();
         void Present(int id, BitmapSource bitmap, int hotspot)
         {
             Check(id == ShellCursorAnimator.Slot(start), "wrong slot");
             Check(bitmap.PixelWidth == ShellCursorAnimator.FrameSize(settings, dpi), "DPI");
             Check(frame - lastFrame >= 2, "native write spacing");
             lastFrame = frame;
-            var cursor = SystemCursorModeService.CreateFrameCursor(bitmap, hotspot);
+            var cursor = buffer.CreateCursor(bitmap, hotspot);
             try
             {
                 if (frame == 0)

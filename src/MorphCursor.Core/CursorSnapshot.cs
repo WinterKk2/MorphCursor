@@ -8,4 +8,8 @@ public readonly record struct CursorSnapshot(
     bool IsLeftButtonDown,
     bool IsRightButtonDown,
     nint Handle,
-    bool IsMiddleButtonDown = false);
+    bool IsMiddleButtonDown = false)
+{
+    public double WheelPull { get; init; }
+    public KeycapFrame Keycap { get; init; }
+}

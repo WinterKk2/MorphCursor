@@ -1,37 +1,114 @@
 using System.Runtime.InteropServices;
+using MorphCursor.Core;
 
 namespace MorphCursor.App.Interop;
 
-// Listen only during a running effect. Check down flags, never interpret or
-// persist a key identity. Do not suppress input to the foreground application.
+// Share the existing registration between effects and opt-in statistics.
+// INPUTSINK observes events without suppressing normal foreground input.
 internal sealed class FinderInterrupt
 {
     internal const int WmInput = 0x00FF;
     private const uint InputSink = 0x100, Remove = 1, Input = 0x10000003;
-    private readonly Device[] _devices = [new() { Page=1, Usage=2 }, new() { Page=1, Usage=6 }];
-    private bool _listening;
+    private const ushort MouseUsage = 2, KeyboardUsage = 6, VerticalWheel = 0x0400;
+    private static readonly uint DeviceSize = (uint)Marshal.SizeOf<Device>();
+    private static readonly uint PacketSize = (uint)Marshal.SizeOf<Packet>();
+    private static readonly uint HeaderSize = (uint)(8 + 2 * IntPtr.Size);
+    private readonly RegisterDevice _register;
+    private nint _mouseTarget, _keyboardTarget;
+    private bool _mouse, _keyboard;
+    private KeyStatistics? _statistics, _mouseStatistics;
+    internal Func<bool>? CanCount { get; set; }
+    internal Action<KeyStatistics, nint, int, int>? RelativeMotion { get; set; }
+    internal bool Counting => _statistics?.Enabled == true;
+    internal bool CountingMouse => _mouseStatistics?.MouseEnabled == true;
 
-    internal void Listen(nint hwnd)
+    internal FinderInterrupt() : this(RegisterRawInputDevices) { }
+    internal FinderInterrupt(RegisterDevice register) => _register = register;
+
+    internal void Listen(nint hwnd, bool mouse = false, bool keyboard = false, KeyStatistics? statistics = null)
     {
-        var active = hwnd != 0;
-        if (active == _listening) return;
-        for (int i=0; i<_devices.Length; i++)
-        {
-            _devices[i].Target = hwnd;
-            _devices[i].Flags = active ? InputSink : Remove;
-        }
-        if (RegisterRawInputDevices(_devices, (uint)_devices.Length, (uint)Marshal.SizeOf<Device>()))
-            _listening = active;
+        var countMouse = statistics?.MouseEnabled == true;
+        _mouse = SetTarget(ref _mouseTarget, MouseUsage, mouse || countMouse ? hwnd : 0);
+        var nextMouse = _mouse && countMouse ? statistics : null;
+        if (nextMouse != _mouseStatistics) _mouseStatistics?.ReleaseMouse();
+        _mouseStatistics = nextMouse;
+        var counting = statistics?.Enabled == true;
+        _keyboard = SetTarget(ref _keyboardTarget, KeyboardUsage, keyboard || counting ? hwnd : 0);
+        var next = _keyboard && counting ? statistics : null;
+        if (next != _statistics) _statistics?.ReleaseHeld();
+        _statistics = next;
     }
 
-    internal bool Pressed(nint handle)
+    private bool SetTarget(ref nint registered, ushort usage, nint target)
     {
-        if (!_listening) return false;
-        uint size = (uint)Marshal.SizeOf<Packet>();
-        uint headerSize = (uint)(8 + 2 * IntPtr.Size);
-        var read = GetRawInputData(handle, Input, out var packet, ref size, headerSize);
-        return read != uint.MaxValue && read >= headerSize + 6 &&
-            IsDown(packet.Type, packet.KeyboardFlags, packet.MouseButtonFlags);
+        if (registered != target)
+        {
+            var device = new Device
+            {
+                Page = 1, Usage = usage, Target = target,
+                Flags = target == 0 ? Remove : InputSink
+            };
+            if (_register(in device, 1, DeviceSize)) registered = target;
+        }
+        // Stop accepting queued packets even if removal failed. Retain the
+        // old registration target so a subsequent Listen can retry removal.
+        return target != 0 && target == registered;
+    }
+
+    internal bool Read(nint handle, out bool pressed, out int wheelDelta, out byte key,
+        bool keycaps = false, bool showLetters = false, bool symbolsOnly = false)
+    {
+        if (handle == 0 || (!_mouse && !_keyboard))
+        {
+            pressed = false;
+            key = 0;
+            wheelDelta = 0;
+            return false;
+        }
+
+        uint size = PacketSize;
+        var read = GetRawInputData(handle, Input, out var packet, ref size, HeaderSize);
+        return Decode(in packet, read, out pressed, out wheelDelta, out key, keycaps, showLetters, symbolsOnly);
+    }
+
+    // Only signal the caller for visual changes. Movement and releases are
+    // common on high-polling-rate mice and should not wake the renderer.
+    internal bool Decode(in Packet packet, uint read, out bool pressed, out int wheelDelta, out byte key,
+        bool keycaps = false, bool showLetters = false, bool symbolsOnly = false)
+    {
+        pressed = false;
+        key = 0;
+        wheelDelta = 0;
+        if (read > PacketSize || read < HeaderSize || packet.Size != read) return false;
+        if (packet.Type == 0 && _mouse && read >= HeaderSize + 24)
+        {
+            var flags = packet.MouseButtonFlags;
+            pressed = IsDown(0, 0, flags);
+            if (_mouseStatistics is { MouseEnabled: true } stats)
+            {
+                if (pressed || (flags & 0x0c00) != 0)
+                    stats.CountMouse(flags, packet.MouseButtonData, DateOnly.FromDateTime(DateTime.Now));
+                // RAWMOUSE.usFlags shares offset 0 with RAWKEYBOARD.MakeCode.
+                // Absolute positions (tablets, remote sessions) aren't sensor deltas.
+                if ((packet.Reserved & 1) == 0 && (packet.DeltaX != 0 || packet.DeltaY != 0))
+                    RelativeMotion?.Invoke(stats, packet.Device, packet.DeltaX, packet.DeltaY);
+            }
+            if ((flags & VerticalWheel) != 0) wheelDelta = packet.MouseButtonData;
+            return pressed || wheelDelta != 0;
+        }
+        // Finder interruption needs only the down flag. Keycaps use a
+        // bounded display label, never translated characters or IME text.
+        if (packet.Type == 1 && _keyboard && read >= HeaderSize + 16)
+        {
+            pressed = IsDown(1, packet.KeyboardFlags, 0);
+            if (_statistics is { Enabled: true } counts)
+                counts.CountKey(packet.VirtualKey, packet.KeyboardFlags, packet.Reserved,
+                    pressed ? DateOnly.FromDateTime(DateTime.Now) : default,
+                    pressed && (CanCount?.Invoke() ?? true));
+            if (pressed && keycaps)
+                key = symbolsOnly ? KeycapFrame.Mask : KeycapFrame.Select(packet.VirtualKey, showLetters);
+        }
+        return pressed;
     }
 
     internal static bool IsDown(uint type, ushort keyboardFlags, ushort mouseButtonFlags) =>
@@ -43,7 +120,7 @@ internal sealed class FinderInterrupt
         };
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct Device
+    internal struct Device
     {
         internal ushort Page, Usage;
         internal uint Flags;
@@ -52,16 +129,23 @@ internal sealed class FinderInterrupt
 
     // RAWINPUTHEADER followed by the 24-byte mouse/keyboard union.
     [StructLayout(LayoutKind.Sequential)]
-    private struct Packet
+    internal struct Packet
     {
         internal uint Type, Size;
         internal nint Device, Parameter;
-        internal ushort Reserved, KeyboardFlags, MouseButtonFlags, Padding;
-        internal long Unused1, Unused2;
+        internal ushort Reserved, KeyboardFlags, MouseButtonFlags;
+        internal short MouseButtonData;
+        // RAWKEYBOARD.VKey and RAWMOUSE.usButtonData share union offset 6.
+        internal readonly ushort VirtualKey => unchecked((ushort)MouseButtonData);
+        internal uint RawButtons;
+        internal int DeltaX, DeltaY;
+        internal uint ExtraInformation;
     }
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool RegisterRawInputDevices([In] Device[] devices, uint count, uint size);
+    internal delegate bool RegisterDevice(in Device device, uint count, uint size);
+
+    [DllImport("user32.dll")]
+    private static extern bool RegisterRawInputDevices(in Device device, uint count, uint size);
 
     [DllImport("user32.dll")]
     private static extern uint GetRawInputData(nint raw, uint command, out Packet data,

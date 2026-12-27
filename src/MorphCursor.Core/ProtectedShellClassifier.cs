@@ -65,11 +65,49 @@ public static class ProtectedShellClassifier
             "ChtIME"
         };
 
-    // A candidate popup may be hosted by the text application itself.
-    // Generic IME helper windows, Edit controls and XAML bridges are not candidates.
-    private static bool IsCandidateClass(string name) =>
-        name is "Microsoft.IME.CandidateWindow.View" or "Microsoft.IME.UIManager.CandidateWindow.Host" ||
-        name.StartsWith("MSCandUI", StringComparison.OrdinalIgnoreCase);
+    // TSF can create these windows in the editor process itself. Match the
+    // candidate classes, never the foreground editor or a generic IME helper.
+    private static readonly HashSet<string> CandidateClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Microsoft.IME.CandidateWindow.View", "Microsoft.IME.UIManager.CandidateWindow.Host",
+        "SoPy_Comp", "SoPy_Comp2", "SoPy_Cand"
+    };
+
+    private static bool IsInputWindow(string process, string name)
+    {
+        if (TextInputHosts.Contains(process) || CandidateClasses.Contains(name) ||
+            name.StartsWith("MSCandUI", StringComparison.OrdinalIgnoreCase))
+            return true;
+        // Weasel's configuration preview reuses the actual candidate class.
+        if (name == "WeaselPanel")
+            return !process.Equals("WeaselDeployer", StringComparison.OrdinalIgnoreCase);
+        // InputSwitch.dll also creates a dismissal overlay. Only the flyout
+        // itself should change cursor routing during Win+Space.
+        if (name == "Shell_InputSwitchTopLevelWindow")
+            return process.Length == 0 || ShellProcessNames.Contains(process) ||
+                   process.Equals("InputSwitch", StringComparison.OrdinalIgnoreCase) ||
+                   process.Equals("ctfmon", StringComparison.OrdinalIgnoreCase);
+        return (name is "CiceroUIWndFrame" or "#32768") &&
+               process.Equals("ctfmon", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Gate style queries on the root owner. A hosted child may have a different PID.
+    public static bool MayHaveInputPopup(string? processName) =>
+        string.Equals(processName, "ctfmon", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(processName, "wetype_renderer", StringComparison.OrdinalIgnoreCase);
+
+    // inputPopup means WS_POPUP with WS_EX_NOACTIVATE or WS_EX_TOPMOST.
+    private static bool IsInputPopup(string process, string name)
+    {
+        if (process.Equals("ctfmon", StringComparison.OrdinalIgnoreCase))
+            return name is "CandidateWindowClass" or "Xaml_WindowedPopupClass" or
+                "Windows.UI.Core.CoreWindow" or ExplorerIsland;
+
+        // WeType draws in its own renderer. Exclude normal dialogs and the
+        // invisible helper classes created for ordinary text input.
+        return process.Equals("wetype_renderer", StringComparison.OrdinalIgnoreCase) &&
+               name is not ("" or "#32770" or "IME" or "MSCTFIME UI" or "Edit");
+    }
 
     private static readonly HashSet<string> OpenWithProcessNames =
         new(StringComparer.OrdinalIgnoreCase)
@@ -117,13 +155,15 @@ public static class ProtectedShellClassifier
         bool startMenuVisible = false,
         string? rootProcessName = null,
         bool popupOutsideDesktop = false,
-        bool taskbarMenu = false)
+        bool taskbarMenu = false,
+        bool inputPopup = false)
     {
         // Only the hit window and its root matter. The text editor usually
         // keeps foreground focus while a candidate popup is visible.
-        if (TextInputHosts.Contains(processName) ||
-            (rootProcessName != null && TextInputHosts.Contains(rootProcessName)) ||
-            IsCandidateClass(windowClass) || IsCandidateClass(rootWindowClass))
+        var rootOwner = rootProcessName ?? processName;
+        if (IsInputWindow(processName, windowClass) ||
+            IsInputWindow(rootOwner, rootWindowClass) ||
+            (inputPopup && IsInputPopup(rootOwner, rootWindowClass)))
         {
             return true;
         }

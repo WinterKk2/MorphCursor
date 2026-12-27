@@ -123,30 +123,32 @@ public sealed class VisualInertia
         Vector2 point,
         Vector2 center,
         Vector2 lagAmount,
-        double strength)
+        double strength) => new RadialTransform(lagAmount, strength).Apply(point, center);
+
+    // All contour points in a single drawing share the same axis and scales.
+    public readonly struct RadialTransform
     {
-        var amount = lagAmount.Length();
-        var normalizedStrength = Math.Clamp(strength / 1.5, 0, 5.0 / 1.5);
-        if (amount < 0.0001f || normalizedStrength < 0.0001)
+        private readonly Vector2 _axis;
+        private readonly float _parallelScale, _perpendicularScale;
+
+        public RadialTransform(Vector2 lagAmount, double strength)
         {
-            return point;
+            var amount = lagAmount.Length();
+            var normalizedStrength = Math.Clamp(strength / 1.5, 0, 5.0 / 1.5);
+            if (amount < 0.0001f || normalizedStrength < 0.0001) return;
+            _axis = lagAmount / amount;
+            var amplitude = MathF.Min(amount, 1.15f) * MathF.Sqrt((float)normalizedStrength);
+            _parallelScale = 1f + Math.Clamp(amplitude * 0.20f, 0f, 0.28f);
+            _perpendicularScale = 1f / MathF.Sqrt(_parallelScale);
         }
 
-        var local = point - center;
-        if (local.LengthSquared() < 0.0001f)
+        public Vector2 Apply(Vector2 point, Vector2 center)
         {
-            return point;
+            var local = point - center;
+            if (_parallelScale == 0 || local.LengthSquared() < 0.0001f) return point;
+            var parallel = Vector2.Dot(local, _axis);
+            var perpendicular = local - parallel * _axis;
+            return center + _axis * (parallel * _parallelScale) + perpendicular * _perpendicularScale;
         }
-
-        var axis = lagAmount / amount;
-        var amplitude = MathF.Min(amount, 1.15f) * MathF.Sqrt((float)normalizedStrength);
-        var parallelScale = 1f + Math.Clamp(amplitude * 0.20f, 0f, 0.28f);
-        var perpendicularScale = 1f / MathF.Sqrt(parallelScale);
-
-        var parallel = Vector2.Dot(local, axis);
-        var perpendicular = local - parallel * axis;
-        return center
-            + axis * (parallel * parallelScale)
-            + perpendicular * perpendicularScale;
     }
 }

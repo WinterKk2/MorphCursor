@@ -22,7 +22,7 @@ public sealed class ShellFrameBudget
     {
         var rate = settings.EffectiveRefreshRate;
         // A native frame replaces a system cursor. Keep these writes bounded.
-        var limit = viaHelper ? rate : settings.LowPowerMode ? 30 : 90;
+        var limit = viaHelper ? rate : (settings.LowPowerMode || settings.CompatibilityMode) ? 30 : 90;
         int stride = (rate + limit - 1) / limit;
         if (_rate != rate || _baseStride != stride)
         {

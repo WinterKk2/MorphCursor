@@ -269,17 +269,17 @@ public partial class App
 
     private bool CanUseUiAccess => _hostReady && !_blockedHere && !_pointerYielded &&
         AllowsUiAccess(_settings, _cursorModeEnabled, _secureDesktopActive,
-            _pointerOverProtectedShell, _pointerOverElevatedWindow, _fullscreenYieldActive);
+            _hit.IsProtected, _hit.IsElevated, _fullscreenYieldActive, _hit.StaticOnly);
 
     internal static bool AllowsUiAccess(CursorSettings? settings, bool running, bool secure,
-        bool shell, bool elevated, bool fullscreen) =>
-        running && !secure && shell && !elevated &&
+        bool shell, bool elevated, bool fullscreen, bool staticOnly = false) =>
+        running && !secure && !staticOnly && shell && !elevated &&
         settings is { HideNativeCursor: true, ShellCursorFallback: true } &&
         !(settings.PauseInFullscreen && fullscreen);
 
     internal static bool SupportsUiAccessFrame(CursorSnapshot snapshot, CursorSettings settings, uint dpi) =>
         ShellCursorAnimator.Slot(snapshot, viaHelper: true) != 0 &&
-        ShellCursorAnimator.FrameSize(settings, dpi) <= PointerChannel.MaxSide;
+        ShellCursorAnimator.FrameSize(settings, dpi, snapshot.State) <= PointerChannel.MaxSide;
 
     // Preserve the previous native mode until the first frame is confirmed.
     // On entry from the desktop the cursor is already transparent. On entry
@@ -312,13 +312,13 @@ public partial class App
         try
         {
             if (CanUseUiAccess && _channel is { } channel &&
-                SupportsUiAccessFrame(snapshot, _settings, _protectedShellDpi))
+                SupportsUiAccessFrame(snapshot, _settings, _hit.Dpi))
             {
                 var state = channel.ReadFrameState(_usingUiAccess);
                 if (state != PointerFrameState.Rejected)
                 {
                     _accessAnimator ??= new ShellCursorAnimator();
-                    var moving = _accessAnimator.Step(snapshot, _settings, _protectedShellDpi,
+                    var moving = _accessAnimator.Step(snapshot, _settings, _hit.Dpi,
                         ticks, delta, channel.Submit, finding, viaHelper: true);
                     if (_accessAnimator.PositionOnly) channel.UpdatePosition();
                     // Step always submits the first frame after Reset. Keep

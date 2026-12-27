@@ -7,6 +7,18 @@ if (OperatingSystem.IsWindows() && GuardTest.TryRunChild(args))
 var tests = new (string Name, Action Run)[]
 {
     ("Settings are clamped", SettingsAreClamped),
+    ("Optional raw wheel and keyboard channels", RawFeedbackTests.Run),
+    ("Opt-in totals without repeats, releases, protected input or effect coupling", RawFeedbackTests.Statistics),
+    ("Opt-in mouse clicks, wheel directions, fractional detents and rollover", RawFeedbackTests.MouseStatistics),
+    ("Screen travel, raw sensor distances, DPI changes and pause boundaries", RawFeedbackTests.MouseTravel),
+    ("Absolute shape sizes follow, detach, reset and round-trip", InputSettingsTests.Sizes),
+    ("Wheel and keyboard at 30-240 Hz, smooth input and idle", InputSettingsTests.Feedback),
+    ("Every key press, bursts, masked input and size persistence", InputSettingsTests.KeyEffects),
+    ("Detached symbols and letters keep their own physical emission point and scale", InputSettingsTests.BurstOrigins),
+    ("Concurrent keycaps, edges, blank faces and random character fallback", InputSettingsTests.ConcurrentCaps),
+    ("Optional compatibility mode preserves native preferences", InputSettingsTests.Compatibility),
+    ("Application exclusions match exact process names", InputSettingsTests.Exclusions),
+    ("Accessibility cursor padding preserves artwork size", InputSettingsTests.NativeScale),
     ("Clock deadlines respect rates, long stalls and resets", TimerDeadlines),
     ("UIAccess and native cursor pacing, throttling and recovery", ShellPacing),
     ("Low power mode persists across profiles without changing requested Hz", LowPowerRates),
@@ -48,6 +60,9 @@ var tests = new (string Name, Action Run)[]
     ("Game Bar widgets and hosted children use native pointer", GameBarRouting),
     ("Task switcher and search survive hosted children", SwitcherRouting),
     ("Shell motion honors safety and preference gates", ShellAnimationGates),
+    ("Elevated client windows animate while League matches yield", ElevatedClientRouting),
+    ("Input switcher and third-party candidate popups stay local", InputSurfaceTests.Routing),
+    ("Windows security UI uses static images without capturing shared hosts", WindowsSecuritySurfaceTests.Run),
     ("Shell motion survives preset changes", ShellAnimationPreferences),
     ("Shell fallback is enabled by default", ShellFallbackIsEnabledByDefault),
     ("Auto start is opt-in", AutoStartIsOptIn),
@@ -370,15 +385,49 @@ static void ShellAnimationGates()
         bool elevated = false, bool fullscreen = false) =>
         CursorVisibilityPolicy.ShouldAnimateShell(s, running, secure, shell, elevated, fullscreen);
     Assert(Animated(), "enabled shell motion");
+    Assert(Animated(elevated: true) && Animated(shell: false, elevated: true), "native elevated frames");
     Assert(!Animated(false) && !Animated(secure: true) && !Animated(shell: false) &&
-        !Animated(elevated: true) && !Animated(fullscreen: true), "yield");
+        !Animated(elevated: true, fullscreen: true) && !Animated(fullscreen: true), "yield");
     s = s with { ShellCursorAnimation = false };
     Assert(!Animated() && CursorVisibilityPolicy.ShouldUseStaticTheme(s, true, false, true, false, false),
         "disable motion without losing fallback");
     s = s with { ShellCursorAnimation = true, ShellCursorFallback = false };
-    Assert(!Animated(), "fallback disabled");
+    Assert(!Animated() && !Animated(shell: false, elevated: true), "fallback disabled");
     s = s with { ShellCursorFallback = true, HideNativeCursor = false };
     Assert(!Animated(), "preserve native scheme");
+}
+
+static void ElevatedClientRouting()
+{
+    var s = new CursorSettings();
+    foreach (var client in new[] { "browser", "WeGame", "LeagueClientUx", "LeagueClientUxRender",
+                 "LeagueClient", "League of Legends Helper" })
+        Assert(!CursorVisibilityPolicy.IsMatchWindow(client, "Chrome_WidgetWin_1"), client);
+    Assert(CursorVisibilityPolicy.IsMatchWindow("league OF legends", "Child") &&
+        CursorVisibilityPolicy.IsMatchWindow(null, "RiotWindowClass"), "windowed match");
+    foreach (bool shell in new[] { false, true })
+    foreach (bool elevated in new[] { false, true })
+    {
+        const bool block = true;
+        Assert(CursorVisibilityPolicy.ShouldUseStaticTheme(s, true, false, shell, elevated, false, block) &&
+            !CursorVisibilityPolicy.ShouldAnimateShell(s, true, false, shell, elevated, false, block) &&
+            !CursorVisibilityPolicy.ShouldRenderOverlay(CursorState.Arrow, true, shell, elevated, false, block),
+            "security or match wins over ordinary and elevated windows");
+    }
+    foreach (var options in new[] { s, s with { ShellCursorAnimation = false },
+                 s with { ShellCursorFallback = false }, s with { PauseInFullscreen = false } })
+    {
+        Assert(CursorVisibilityPolicy.ShouldUseStaticTheme(options, true, false, false, true, false),
+            "elevated window keeps a visible native image");
+        Assert(CursorVisibilityPolicy.ShouldAnimateShell(options, true, false, false, true, false) ==
+            (options.ShellCursorFallback && options.ShellCursorAnimation), "user preferences");
+        Assert(!CursorVisibilityPolicy.ShouldAnimateShell(options, false, false, false, true, false) &&
+            !CursorVisibilityPolicy.ShouldAnimateShell(options, true, true, false, true, false) &&
+            !CursorVisibilityPolicy.ShouldAnimateShell(options, true, false, false, true, false, true),
+            "paused, secure or in a match");
+    }
+    Assert(!CursorVisibilityPolicy.ShouldAnimateShell(s with { HideNativeCursor = false },
+        true, false, false, true, false), "opt out of native cursor replacement");
 }
 
 static void ShellAnimationPreferences()

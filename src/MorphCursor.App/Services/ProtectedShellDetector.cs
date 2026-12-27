@@ -18,43 +18,45 @@ internal static class ProtectedShellDetector
     private static long _lastHitAt;
 
     private static readonly uint CurrentIntegrityRid = QueryCurrentProcessIntegrityRid();
-    private static readonly Dictionary<uint, ProcessMetadata> ProcessCache = [];
+    private static readonly Dictionary<uint, (ProcessMetadata Value, long Expires)> ProcessCache = [];
     private static readonly object CacheSync = new();
 
     internal static nint PointerHostWindow { get; set; }
     private static nint _startWindow;
     private static uint _taskbarProcessId;
     private static nint _lastWindow;
-    private static bool _lastProtectedShell;
-    private static bool _lastElevatedWindow;
-    private static uint _lastDpi = 96;
+    private static ProtectedShellHit _lastHit;
     private static nint _lastForeground;
-    private static bool _overlayForeground;
+    internal enum ForegroundKind { Normal, SystemOverlay, Match }
+    private static ForegroundKind _foregroundKind;
     private static long _refreshForegroundAfter;
 
     // A full-screen flyout can be click-through between widgets. Recheck on
     // focus changes even when the pointer still hits the desktop behind it.
-    internal static bool IsSystemOverlayForeground(nint foreground)
+    internal static ForegroundKind ClassifyForeground(nint foreground)
     {
         var now = Environment.TickCount64;
         if (foreground != _lastForeground || now >= _refreshForegroundAfter)
         {
             _lastForeground = foreground;
             _refreshForegroundAfter = now + 250;
-            _overlayForeground = false;
+            _foregroundKind = ForegroundKind.Normal;
             if (foreground != nint.Zero)
             {
                 var name = new StringBuilder(128);
                 NativeMethods.GetClassName(foreground, name, name.Capacity);
                 NativeMethods.GetWindowThreadProcessId(foreground, out var pid);
                 var windowClass = name.ToString();
-                _overlayForeground = ProtectedShellClassifier.IsSystemOverlay(
-                    pid == 0 ? null : GetProcessMetadata(pid).ProcessName, windowClass,
-                    windowClass == ProtectedShellClassifier.ExplorerIsland && NativeMethods.CoversMonitor(foreground));
+                var process = pid == 0 ? null : GetProcessMetadata(pid).ProcessName;
+                if (CursorVisibilityPolicy.IsMatchWindow(process, windowClass))
+                    _foregroundKind = ForegroundKind.Match;
+                else if (ProtectedShellClassifier.IsSystemOverlay(process, windowClass,
+                    windowClass == ProtectedShellClassifier.ExplorerIsland && NativeMethods.CoversMonitor(foreground)))
+                    _foregroundKind = ForegroundKind.SystemOverlay;
             }
         }
-        return _overlayForeground && NativeMethods.IsWindowVisible(foreground) &&
-            !IsWindowCloaked(foreground);
+        return _foregroundKind != ForegroundKind.Normal && NativeMethods.IsWindowVisible(foreground) &&
+            !IsWindowCloaked(foreground) ? _foregroundKind : ForegroundKind.Normal;
     }
 
     internal static ProtectedShellHit Detect(
@@ -68,16 +70,18 @@ internal static class ProtectedShellDetector
             Y = screenY
         };
         var window = ResolveWindowAtPoint(point, excludedWindow);
+        return ClassifyWindow(window, point, excludedWindow);
+    }
+
+    internal static ProtectedShellHit ClassifyWindow(nint window, NativeMethods.Point point, nint overlay = 0)
+    {
         var now = Environment.TickCount64;
         if (window == nint.Zero)
             return MissingHit(now);
         if (window == _lastWindow && now < _refreshAfter)
         {
             _lastHitAt = now;
-            return new ProtectedShellHit(
-                _lastProtectedShell,
-                _lastElevatedWindow,
-                _lastDpi);
+            return _lastHit;
         }
 
         var rootWindow = NativeMethods.GetAncestor(
@@ -96,11 +100,14 @@ internal static class ProtectedShellDetector
 
         var className = new StringBuilder(128);
         NativeMethods.GetClassName(window, className, className.Capacity);
-        var rootClassName = new StringBuilder(128);
-        NativeMethods.GetClassName(
-            rootWindow,
-            rootClassName,
-            rootClassName.Capacity);
+        var windowClassText = className.ToString();
+        var rootClassText = windowClassText;
+        if (window != rootWindow)
+        {
+            className.Clear();
+            NativeMethods.GetClassName(rootWindow, className, className.Capacity);
+            rootClassText = className.ToString();
+        }
 
         var threadId = NativeMethods.GetWindowThreadProcessId(window, out var processId);
         if (processId == 0)
@@ -109,6 +116,7 @@ internal static class ProtectedShellDetector
         _lastHitAt = now;
         var metadata = GetProcessMetadata(processId);
         var elevated = metadata.IsHigherIntegrity;
+        var staticOnly = metadata.StaticOnly;
         string? rootProcessName = null;
         var rootProcessId = processId;
         var rootThreadId = threadId;
@@ -120,11 +128,9 @@ internal static class ProtectedShellDetector
                 var root = GetProcessMetadata(rootProcessId);
                 rootProcessName = root.ProcessName;
                 elevated |= root.IsHigherIntegrity;
+                staticOnly |= root.StaticOnly;
             }
         }
-
-        var windowClassText = className.ToString();
-        var rootClassText = rootClassName.ToString();
 
         var isExplorerPopup = ProtectedShellClassifier.IsExplorerPopup(
             metadata.ProcessName, windowClassText, rootClassText, rootProcessName);
@@ -153,6 +159,12 @@ internal static class ProtectedShellDetector
         else
             _taskbarProcessId = taskbarMenu || (fromTray && startMenuVisible) ? menuPid : 0;
 
+        staticOnly |= WindowsSecuritySurface.IsStaticOnly(
+            metadata.ProcessName, windowClassText, rootClassText, rootProcessName) ||
+            CursorVisibilityPolicy.IsMatchWindow(metadata.ProcessName, windowClassText) ||
+            CursorVisibilityPolicy.IsMatchWindow(rootProcessName, rootClassText);
+        var inputHost = ProtectedShellClassifier.MayHaveInputPopup(rootProcessName ?? metadata.ProcessName);
+        var floating = (inputHost || (overlay != 0 && !staticOnly && !elevated)) && IsFloatingPopup(rootWindow);
         var isProtectedSurface =
             ProtectedShellClassifier.IsProtectedSurface(
                 metadata.ProcessName,
@@ -161,13 +173,20 @@ internal static class ProtectedShellDetector
                 startMenuVisible,
                 rootProcessName,
                 popupOutsideDesktop,
-                taskbarMenu);
+                taskbarMenu,
+                inputPopup: inputHost && floating);
+
+        // Unknown IMEs and shared dialog hosts can use any class name.
+        // Never classify a whole process or desktop from its popup style.
+        var obscured = false;
+        if (floating && !isProtectedSurface && !elevated && !staticOnly && overlay != 0)
+        {
+            _refreshAfter = now + PopupRefreshMilliseconds;
+            obscured = IsAboveOverlay(rootWindow, overlay);
+        }
 
         _lastWindow = window;
-        _lastProtectedShell = isProtectedSurface;
-        _lastElevatedWindow = elevated;
-        _lastDpi = dpi;
-        return new ProtectedShellHit(isProtectedSurface, elevated, dpi);
+        return _lastHit = new ProtectedShellHit(isProtectedSurface, elevated, dpi, staticOnly, obscured);
     }
 
     private static ProtectedShellHit MissingHit(long now)
@@ -175,11 +194,30 @@ internal static class ProtectedShellDetector
         _lastWindow = nint.Zero;
         // Start may disappear one frame before the tray menu becomes
         // hittable. Bridge only that gap, never a positive desktop hit.
-        if ((_lastProtectedShell || _lastElevatedWindow) && now - _lastHitAt <= 100)
-            return new ProtectedShellHit(_lastProtectedShell, _lastElevatedWindow, _lastDpi);
+        if ((_lastHit.IsProtected || _lastHit.IsElevated || _lastHit.StaticOnly || _lastHit.Obscured) &&
+            now - _lastHitAt <= 100)
+            return _lastHit;
         _taskbarProcessId = 0;
-        _lastProtectedShell = _lastElevatedWindow = false;
-        return new ProtectedShellHit(false, false, NativeMethods.GetDpiForSystem());
+        return _lastHit = new ProtectedShellHit(false, false, NativeMethods.GetDpiForSystem());
+    }
+
+    private static bool IsFloatingPopup(nint window) =>
+        (NativeMethods.GetWindowLongPtr(window, NativeMethods.GwlStyle).ToInt64() & NativeMethods.WsPopup) != 0 &&
+        (NativeMethods.GetWindowLongPtr(window, NativeMethods.GwlExStyle) &
+            (NativeMethods.WsExNoActivate | NativeMethods.WsExTopmost)) != 0;
+
+    // Only invoked for the popup actually hit by the pointer, at most once
+    // per cache interval. Bound the walk in case the z-order changes mid-read.
+    private static bool IsAboveOverlay(nint popup, nint overlay)
+    {
+        var window = overlay;
+        for (var i = 0; i < 16; i++)
+        {
+            window = NativeMethods.GetWindow(window, NativeMethods.GwHwndPrev);
+            if (window == 0 || window == overlay) break;
+            if (window == popup) return true;
+        }
+        return false;
     }
 
     // null means that Windows supplied no usable owner. Never infer the owner
@@ -213,13 +251,22 @@ internal static class ProtectedShellDetector
         return false;
     }
 
+    internal static string ProcessNameOf(nint window)
+    {
+        NativeMethods.GetWindowThreadProcessId(window, out var pid);
+        return pid == 0 ? "" : GetProcessMetadata(pid).ProcessName;
+    }
+
     private static ProcessMetadata GetProcessMetadata(uint processId)
     {
+        // A client can restart or transition into a match while the tray
+        // application lives for days. Avoid pinning a reused PID indefinitely.
+        var now = Environment.TickCount64;
         lock (CacheSync)
         {
-            if (ProcessCache.TryGetValue(processId, out var cached))
+            if (ProcessCache.TryGetValue(processId, out var cached) && now < cached.Expires)
             {
-                return cached;
+                return cached.Value;
             }
         }
 
@@ -231,7 +278,7 @@ internal static class ProtectedShellDetector
                 ProcessCache.Clear();
             }
 
-            ProcessCache[processId] = metadata;
+            ProcessCache[processId] = (metadata, now + (metadata.ProcessName.Length == 0 ? 2_000 : 15_000));
         }
 
         return metadata;
@@ -248,7 +295,8 @@ internal static class ProtectedShellDetector
             var accessDenied = Marshal.GetLastWin32Error() == 5;
             return new ProcessMetadata(
                 string.Empty,
-                IsHigherIntegrity: accessDenied && CurrentIntegrityRid < 0x3000u);
+                IsHigherIntegrity: accessDenied && CurrentIntegrityRid < 0x3000u,
+                StaticOnly: accessDenied);
         }
 
         try
@@ -270,7 +318,11 @@ internal static class ProtectedShellDetector
             var isHigher = integrityRid > 0
                 ? integrityRid > CurrentIntegrityRid
                 : tokenError == 5 && CurrentIntegrityRid < 0x3000u;
-            return new ProcessMetadata(processName, isHigher);
+            // Do not turn a failed integrity query or a SYSTEM window into
+            // an animation target just because it is above our own level.
+            return new ProcessMetadata(processName, isHigher, integrityRid >= 0x4000u ||
+                (integrityRid == 0 && tokenError == 5) ||
+                (isHigher && (integrityRid == 0 || processName.Length == 0)));
         }
         finally
         {
@@ -368,11 +420,19 @@ internal static class ProtectedShellDetector
     {
         var window = NativeMethods.WindowFromPoint(point);
         var onHelper = PointerHostWindow != nint.Zero && window == PointerHostWindow;
-        if (!onHelper && (excludedWindow == nint.Zero || !BelongsToWindow(window, excludedWindow)))
-            return window;
+        var onOverlay = excludedWindow != 0 && BelongsToWindow(window, excludedWindow);
+        if (!onHelper && !onOverlay)
+        {
+            // A stationary particle layer can be under the cursor after a
+            // direction change. Never classify our own transparent popup
+            // as the application underneath it.
+            if (window == 0 || !HasTransparentExtendedStyle(window)) return window;
+            NativeMethods.GetWindowThreadProcessId(window, out var pid);
+            if (pid != Environment.ProcessId) return window;
+        }
 
         var candidate = NativeMethods.GetWindow(
-            onHelper ? PointerHostWindow : excludedWindow,
+            onOverlay ? excludedWindow : window,
             NativeMethods.GwHwndNext);
         for (var i = 0; candidate != nint.Zero && i < 256; i++)
         {
@@ -511,10 +571,24 @@ internal static class ProtectedShellDetector
 
     private readonly record struct ProcessMetadata(
         string ProcessName,
-        bool IsHigherIntegrity);
+        bool IsHigherIntegrity,
+        bool StaticOnly);
 
     internal readonly record struct ProtectedShellHit(
         bool IsProtected,
         bool IsElevated,
-        uint Dpi);
+        uint Dpi,
+        bool StaticOnly = false,
+        bool Obscured = false,
+        bool UseOriginalCursor = false)
+    {
+        public bool CanSendFrames => !StaticOnly && (IsProtected || IsElevated);
+
+        public ProtectedShellHit ForDisplay(ForegroundKind foreground, bool switching, bool fallback) =>
+            this with
+            {
+                IsProtected = IsProtected || switching || foreground == ForegroundKind.SystemOverlay,
+                StaticOnly = StaticOnly || foreground == ForegroundKind.Match || (Obscured && fallback)
+            };
+    }
 }

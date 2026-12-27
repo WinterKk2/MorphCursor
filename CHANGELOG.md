@@ -1,5 +1,15 @@
 # Changelog
 
+## 7.3.7
+
+[Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.7)
+
+- 14 种指针可独立设置大小。新增滚轮拉扯、弹出键帽和飞散字符，真实按键显示只在本次运行生效。
+- 新增默认关闭的键盘和鼠标统计，支持热力图、排行、五键和滚轮计数、屏幕与桌面移动距离。有线 G502 HERO 支持自动读取 DPI。
+- 改进高权限窗口和输入法显示，支持按应用避让，并减少形态过渡、统计页刷新与高频输入开销。
+- Added per-shape sizing, scroll feedback, keycaps, scattered symbols, optional local keyboard and mouse statistics, and DPI-based travel estimates.
+- Improved elevated-window and IME handling, added app exclusions and experimental Winlator support, and reduced rendering and statistics overhead.
+
 ## 7.3.6
 
 [Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.6)

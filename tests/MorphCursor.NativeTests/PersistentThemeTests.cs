@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.IO;
 using System.Text.Json;
 using Microsoft.Win32;
@@ -16,10 +17,12 @@ internal static class PersistentThemeTests
 
     internal static void Run()
     {
+        CheckAnimationLimits();
         var directory = Directory.CreateTempSubdirectory("MorphCursor.ThemeTest.");
         var registryPath = $@"Software\MorphCursor.Tests.{Guid.NewGuid():N}";
         try
         {
+            CheckEnlargedSystemCursors(directory.FullName);
             using var key = Registry.CurrentUser.CreateSubKey(registryPath);
             Exercise(directory.FullName, registryPath, key);
         }
@@ -28,7 +31,38 @@ internal static class PersistentThemeTests
             try { Registry.CurrentUser.DeleteSubKey(registryPath, throwOnMissingSubKey: false); }
             finally { directory.Delete(recursive: true); }
         }
-        Console.WriteLine("PASS isolated static cursor install, update, rollback, session recovery and exact restore");
+        Console.WriteLine("PASS static cursor sizes, hotspots, animation limits, install, update, rollback, session recovery and exact restore");
+    }
+
+    private static void CheckEnlargedSystemCursors(string directory)
+    {
+        var settings = PresetCatalog.Create(CursorPreset.WindowsClassic) with
+            { CursorSize = 1.47, LinkStyle = LinkCursorStyle.Hand };
+        var key = SystemCursorModeService.CreateSecureThemeKey(settings, 120);
+        byte[][] Render(int baseSize)
+        {
+            var paths = SystemCursorModeService.WriteSecureCursorFiles(directory, key with
+                { MinimumSide = SystemCursorScale.MinimumNativeSide(baseSize, 120) });
+            return [File.ReadAllBytes(paths.Arrow), File.ReadAllBytes(paths.Hand), File.ReadAllBytes(paths.IBeam)];
+        }
+        var original = Render(32);
+        var padded = Render(80);
+        for (int i = 0; i < original.Length; ++i)
+        {
+            Check(original[i][6] == 60 && padded[i][6] == 100 &&
+                original[i].AsSpan(10, 4).SequenceEqual(padded[i].AsSpan(10, 4)), "padded CUR hotspot");
+            // Directory and DIB headers occupy 62 bytes, pixel rows are bottom-up.
+            for (int y = 0; y < 100; ++y)
+            for (int x = 0; x < 100; ++x)
+            {
+                var pixel = BitConverter.ToUInt32(padded[i], 62 + ((99 - y) * 100 + x) * 4);
+                if (x < 60 && y < 60)
+                    Check(pixel == BitConverter.ToUInt32(original[i], 62 + ((59 - y) * 60 + x) * 4),
+                        "static image must remain unchanged");
+                else Check((pixel >> 24) == 0, "margin must be transparent");
+            }
+        }
+        Console.WriteLine("PASS 125% DPI, 147% Windows Classic, base 80: identical artwork and hotspots in all 3 CUR files");
     }
 
     private static void Exercise(string directory, string registryPath, RegistryKey key)
@@ -56,13 +90,27 @@ internal static class PersistentThemeTests
         Store Open() => new(directory, registryPath, Reload);
         var store = Open();
         var first = new CursorSettings();
-        var second = first with { BaseStyle = CursorBaseStyle.Dot, LinkStyle = LinkCursorStyle.Hand };
+        // Give each role a different width, even at 96 DPI. NWPen follows the global size.
+        var second = first with
+        {
+            CursorSize = 1.5,
+            BaseStyle = CursorBaseStyle.Dot,
+            LinkStyle = LinkCursorStyle.Hand,
+            ShapeSizes = new CursorSizes
+            {
+                Arrow = .5, Text = .5625, Wait = .625, Crosshair = .6875, UpArrow = .75,
+                Forbidden = .875, ResizeVertical = .9375, ResizeHorizontal = 1,
+                ResizeDiagonalDown = 1.0625, ResizeDiagonalUp = 1.125, Move = 1.1875,
+                Link = 1.25, AppStarting = 1.3125, Help = 1.375
+            }
+        };
         var original = Snapshot(key);
         Check(!store.Installed && !store.HasBackup, "new store");
         CheckRollback("install", () => store.Install(first, session));
         store.Install(first, session);
         Check(store.Installed && store.HasBackup && File.Exists(backup), "first installation");
         var firstFiles = ReadCursors(key, directory);
+        CheckGeometry(firstFiles, first, customized: false);
         var saved = new[] { "Arrow", "Hand", "IBeam" }.ToDictionary(name => name,
             name => new SystemCursorModeService.CursorRegistryValue(true, (string)key.GetValue(name)!,
                 (int)RegistryValueKind.String));
@@ -74,6 +122,7 @@ internal static class PersistentThemeTests
         CheckRollback("restore", () => store.Restore(session));
         store.Install(second, session);
         var updatedFiles = ReadCursors(key, directory);
+        CheckGeometry(updatedFiles, second, customized: true);
         Check(!StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(firstFiles[0].Path),
             Path.GetDirectoryName(updatedFiles[0].Path)), "updates must use a new directory");
         Check(!firstFiles[0].Bytes.SequenceEqual(updatedFiles[0].Bytes), "updated arrow image");
@@ -131,6 +180,47 @@ internal static class PersistentThemeTests
                 Open().Recover(null);
                 Check(reloads == completed && before.SequenceEqual(Snapshot(key)), $"{operation} recovery repeated");
             }
+        }
+    }
+
+    private static void CheckAnimationLimits()
+    {
+        var settings = new CursorSettings
+        {
+            CursorSize = 3,
+            ShapeSizes = new CursorSizes { Arrow = 2, Link = 2.1, AppStarting = .75 }
+        };
+        bool Supports(CursorState state) => SystemCursorModeService.SupportsNativeFrame(
+            new CursorSnapshot(0, 0, state, true, false, false, 0), settings, 192);
+        Check(Supports(CursorState.Arrow), "256px native animation allowed");
+        Check(!Supports(CursorState.Link), "oversized native link must stay static");
+        Check(Supports(CursorState.AppStarting), "large global size must not block small background pointer");
+        Check(!Supports(CursorState.Text), "unsupported native slot");
+    }
+
+    private static void CheckGeometry((string Path, byte[] Bytes)[] files, CursorSettings settings, bool customized)
+    {
+        var dpi = NativeMethods.GetDpiForSystem();
+        for (var i = 0; i < Roles.Length; i++)
+        {
+            var role = Roles[i];
+            var scale = customized && role != "NWPen" ? .5 + i / 16d : settings.CursorSize;
+            var size = SystemCursorScale.ResolveCanvasSize(scale, dpi);
+            var (x, y) = role switch
+            {
+                "Arrow" or "AppStarting" or "Help" when settings.BaseStyle != CursorBaseStyle.Dot => (1, 1),
+                "Hand" when settings.LinkStyle == LinkCursorStyle.Hand => (10, 2),
+                "UpArrow" => (16, 3),
+                "NWPen" => (4, 26),
+                _ => (16, 16)
+            };
+            // CUR directory hotspot coordinates and the underlying DIB width
+            // and height (XOR pixels plus AND mask) must agree at system DPI.
+            var data = files[i].Bytes.AsSpan();
+            Check(BinaryPrimitives.ReadInt32LittleEndian(data[26..]) == size &&
+                BinaryPrimitives.ReadInt32LittleEndian(data[30..]) == size * 2, $"{role} bitmap size");
+            Check(BinaryPrimitives.ReadUInt16LittleEndian(data[10..]) == Math.Round(x * size / 32d) &&
+                BinaryPrimitives.ReadUInt16LittleEndian(data[12..]) == Math.Round(y * size / 32d), $"{role} hotspot");
         }
     }
 

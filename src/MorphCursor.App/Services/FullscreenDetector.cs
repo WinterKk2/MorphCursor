@@ -1,5 +1,6 @@
 using System.Text;
 using MorphCursor.App.Interop;
+using MorphCursor.Core;
 
 namespace MorphCursor.App.Services;
 
@@ -22,8 +23,14 @@ internal static class FullscreenDetector
         nint ownSettingsWindow)
     {
         var foreground = NativeMethods.GetForegroundWindow();
-        if (ProtectedShellDetector.IsSystemOverlayForeground(foreground)) return false;
+        var kind = ProtectedShellDetector.ClassifyForeground(foreground);
+        if (kind == ProtectedShellDetector.ForegroundKind.SystemOverlay) return false;
+        if (kind == ProtectedShellDetector.ForegroundKind.Match) return true;
+        return IsFullscreen(foreground, ownOverlayWindow, ownSettingsWindow);
+    }
 
+    internal static bool IsFullscreen(nint foreground, nint ownOverlayWindow, nint ownSettingsWindow)
+    {
         if (NativeMethods.SHQueryUserNotificationState(out var notificationState) == 0 &&
             notificationState == NativeMethods.QunsRunningD3dFullScreen)
         {
@@ -57,6 +64,26 @@ internal static class FullscreenDetector
         }
 
         return NativeMethods.CoversMonitor(foreground);
+    }
+
+    internal static bool IsExcluded(CursorExclusions apps, nint foreground, nint overlay, int x, int y)
+    {
+        if (!apps.Enabled || foreground == 0) return false;
+        if (apps.Matches(ProtectedShellDetector.ProcessNameOf(foreground))) return true;
+        // Upscalers can be click-through while the source player retains focus.
+        // Only consider visible fullscreen surfaces above it on this monitor.
+        var window = foreground;
+        for (var depth = 0; depth < 48; depth++)
+        {
+            window = NativeMethods.GetWindow(window, NativeMethods.GwHwndPrev);
+            if (window == 0 || window == foreground) break;
+            if (window == overlay || !NativeMethods.IsWindowVisible(window) ||
+                !NativeMethods.GetWindowRect(window, out var rect) ||
+                x < rect.Left || x >= rect.Right || y < rect.Top || y >= rect.Bottom) continue;
+            if (NativeMethods.CoversMonitor(window) && !IsWindowCloaked(window) &&
+                apps.Matches(ProtectedShellDetector.ProcessNameOf(window))) return true;
+        }
+        return false;
     }
 
     private static bool IsWindowCloaked(nint window)

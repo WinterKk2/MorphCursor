@@ -10,7 +10,7 @@
   &nbsp;·&nbsp; <a href="README.zh-CN.md" lang="zh-CN">简体中文</a>
 </p>
 
-**[v7.3.6](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.6)** lets you keep your theme as static Windows cursors after exit, improves transitions across Windows menus, and reduces redundant redraws during holds and drags. [Update in place](#update-in-place) from 7.3.1 or later.
+**[v7.3.7](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.7)** adds per-shape sizing, scroll and keyboard effects, and optional local input statistics. [Update in place](#update-in-place) from 7.3.1 or later.
 
 ![MorphCursor 7.3.0 compares Chevron, Cut Arrow, Soft Dot and Windows Classic during left, middle and right clicks, text selection, link clicks and resizing](assets/morphcursor-presets.gif)
 
@@ -22,11 +22,22 @@
 
 **Windows 10 or 11, x64.** The release includes the .NET runtime.
 
+**Winlator, Wine, VMs and remote desktops (experimental)**
+If animation stops in a fullscreen container or the pointer flickers, try the optional Winlator compatibility mode in System Settings. It caps desktop and helper rendering at 60 FPS and native fallback at 30 FPS, and suspends ordinary fullscreen pausing. Detected League of Legends matches and application-drawn cursors still take priority. Turning the mode off restores your preferences. Android devices have not been tested. Host-side cursor composition and coordinate mapping can still cause issues. Please include your Winlator and Wine versions, container resolution, scaling and steps in [#6](https://github.com/WinterKk2/MorphCursor/issues/6).
+
 1. Download the ZIP ending in `-windows-x64.zip` from the [latest release](https://github.com/WinterKk2/MorphCursor/releases/latest) and extract the entire archive.
 2. Run `MorphCursor.exe` from the extracted folder to try it. For a Start menu shortcut, run `Install.cmd` instead, then launch MorphCursor from Start.
 3. Pick a preset in Settings and try the interactive playground (**交互试验场**). Drag across the sample text, then hover over the link and move away halfway through the transition.
 
 **Press `Ctrl+Alt+M` to pause animation and keep a static themed pointer.** Press it again to resume. Closing Settings keeps MorphCursor running. Double-click the tray icon to reopen Settings or right-click it and choose **退出** to quit and restore your previous Windows pointers. You can hide the tray icon in Settings and run MorphCursor.exe again to reopen Settings.
+
+## Input effects and statistics
+
+Set sizes for individual pointer shapes in **指针外观**. Under **运动手感**, try wheel stretch, blank keycaps or scattered symbols. Showing real keys is optional and resets each session. Turn it off before entering sensitive text or sharing your screen. Some password fields cannot be detected.
+
+In **按键统计**, keyboard and mouse counters are separately opt-in. See today's totals or lifetime counts, key rankings, five mouse buttons, wheel directions and distance. Screen travel uses sampled pixel positions. Desk travel uses relative motion and the DPI at the time. Moving a wired Logitech G502 HERO triggers periodic DPI checks. For other mice, enter the sensor DPI manually. Intervals without a known DPI only contribute to screen distance.
+
+Statistics stay in `%LOCALAPPDATA%\MorphCursor\key-statistics.json` for standard installations. The file stores aggregate counts, travel, date and settings. It contains no input text, key sequence, click locations or movement history. Turning off a counter preserves previous totals. Clear each device on its statistics page.
 
 ## Find the pointer
 

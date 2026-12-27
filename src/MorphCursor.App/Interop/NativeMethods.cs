@@ -10,6 +10,8 @@ internal static class NativeMethods
     internal const nint WsThickFrame = 0x00040000;
     internal const nint WsCaption = 0x00C00000;
     internal const nint WsMaximize = 0x01000000;
+    internal const long WsPopup = 0x80000000L;
+    internal const nint WsExTopmost = 0x00000008;
     internal const nint WsExTransparent = 0x00000020;
     internal const nint WsExToolWindow = 0x00000080;
     internal const nint WsExLayered = 0x00080000;
@@ -43,6 +45,7 @@ internal static class NativeMethods
     internal const uint VkM = 0x4D;
     internal const uint GaRoot = 2;
     internal const uint GwHwndNext = 2;
+    internal const uint GwHwndPrev = 3;
     internal const uint GwOwner = 4;
     internal const uint DwmwaCloaked = 14;
     internal static bool CoversMonitor(nint foreground)

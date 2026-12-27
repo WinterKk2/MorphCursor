@@ -59,6 +59,14 @@ public sealed class PresetProfiles
         settings with
         {
             LowPowerMode = globalSource.LowPowerMode,
+            CompatibilityMode = globalSource.CompatibilityMode,
+            ExcludedApps = globalSource.ExcludedApps,
+            KeyEffect = globalSource.KeyEffect,
+            KeycapSize = globalSource.KeycapSize,
+            KeyGlyphSize = globalSource.KeyGlyphSize,
+            WheelPullEnabled = globalSource.WheelPullEnabled,
+            KeyPulseEnabled = globalSource.KeyPulseEnabled,
+            ShowKeyLetters = globalSource.ShowKeyLetters && globalSource.KeyPulseEnabled,
             HideNativeCursor = globalSource.HideNativeCursor,
             ShellCursorFallback = globalSource.ShellCursorFallback,
             ShellCursorAnimation = globalSource.ShellCursorAnimation,

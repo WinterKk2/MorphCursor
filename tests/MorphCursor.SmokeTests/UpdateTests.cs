@@ -23,6 +23,11 @@ internal static class UpdateTests
 
     internal static void CompareVersions()
     {
+        var current = GitHubUpdates.Parse(Release("7.3.7"));
+        if (!current.IsNewerThan("7.3.6+commit") || !current.IsNewerThan("7.3.7-preview.9+commit") ||
+            current.IsNewerThan("7.3.7+commit") || current.IsNewerThan("7.3.8-preview.1"))
+            throw new Exception("Incorrect upgrade decision for the input statistics release.");
+
         var themeRelease = GitHubUpdates.Parse(Release("7.3.6"));
         if (!themeRelease.IsNewerThan("7.3.5+commit") || !themeRelease.IsNewerThan("7.3.6-preview.1+commit") ||
             themeRelease.IsNewerThan("7.3.6+commit") || themeRelease.IsNewerThan("7.3.7-preview.1"))

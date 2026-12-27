@@ -56,9 +56,10 @@ internal sealed partial class SystemCursorModeService : IDisposable
     private SystemCursorMode _mode;
     private ThemeKey? _themeKey;
     private ShellCursorAnimator? _animator;
+    private readonly NativeFrameBuffer _nativeFrames = new();
     private CursorSettings? _animationSettings;
     private bool _animationFailed;
-    private ThemeKey? _secureThemeKey;
+    private SecureThemeKey? _secureThemeKey;
     private CursorSchemeSnapshot? _originalCursorScheme;
     private bool _disposed;
 
@@ -119,7 +120,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             StopShellAnimation();
-            var key = CreateThemeKey(settings, targetDpi);
+            var key = CreateSecureThemeKey(settings, targetDpi);
             if (_mode == SystemCursorMode.Hidden &&
                 (!deferSecureSchemeSync || _originalCursorScheme is not null) &&
                 _secureThemeKey == key)
@@ -132,8 +133,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
                 var reloaded = false;
                 if (!deferSecureSchemeSync || _originalCursorScheme is null)
                 {
-                    EnsureSecureDesktopScheme(settings, targetDpi);
-                    reloaded = true;
+                    reloaded = EnsureSecureDesktopScheme(settings, key);
                 }
 
                 if (reloaded || _mode != SystemCursorMode.Hidden)
@@ -168,7 +168,8 @@ internal sealed partial class SystemCursorModeService : IDisposable
                 return;
             }
 
-            EnsureSecureDesktopScheme(settings, targetDpi);
+            if (!EnsureSecureDesktopScheme(settings, CreateSecureThemeKey(settings, targetDpi)))
+                return;
             foreach (var cursorId in SystemCursorIds)
             {
                 Install(cursorId, CreateTransparentCursor());
@@ -187,50 +188,49 @@ internal sealed partial class SystemCursorModeService : IDisposable
             var key = CreateThemeKey(settings, targetDpi);
             // Moving between monitors must not rewrite the registry or reload
             // the secure desktop scheme. Only the live image follows window DPI.
-            var secureKey = CreateThemeKey(settings, 0);
-            // Very large pointer/DPI combinations keep the static artwork.
-            var next = animate && !_animationFailed &&
-                ShellCursorAnimator.FrameSize(settings, key.SystemDpi) <= 256
-                ? settings : null;
-            if (_mode == SystemCursorMode.ShellTheme &&
-                _themeKey == key && _secureThemeKey == secureKey &&
-                _animationSettings == next)
+            var secureKey = CreateSecureThemeKey(settings, 0);
+            // Size limits apply to the active slot, not the entire theme.
+            var next = animate && !_animationFailed ? settings : null;
+            if (_mode == SystemCursorMode.ShellTheme && _themeKey == key && _secureThemeKey == secureKey)
             {
+                // Changing animation parameters or crossing into a static
+                // popup does not change the installed shape set. Restore
+                // only the slot that actually had a moving frame.
+                if (next == null && _animationSettings != null)
+                {
+                    if (_animator is { ActiveId: not 0 } active)
+                        RestoreShellSlot(active.ActiveId, settings, key);
+                    StopShellAnimation();
+                }
+                _animationSettings = next;
                 return;
             }
 
             StopShellAnimation();
             var systemDpi = key.SystemDpi;
-            var colors = NativeColors.From(settings);
-            var canvasSize = SystemCursorScale.ResolveCanvasSize(
-                settings.CursorSize,
-                systemDpi);
+            var colors = NativeColors.From(settings) with { MinimumSide = key.MinimumSide };
+            int Size(CursorState state) => SystemCursorScale.ResolveCanvasSize(settings.SizeFor(state), systemDpi);
 
             try
             {
-                EnsureSecureDesktopScheme(settings, secureKey.SystemDpi);
+                EnsureSecureDesktopScheme(settings, secureKey);
                 // Cover every ID hidden by ApplyHidden. This also avoids a
                 // reload of the original scheme between the two display modes.
                 var tip = settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1;
                 void Base(Graphics graphics, NativeColors color) =>
                     DrawBase(graphics, color, settings.BaseStyle, settings.StrokeWidth);
 
-                RestoreShellSlot(NativeMethods.IdcArrow, settings, systemDpi);
-                Install(NativeMethods.IdcUpArrow, CreateThemeCursor(colors, canvasSize, tip, tip, Base));
-                Install(NativeMethods.IdcWait, CreateThemeCursor(colors, canvasSize, 16, 16,
+                RestoreShellSlot(NativeMethods.IdcArrow, settings, key);
+                Install(NativeMethods.IdcUpArrow, CreateThemeCursor(colors, Size(CursorState.UpArrow), tip, tip, Base));
+                Install(NativeMethods.IdcWait, CreateThemeCursor(colors, Size(CursorState.Wait), 16, 16,
                     (g, c) => DrawBusyRing(g, c, settings.StrokeWidth, 16, 16, 9)));
-                Install(NativeMethods.IdcAppStarting, CreateThemeCursor(colors, canvasSize, tip, tip,
-                    (g, c) =>
-                    {
-                        Base(g, c);
-                        DrawBusyRing(g, c, settings.StrokeWidth, 24, 7, 4);
-                    }));
-                RestoreShellSlot(NativeMethods.IdcHand, settings, systemDpi);
+                RestoreShellSlot(NativeMethods.IdcAppStarting, settings, key);
+                RestoreShellSlot(NativeMethods.IdcHand, settings, key);
                 Install(
                     NativeMethods.IdcIBeam,
                     CreateThemeCursor(
                         colors,
-                        canvasSize,
+                        Size(CursorState.Text),
                         hotspotX: 16,
                         hotspotY: 16,
                         (graphics, color) => DrawIBeam(
@@ -241,7 +241,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
                     NativeMethods.IdcNo,
                     CreateThemeCursor(
                         colors,
-                        canvasSize,
+                        Size(CursorState.Forbidden),
                         hotspotX: 16,
                         hotspotY: 16,
                         (graphics, color) => DrawForbidden(
@@ -252,7 +252,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
                     NativeMethods.IdcCross,
                     CreateThemeCursor(
                         colors,
-                        canvasSize,
+                        Size(CursorState.Crosshair),
                         hotspotX: 16,
                         hotspotY: 16,
                         (graphics, color) => DrawCrosshair(
@@ -263,7 +263,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
                     NativeMethods.IdcHelp,
                     CreateThemeCursor(
                         colors,
-                        canvasSize,
+                        Size(CursorState.Help),
                         hotspotX: settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1,
                         hotspotY: settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1,
                         (graphics, color) => DrawHelp(
@@ -275,7 +275,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
                     NativeMethods.IdcSizeWe,
                     CreateThemeCursor(
                         colors,
-                        canvasSize,
+                        Size(CursorState.ResizeHorizontal),
                         hotspotX: 16,
                         hotspotY: 16,
                         (graphics, color) => DrawResize(
@@ -287,7 +287,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
                     NativeMethods.IdcSizeNs,
                     CreateThemeCursor(
                         colors,
-                        canvasSize,
+                        Size(CursorState.ResizeVertical),
                         hotspotX: 16,
                         hotspotY: 16,
                         (graphics, color) => DrawResize(
@@ -299,7 +299,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
                     NativeMethods.IdcSizeNwSe,
                     CreateThemeCursor(
                         colors,
-                        canvasSize,
+                        Size(CursorState.ResizeDiagonalDown),
                         hotspotX: 16,
                         hotspotY: 16,
                         (graphics, color) => DrawResize(
@@ -311,7 +311,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
                     NativeMethods.IdcSizeNeSw,
                     CreateThemeCursor(
                         colors,
-                        canvasSize,
+                        Size(CursorState.ResizeDiagonalUp),
                         hotspotX: 16,
                         hotspotY: 16,
                         (graphics, color) => DrawResize(
@@ -323,7 +323,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
                     NativeMethods.IdcSizeAll,
                     CreateThemeCursor(
                         colors,
-                        canvasSize,
+                        Size(CursorState.Move),
                         hotspotX: 16,
                         hotspotY: 16,
                         (graphics, color) => DrawMove(
@@ -349,10 +349,24 @@ internal sealed partial class SystemCursorModeService : IDisposable
     {
         _animationSettings = null;
         _animator?.Reset();
+        _nativeFrames.Clear();
     }
 
     internal bool ShowingShellTheme => _mode == SystemCursorMode.ShellTheme;
-    internal bool ShellAnimationEnabled => ShowingShellTheme && _animationSettings != null;
+
+    internal static bool SupportsNativeFrame(CursorSnapshot snapshot, CursorSettings settings, uint dpi) =>
+        ShellCursorAnimator.Slot(snapshot) != 0 &&
+        ShellCursorAnimator.FrameSize(settings, dpi, snapshot.State) <= PointerChannel.MaxSide;
+
+    internal bool CanAnimate(CursorSnapshot snapshot)
+    {
+        lock (_sync)
+        {
+            return !_disposed && ShowingShellTheme &&
+                _animationSettings is { } settings && _themeKey is { } key &&
+                SupportsNativeFrame(snapshot, settings, key.SystemDpi);
+        }
+    }
 
     // Called on the render dispatcher. No registry, file or cursor-scheme
     // reload on this path. Never install a frame during handoff or recovery.
@@ -366,16 +380,18 @@ internal sealed partial class SystemCursorModeService : IDisposable
 
             try
             {
-                _animator ??= new ShellCursorAnimator();
-                if (_animator.ActiveId != 0 && _animator.ActiveId != ShellCursorAnimator.Slot(snapshot))
+                var supported = SupportsNativeFrame(snapshot, settings, key.SystemDpi);
+                if (_animator is { ActiveId: not 0 } active &&
+                    (!supported || active.ActiveId != ShellCursorAnimator.Slot(snapshot)))
                 {
-                    // A hand/arrow must not retain a pressed pose if the next
-                    // window uses a different cursor or hides the pointer.
-                    RestoreShellSlot(_animator.ActiveId, settings, key.SystemDpi);
-                    _animator.Reset();
+                    // Release the old pose even when the next shape is static.
+                    RestoreShellSlot(active.ActiveId, settings, key);
+                    active.Reset();
                 }
+                if (!supported) return false;
+                _animator ??= new ShellCursorAnimator();
                 return _animator.Step(snapshot, settings, key.SystemDpi, now, delta,
-                    static (id, bitmap, hotspot) => Install(id, CreateFrameCursor(bitmap, hotspot)), finding);
+                    _nativeFrames.Present, finding);
             }
             catch (Exception ex) when (IsFrameError(ex))
             {
@@ -387,7 +403,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
                 StopShellAnimation();
                 if (last != 0)
                 {
-                    try { RestoreShellSlot(last, settings, key.SystemDpi); }
+                    try { RestoreShellSlot(last, settings, key); }
                     catch (Exception restore) when (IsFrameError(restore)) { Debug.WriteLine(restore); }
                 }
                 return false;
@@ -399,10 +415,17 @@ internal sealed partial class SystemCursorModeService : IDisposable
         CursorRecoveryGuard.IsRecoveryError(ex) || ex is ExternalException or ArgumentException
             or NotSupportedException or OutOfMemoryException;
 
-    private static void RestoreShellSlot(int id, CursorSettings settings, uint dpi)
+    private static void RestoreShellSlot(int id, CursorSettings settings, ThemeKey key)
     {
-        var size = SystemCursorScale.ResolveCanvasSize(settings.CursorSize, dpi);
-        var colors = NativeColors.From(settings);
+        var dpi = key.SystemDpi;
+        var state = id switch
+        {
+            NativeMethods.IdcHand => CursorState.Link,
+            NativeMethods.IdcAppStarting => CursorState.AppStarting,
+            _ => CursorState.Arrow
+        };
+        var size = SystemCursorScale.ResolveCanvasSize(settings.SizeFor(state), dpi);
+        var colors = NativeColors.From(settings) with { MinimumSide = key.MinimumSide };
         if (id == NativeMethods.IdcHand)
         {
             var hand = settings.LinkStyle == LinkCursorStyle.Hand;
@@ -458,6 +481,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
             }
 
             _guard.Dispose();
+            _nativeFrames.Dispose();
             _disposed = true;
         }
     }
@@ -520,49 +544,91 @@ internal sealed partial class SystemCursorModeService : IDisposable
     [DllImport("gdi32.dll", SetLastError = true)]
     private static extern nint CreateBitmap(int width, int height, uint planes, uint depth, nint bits);
 
-    // WPF already produces premultiplied BGRA. Copy directly into a top-down
-    // DIB instead of converting through GDI+, HICON and GetIconInfo each frame.
-    internal static unsafe nint CreateFrameCursor(BitmapSource image, int hotspot)
+    // CreateIconIndirect copies both bitmaps. Keep only one pair of staging
+    // bitmaps per animation under _sync. Windows still owns each installed
+    // cursor independently of subsequent frames, resizing or mode changes.
+    internal sealed class NativeFrameBuffer : IDisposable
     {
-        int size = image.PixelWidth;
-        if (size is < 1 or > PointerChannel.MaxSide || image.PixelHeight != size ||
-            image.Format != System.Windows.Media.PixelFormats.Pbgra32 || (uint)hotspot >= size)
-            throw new ArgumentException("Invalid cursor frame.");
-        var header = new BitmapInfoHeader
+        private NativeMethods.IconInfo _info;
+        private nint _bits;
+        private int _size;
+        internal Action<int, BitmapSource, int> Present { get; }
+
+        internal NativeFrameBuffer() =>
+            Present = (id, bitmap, hotspot) => Install(id, CreateCursor(bitmap, hotspot));
+
+        private void Resize(int size)
         {
-            Size = (uint)Marshal.SizeOf<BitmapInfoHeader>(), Width = size, Height = -size,
-            Planes = 1, BitCount = 32
-        };
-        var info = new NativeMethods.IconInfo { HotspotX = (uint)hotspot, HotspotY = (uint)hotspot };
-        try
+            Clear();
+            var header = new BitmapInfoHeader
+            {
+                Size = (uint)Marshal.SizeOf<BitmapInfoHeader>(), Width = size, Height = -size,
+                Planes = 1, BitCount = 32
+            };
+            try
+            {
+                _info.ColorBitmap = CreateDIBSection(0, ref header, 0, out _bits, 0, 0);
+                if (_info.ColorBitmap == 0 || _bits == 0) throw new Win32Exception();
+                _info.MaskBitmap = CreateBitmap(size, size, 1, 1, 0);
+                if (_info.MaskBitmap == 0) throw new Win32Exception();
+                _size = size;
+            }
+            catch
+            {
+                Clear();
+                throw;
+            }
+        }
+
+        internal unsafe nint CreateCursor(BitmapSource image, int hotspot)
         {
-            info.ColorBitmap = CreateDIBSection(0, ref header, 0, out var bits, 0, 0);
-            if (info.ColorBitmap == 0 || bits == 0) throw new Win32Exception();
-            image.CopyPixels(System.Windows.Int32Rect.Empty, bits, size * size * 4, size * 4);
+            int size = image.PixelWidth;
+            if (size is < 1 or > PointerChannel.MaxSide || image.PixelHeight != size ||
+                image.Format != System.Windows.Media.PixelFormats.Pbgra32 || (uint)hotspot >= size)
+                throw new ArgumentException("Invalid cursor frame.");
+            if (_size != size) Resize(size);
+            _info.HotspotX = _info.HotspotY = (uint)hotspot;
+            image.CopyPixels(System.Windows.Int32Rect.Empty, _bits, size * size * 4, size * 4);
             // CreateIconIndirect premultiplies the color plane itself. Undo
             // WPF's multiplication for translucent pixels only, in place.
-            var pixels = new Span<uint>((void*)bits, size * size);
-            foreach (ref uint pixel in pixels)
+            Unpremultiply(new Span<uint>((void*)_bits, size * size));
+            var cursor = NativeMethods.CreateIconIndirect(ref _info);
+            if (cursor == 0) throw new Win32Exception();
+            return cursor;
+        }
+
+        internal static void Unpremultiply(Span<uint> pixels)
+        {
+            // Most of the native canvas is transparent padding. The runtime
+            // can skip these runs in vector-sized blocks without sampling.
+            for (int i = 0; i < pixels.Length; i++)
             {
-                uint alpha = pixel >> 24;
+                if (pixels[i] == 0)
+                {
+                    int next = pixels[i..].IndexOfAnyExcept(0u);
+                    if (next < 0) break;
+                    i += next;
+                }
+                uint pixel = pixels[i], alpha = pixel >> 24;
                 if (alpha is 0 or 255) continue;
                 uint half = alpha / 2;
                 uint r = (((pixel >> 16) & 255) * 255 + half) / alpha;
                 uint g = (((pixel >> 8) & 255) * 255 + half) / alpha;
                 uint b = ((pixel & 255) * 255 + half) / alpha;
-                pixel = (alpha << 24) | (r << 16) | (g << 8) | b;
+                pixels[i] = (alpha << 24) | (r << 16) | (g << 8) | b;
             }
-            info.MaskBitmap = CreateBitmap(size, size, 1, 1, 0);
-            if (info.MaskBitmap == 0) throw new Win32Exception();
-            var cursor = NativeMethods.CreateIconIndirect(ref info);
-            if (cursor == 0) throw new Win32Exception();
-            return cursor;
         }
-        finally
+
+        internal void Clear()
         {
-            if (info.ColorBitmap != 0) NativeMethods.DeleteObject(info.ColorBitmap);
-            if (info.MaskBitmap != 0) NativeMethods.DeleteObject(info.MaskBitmap);
+            if (_info.ColorBitmap != 0) NativeMethods.DeleteObject(_info.ColorBitmap);
+            if (_info.MaskBitmap != 0) NativeMethods.DeleteObject(_info.MaskBitmap);
+            _info = default;
+            _bits = 0;
+            _size = 0;
         }
+
+        public void Dispose() => Clear();
     }
 
     internal static nint CreateBitmapCursor(Bitmap bitmap, int x, int y)
@@ -612,9 +678,10 @@ internal sealed partial class SystemCursorModeService : IDisposable
         int canvasSize,
         Action<Graphics, NativeColors> draw)
     {
+        var side = Math.Max(canvasSize, colors.MinimumSide);
         var bitmap = new Bitmap(
-            canvasSize,
-            canvasSize,
+            side,
+            side,
             PixelFormat.Format32bppArgb);
         using var graphics = Graphics.FromImage(bitmap);
         graphics.Clear(Color.Transparent);
@@ -626,15 +693,14 @@ internal sealed partial class SystemCursorModeService : IDisposable
         return bitmap;
     }
 
-    private void EnsureSecureDesktopScheme(
+    private bool EnsureSecureDesktopScheme(
         CursorSettings settings,
-        uint targetDpi)
+        SecureThemeKey key)
     {
-        var key = CreateThemeKey(settings, targetDpi);
         if (_secureThemeKey == key &&
             _originalCursorScheme is not null)
         {
-            return;
+            return false;
         }
 
         if (_originalCursorScheme is null)
@@ -646,57 +712,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
             _originalCursorScheme = original;
         }
 
-        var colors = NativeColors.From(settings);
-        var canvasSize = SystemCursorScale.ResolveCanvasSize(
-            settings.CursorSize,
-            key.SystemDpi);
-        Directory.CreateDirectory(SecureCursorDirectory);
-
-        var arrowPath = Path.Combine(
-            SecureCursorDirectory,
-            "arrow.cur");
-        var handPath = Path.Combine(
-            SecureCursorDirectory,
-            "hand.cur");
-        var iBeamPath = Path.Combine(
-            SecureCursorDirectory,
-            "ibeam.cur");
-
-        SaveThemeCursor(
-            arrowPath,
-            colors,
-            canvasSize,
-            settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1,
-            settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1,
-            (graphics, color) =>
-                DrawBase(
-                    graphics,
-                    color,
-                    settings.BaseStyle,
-                    settings.StrokeWidth));
-        SaveThemeCursor(
-            handPath,
-            colors,
-            canvasSize,
-            settings.LinkStyle == LinkCursorStyle.Hand ? 10 : 16,
-            settings.LinkStyle == LinkCursorStyle.Hand ? 2 : 16,
-            (graphics, color) =>
-                DrawLinkCursor(
-                    graphics,
-                    color,
-                    settings.LinkStyle,
-                    settings.StrokeWidth));
-        SaveThemeCursor(
-            iBeamPath,
-            colors,
-            canvasSize,
-            16,
-            16,
-            (graphics, color) =>
-                DrawIBeam(
-                    graphics,
-                    color,
-                    settings.StrokeWidth));
+        var (arrowPath, handPath, iBeamPath) = WriteSecureCursorFiles(SecureCursorDirectory, key);
 
         using var cursorKey = Registry.CurrentUser.OpenSubKey(
             CursorRegistryPath,
@@ -722,6 +738,86 @@ internal sealed partial class SystemCursorModeService : IDisposable
         // MorphCursor fallback without placing an overlay on that desktop.
         ReloadSystemScheme();
         _secureThemeKey = key;
+        return true;
+    }
+
+    internal static (string Arrow, string Hand, string IBeam) WriteSecureCursorFiles(string directory, SecureThemeKey key)
+    {
+        var colors = new NativeColors(ParseColor(key.Colors.Fill), ParseColor(key.Colors.Outline), key.MinimumSide);
+        Directory.CreateDirectory(directory);
+
+        var arrowPath = Path.Combine(
+            directory,
+            "arrow.cur");
+        var handPath = Path.Combine(
+            directory,
+            "hand.cur");
+        var iBeamPath = Path.Combine(
+            directory,
+            "ibeam.cur");
+
+        SaveThemeCursor(
+            arrowPath,
+            colors,
+            key.ArrowSize,
+            key.BaseStyle == CursorBaseStyle.Dot ? 16 : 1,
+            key.BaseStyle == CursorBaseStyle.Dot ? 16 : 1,
+            (graphics, color) =>
+                DrawBase(
+                    graphics,
+                    color,
+                    key.BaseStyle,
+                    key.StrokeWidth));
+        SaveThemeCursor(
+            handPath,
+            colors,
+            key.LinkSize,
+            key.LinkStyle == LinkCursorStyle.Hand ? 10 : 16,
+            key.LinkStyle == LinkCursorStyle.Hand ? 2 : 16,
+            (graphics, color) =>
+                DrawLinkCursor(
+                    graphics,
+                    color,
+                    key.LinkStyle,
+                    key.StrokeWidth));
+        SaveThemeCursor(
+            iBeamPath,
+            colors,
+            key.TextSize,
+            16,
+            16,
+            (graphics, color) =>
+                DrawIBeam(
+                    graphics,
+                    color,
+                    key.StrokeWidth));
+
+        return (arrowPath, handPath, iBeamPath);
+    }
+
+    private static int MinimumNativeSide(uint dpi)
+    {
+        try
+        {
+            using var cursors = Registry.CurrentUser.OpenSubKey(CursorRegistryPath, writable: false);
+            return cursors?.GetValue("CursorBaseSize") is int size
+                ? SystemCursorScale.MinimumNativeSide(size, dpi) : 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return 0;
+        }
+    }
+
+    // Only these three files are installed temporarily. Compare their actual
+    // pixel sizes so unrelated shape edits never force a system scheme reload.
+    internal static SecureThemeKey CreateSecureThemeKey(CursorSettings settings, uint targetDpi)
+    {
+        var dpi = targetDpi == 0 ? NativeMethods.GetDpiForSystem() : targetDpi;
+        int Size(CursorState state) => SystemCursorScale.ResolveCanvasSize(settings.SizeFor(state), dpi);
+        return new SecureThemeKey(settings.BaseStyle, settings.LinkStyle, CursorColors.Resolve(settings),
+            settings.StrokeWidth, Size(CursorState.Arrow), Size(CursorState.Link), Size(CursorState.Text),
+            MinimumNativeSide(dpi));
     }
 
     private static ThemeKey CreateThemeKey(
@@ -738,7 +834,8 @@ internal sealed partial class SystemCursorModeService : IDisposable
             CursorColors.Resolve(settings),
             settings.StrokeWidth,
             settings.CursorSize,
-            systemDpi);
+            settings.ShapeSizes,
+            systemDpi, MinimumNativeSide(systemDpi));
     }
 
     private static void SaveThemeCursor(
@@ -1409,7 +1506,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
             LineJoin = LineJoin.Round
         };
 
-    private readonly record struct NativeColors(Color Fill, Color Outline)
+    private readonly record struct NativeColors(Color Fill, Color Outline, int MinimumSide = 0)
     {
         public static NativeColors From(CursorSettings settings)
         {
@@ -1452,7 +1549,19 @@ internal sealed partial class SystemCursorModeService : IDisposable
         CursorColors Colors,
         double StrokeWidth,
         double CursorSize,
-        uint SystemDpi);
+        CursorSizes ShapeSizes,
+        uint SystemDpi,
+        int MinimumSide);
+
+    internal readonly record struct SecureThemeKey(
+        CursorBaseStyle BaseStyle,
+        LinkCursorStyle LinkStyle,
+        CursorColors Colors,
+        double StrokeWidth,
+        int ArrowSize,
+        int LinkSize,
+        int TextSize,
+        int MinimumSide);
 
     internal sealed record CursorSchemeSnapshot(
         Dictionary<string, CursorRegistryValue> Values, Guid? Session = null);

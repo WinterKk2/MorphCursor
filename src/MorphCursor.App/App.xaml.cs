@@ -15,6 +15,7 @@ public partial class App : System.Windows.Application
 {
     private MorphCursor.Core.CursorSettings? _settings;
     private SettingsStore? _settingsStore;
+    private KeyStatisticsStore? _statisticsStore;
     private PresetProfiles? _presetProfiles;
     private OverlayWindow? _overlayWindow;
     private SettingsWindow? _settingsWindow;
@@ -32,11 +33,9 @@ public partial class App : System.Windows.Application
     private string? _metricsOutputPath;
     private bool _metricsWritten;
     private bool _cursorModeEnabled = true;
-    private bool _pointerOverProtectedShell;
-    private bool _pointerOverElevatedWindow;
+    private ProtectedShellDetector.ProtectedShellHit _hit = new(false, false, 96);
     private bool _fullscreenYieldActive;
     private bool _secureDesktopActive;
-    private uint _protectedShellDpi = 96;
     private bool _cursorModeErrorShown;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -96,17 +95,27 @@ public partial class App : System.Windows.Application
         });
 
         var source = new SettingsStore();
+        string? previousStatistics = null;
         _settingsStore = source;
         if (UsesTrialProfile)
         {
             var trials = Path.Combine(Path.GetDirectoryName(source.UserSettingsPath)!, "Preview");
             var bundled = Path.Combine(AppContext.BaseDirectory, "settings.json");
 #if MORPHCURSOR_PREVIEW
-            var folder = "LocalAccess";
+            var folder = "MouseTravel";
 #else
             var marker = Path.Combine(AppContext.BaseDirectory, "MorphCursor.preview");
             var folder = (File.Exists(marker) ? File.ReadAllText(marker).Trim() : "") switch
             {
+                "MouseTravel" => "MouseTravel",
+                "InputStats" => "InputStats",
+                "KeyStats" => "KeyStats",
+                "MultiCaps" => "MultiCaps",
+                "FreeBurst" => "FreeBurst",
+                "KeyBurst" => "KeyBurst",
+                "Keycaps" => "Keycaps",
+                "ShapeFeedback" => "ShapeFeedback",
+                "ElevatedMotion" => "ElevatedMotion",
                 "LocalAccess" => "LocalAccess",
                 "ShellAccess" => "ShellAccess",
                 "ShellMotion" => "ShellMotion",
@@ -121,6 +130,14 @@ public partial class App : System.Windows.Application
             };
 #endif
             var finderTrial = Path.Combine(trials, folder, "settings.json");
+            if (folder == "InputStats")
+                previousStatistics = Path.Combine(trials, "KeyStats", "key-statistics.json");
+            if (folder == "MouseTravel")
+            {
+                previousStatistics = Path.Combine(trials, "InputStats", "key-statistics.json");
+                if (!File.Exists(previousStatistics))
+                    previousStatistics = Path.Combine(trials, "KeyStats", "key-statistics.json");
+            }
             var formerTrial = Path.Combine(trials, "FinderSparkle", "settings.json");
             if (!File.Exists(formerTrial))
                 formerTrial = Path.Combine(trials, "FinderJelly", "settings.json");
@@ -135,6 +152,17 @@ public partial class App : System.Windows.Application
             _settingsStore = new SettingsStore(finderTrial, bundled);
             if (File.Exists(finderTrial))
                 source = _settingsStore;
+            else if (folder is "ElevatedMotion" or "ShapeFeedback" or "Keycaps" or "KeyBurst" or "FreeBurst" or "MultiCaps" or "KeyStats" or "InputStats" or "MouseTravel")
+            {
+                string[] profiles = ["LocalAccess", "ElevatedMotion", "ShapeFeedback", "Keycaps", "KeyBurst", "FreeBurst", "MultiCaps", "KeyStats", "InputStats", "MouseTravel"];
+                for (int i = Array.IndexOf(profiles, folder) - 1; i >= 0; i--)
+                {
+                    var previous = Path.Combine(trials, profiles[i], "settings.json");
+                    if (!File.Exists(previous)) continue;
+                    source = new SettingsStore(previous, bundled);
+                    break;
+                }
+            }
             else if (folder is not ("ShellMotion" or "ShellAccess" or "LocalAccess") && File.Exists(formerTrial) && File.GetLastWriteTimeUtc(formerTrial) >= File.GetLastWriteTimeUtc(source.UserSettingsPath))
                 source = new SettingsStore(formerTrial, bundled);
         }
@@ -186,6 +214,7 @@ public partial class App : System.Windows.Application
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
         AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
 
+        _statisticsStore = new KeyStatisticsStore(_settingsStore.UserSettingsPath, previousStatistics);
         StartPointerAndTray();
         if (_cursorModeErrorShown && _receivingUpdate)
         {
@@ -226,21 +255,18 @@ public partial class App : System.Windows.Application
         {
             UpdateShellFrame = RenderShellFrame,
             CanAnimateShell = snapshot => CanUseUiAccess
-                ? SupportsUiAccessFrame(snapshot, _settings, _protectedShellDpi)
-                : _systemCursorMode?.ShellAnimationEnabled == true &&
-                    Rendering.ShellCursorAnimator.Slot(snapshot) != 0
+                ? SupportsUiAccessFrame(snapshot, _settings, _hit.Dpi)
+                : _systemCursorMode?.CanAnimate(snapshot) == true
         };
+        if (_statisticsStore != null) _overlayWindow.SetStatistics(_statisticsStore.Counts);
         _overlayWindow.EmergencyToggleRequested +=
             (_, _) => ToggleCursorMode();
-        _overlayWindow.ProtectedShellChanged +=
-            OnProtectedShellChanged;
-        _overlayWindow.FullscreenYieldChanged +=
-            OnFullscreenYieldChanged;
+        _overlayWindow.PointerEnvironmentChanged += OnPointerEnvironmentChanged;
         _overlayWindow.SetOwnSettingsWindowHandleProvider(
             () => _settingsWindow is null
                 ? nint.Zero
                 : new System.Windows.Interop.WindowInteropHelper(_settingsWindow).Handle);
-        if (!_cursorModeEnabled)
+        if (!_cursorModeEnabled || _secureDesktopActive)
             _overlayWindow.SetPaused(true);
         _overlayWindow.Show();
         if (!_cursorModeEnabled)
@@ -265,6 +291,7 @@ public partial class App : System.Windows.Application
             initialDiagnostics: _settings.ShowDiagnostics,
             initialShowTrayIcon: _settings.ShowTrayIcon,
             exitApplication: ExitApplication);
+        if (_settings.CompatibilityMode) _trayIcon.UpdateSettings(_settings);
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -289,6 +316,7 @@ public partial class App : System.Windows.Application
             Debug.WriteLine(ex);
         }
         _trayIcon?.Dispose();
+        _statisticsStore?.Dispose();
         _singleInstance?.Dispose();
         _settingsWindow?.Close();
         _overlayWindow?.Close();
@@ -321,6 +349,11 @@ public partial class App : System.Windows.Application
             SetAutoStart,
             GetPresetSettings,
             ApplySettings);
+        if (_statisticsStore != null)
+            _settingsWindow.BindStatistics(_statisticsStore,
+                () => _overlayWindow?.SetStatistics(_statisticsStore.Counts),
+                () => _overlayWindow?.CountingKeys == true,
+                () => _overlayWindow?.CountingMouse == true);
         BindUpdateControls(_settingsWindow);
         BindUiAccess(_settingsWindow);
         BindSystemCursorThemeControls(_settingsWindow);
@@ -340,7 +373,7 @@ public partial class App : System.Windows.Application
         if (_cursorModeEnabled)
         {
             _cursorModeErrorShown = false;
-            _overlayWindow.SetPaused(false);
+            _overlayWindow.SetPaused(_secureDesktopActive);
             _overlayWindow.Show();
             UpdateNativeCursorMode();
         }
@@ -459,27 +492,30 @@ public partial class App : System.Windows.Application
         ScheduleSettingsSave(_settings);
     }
 
-    private void OnProtectedShellChanged(
-        bool isProtectedShell,
-        bool isElevatedWindow,
-        uint dpi)
+    private void OnPointerEnvironmentChanged(
+        ProtectedShellDetector.ProtectedShellHit hit, bool fullscreenYieldActive)
     {
-        if (!_blockedHere && _pointerOverProtectedShell == isProtectedShell &&
-            _pointerOverElevatedWindow == isElevatedWindow && _protectedShellDpi == dpi)
+        if (!_blockedHere && _hit == hit && _fullscreenYieldActive == fullscreenYieldActive)
             return;
         _blockedHere = false;
-        _pointerOverProtectedShell = isProtectedShell;
-        _pointerOverElevatedWindow = isElevatedWindow;
-        _protectedShellDpi = dpi;
+        _hit = hit;
+        _fullscreenYieldActive = fullscreenYieldActive;
         // On native entry install the visible cursor before hiding WPF. On
         // exit keep that one cursor through any transient desktop hits.
-        var holdNative = !_hostReady && !isProtectedShell && !isElevatedWindow &&
-            _systemCursorMode?.ShowingShellTheme == true &&
-            _settings is { ShellCursorFallback: true, HideNativeCursor: true };
+        var holdNative = ShouldHoldNativeShell(_settings, hit, fullscreenYieldActive,
+            _systemCursorMode?.ShowingShellTheme == true, _usingUiAccess || _channel?.Active == true);
         if (_overlayWindow != null) _overlayWindow.HoldNativeShell = holdNative;
         if (CanUseUiAccess || holdNative) QueueNativeCursorModeUpdate();
         else UpdateNativeCursorMode();
     }
+
+    // A running helper may be blocked, occluded or unable to draw this
+    // surface. Hold the actual native fallback across a transient desktop
+    // sample, but never compete with a submitted or acknowledged helper.
+    internal static bool ShouldHoldNativeShell(CursorSettings? settings,
+        ProtectedShellDetector.ProtectedShellHit hit, bool yielding, bool nativeVisible, bool helperActive) =>
+        nativeVisible && !helperActive && !hit.CanSendFrames && !hit.StaticOnly && !yielding &&
+        settings is { ShellCursorFallback: true, HideNativeCursor: true };
 
     // Popup child windows can report a short-lived desktop hit while a shell
     // menu is being composed. Coalesce those transitions so SetSystemCursor
@@ -505,17 +541,6 @@ public partial class App : System.Windows.Application
         if (_shellModeUpdatePending) UpdateNativeCursorMode();
     }
 
-    private void OnFullscreenYieldChanged(bool fullscreenYieldActive)
-    {
-        if (_fullscreenYieldActive == fullscreenYieldActive)
-        {
-            return;
-        }
-
-        _fullscreenYieldActive = fullscreenYieldActive;
-        UpdateNativeCursorMode();
-    }
-
     private void OnSecureDesktopChanged(bool secureDesktopActive)
     {
         Dispatcher.BeginInvoke(
@@ -528,6 +553,7 @@ public partial class App : System.Windows.Application
                 }
 
                 _secureDesktopActive = secureDesktopActive;
+                _overlayWindow?.SetPaused(secureDesktopActive || !_cursorModeEnabled);
                 UpdateNativeCursorMode();
             });
     }
@@ -555,19 +581,19 @@ public partial class App : System.Windows.Application
         {
             CancelShellModeUpdate();
             if (SyncAccessFrame() == PointerFrameState.Pending) return;
-            if (!_settings.HideNativeCursor || (!_cursorModeEnabled && _cursorModeErrorShown))
+            if (_hit.UseOriginalCursor || !_settings.HideNativeCursor || (!_cursorModeEnabled && _cursorModeErrorShown))
             {
                 _systemCursorMode.Restore();
             }
             else if (!_usingUiAccess && CursorVisibilityPolicy.ShouldUseStaticTheme(
-                _settings, _cursorModeEnabled, _secureDesktopActive, _pointerOverProtectedShell,
-                _pointerOverElevatedWindow, _fullscreenYieldActive))
+                _settings, _cursorModeEnabled, _secureDesktopActive, _hit.IsProtected,
+                _hit.IsElevated, _fullscreenYieldActive, _hit.StaticOnly))
             {
                 _systemCursorMode.ApplyShellTheme(_settings,
-                    _secureDesktopActive ? NativeMethods.GetDpiForSystem() : _protectedShellDpi,
+                    _secureDesktopActive ? NativeMethods.GetDpiForSystem() : _hit.Dpi,
                     CursorVisibilityPolicy.ShouldAnimateShell(_settings, _cursorModeEnabled,
-                        _secureDesktopActive, _pointerOverProtectedShell,
-                        _pointerOverElevatedWindow, _fullscreenYieldActive));
+                        _secureDesktopActive, _hit.IsProtected,
+                        _hit.IsElevated, _fullscreenYieldActive, _hit.StaticOnly));
             }
             else
             {
@@ -621,8 +647,8 @@ public partial class App : System.Windows.Application
             !_cursorModeEnabled ||
             !_settings.HideNativeCursor ||
             _secureDesktopActive ||
-            _pointerOverElevatedWindow ||
-            (_settings.ShellCursorFallback && _pointerOverProtectedShell) ||
+            _hit.IsElevated || _hit.StaticOnly ||
+            (_settings.ShellCursorFallback && _hit.IsProtected) ||
             (_settings.PauseInFullscreen && _fullscreenYieldActive))
         {
             return;
@@ -765,6 +791,13 @@ public partial class App : System.Windows.Application
             settings = PresetCatalog.Create(preset) with
             {
                 LinkStyle = settings.LinkStyle,
+                WheelPullEnabled = settings.WheelPullEnabled,
+                KeyPulseEnabled = settings.KeyPulseEnabled,
+                KeyEffect = settings.KeyEffect,
+                KeycapSize = settings.KeycapSize,
+                KeyGlyphSize = settings.KeyGlyphSize,
+                CompatibilityMode = settings.CompatibilityMode,
+                ExcludedApps = settings.ExcludedApps,
                 HideNativeCursor = settings.HideNativeCursor,
                 ShellCursorFallback = settings.ShellCursorFallback,
                 ShellCursorAnimation = settings.ShellCursorAnimation,

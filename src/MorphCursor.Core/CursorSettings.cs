@@ -9,15 +9,41 @@ public sealed record CursorSettings
     public int RefreshRate { get; init; } = 144;
 
     public bool LowPowerMode { get; init; }
+    public bool CompatibilityMode { get; init; }
+    public string ExcludedApps { get; init; } = "";
 
     [System.Text.Json.Serialization.JsonIgnore]
-    public int EffectiveRefreshRate => Math.Clamp(RefreshRate, 30, LowPowerMode ? 60 : 240);
+    public int EffectiveRefreshRate => Math.Clamp(RefreshRate, 30, LowPowerMode || CompatibilityMode ? 60 : 240);
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool EffectivePauseInFullscreen => PauseInFullscreen && !CompatibilityMode;
 
     public double FollowFrequency { get; init; } = FollowProfile.Balanced.Frequency;
 
     public double DampingRatio { get; init; } = FollowProfile.Balanced.Damping;
 
     public double CursorSize { get; init; } = 1.0;
+
+    public CursorSizes ShapeSizes { get; init; } = CursorSizes.Empty;
+
+    public double SizeFor(CursorState state) => ShapeSizes[state] ?? CursorSize;
+
+    public bool WheelPullEnabled { get; init; } = true;
+
+    public bool KeyPulseEnabled { get; init; }
+    public KeyboardEffect KeyEffect { get; init; }
+    public double KeycapSize { get; init; } = 1;
+    public double KeyGlyphSize { get; init; } = 1;
+
+    // Always opt in again after restart. Never import this from a theme.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ShowKeyLetters { get; init; }
+
+    // Save a single scatter style. The renderer may show key names for this
+    // session, but that choice must not travel with a theme or settings file.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public KeyboardEffect EffectiveKeyEffect => KeyEffect == KeyboardEffect.Keycap ? KeyboardEffect.Keycap :
+        KeyPulseEnabled && ShowKeyLetters ? KeyboardEffect.KeyGlyph : KeyboardEffect.Symbols;
 
     public string AccentColor { get; init; } = "#70F6D2";
 
@@ -81,6 +107,12 @@ public sealed record CursorSettings
 
     private CursorSettings Normalize(FollowProfile motion) => this with
     {
+        ExcludedApps = (ExcludedApps is { Length: > 512 } ? ExcludedApps[..512] : ExcludedApps ?? "").Trim(),
+        KeyEffect = KeyEffect is KeyboardEffect.Symbols or KeyboardEffect.KeyGlyph
+            ? KeyboardEffect.Symbols : KeyboardEffect.Keycap,
+        KeycapSize = double.IsFinite(KeycapSize) ? Math.Clamp(KeycapSize, .5, 2) : 1,
+        KeyGlyphSize = double.IsFinite(KeyGlyphSize) ? Math.Clamp(KeyGlyphSize, .5, 2) : 1,
+        ShowKeyLetters = ShowKeyLetters && KeyPulseEnabled && Enum.IsDefined(KeyEffect),
         LinkStyle = Enum.IsDefined(LinkStyle)
             ? LinkStyle
             : LinkCursorStyle.Circle,
@@ -98,9 +130,10 @@ public sealed record CursorSettings
             && AnimationRevision < 3
             && Math.Abs(CursorSize - 0.78) < 0.0001
                 ? 0.94
-                : CursorSize,
+                : double.IsFinite(CursorSize) ? CursorSize : 1,
             0.5,
             3.0),
+        ShapeSizes = ShapeSizes?.Normalize() ?? CursorSizes.Empty,
         TransitionSpeed = Math.Clamp(TransitionSpeed, 1, 30),
         VelocityStretchStrength = Math.Clamp(VelocityStretchStrength, 0, 5.0),
         InertiaSpeed = Math.Clamp(InertiaSpeed, 1, 30),

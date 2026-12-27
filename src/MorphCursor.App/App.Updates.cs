@@ -229,7 +229,8 @@ public partial class App
                 throw new IOException("设置未保存，已停止更新。");
             // Keep trial preferences isolated even after installing a stable executable.
             if (UsesTrialProfile && !File.Exists(Path.Combine(AppContext.BaseDirectory, "MorphCursor.preview")))
-                File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "MorphCursor.preview"), "LocalAccess");
+                File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "MorphCursor.preview"),
+                    new DirectoryInfo(Path.GetDirectoryName(_settingsStore!.UserSettingsPath)!).Name);
             _switchingUpdate = true;
             SetUpdateStatus($"正在切换至 v{latest.Version}，保留当前配置…");
             if (_settingsWindow != null) _settingsWindow.IsEnabled = false;
@@ -297,12 +298,13 @@ public partial class App
         _pointerYielded = true;
         StopUiAccess("", refresh: false);
         _overlayWindow?.SetPaused(true);
+        _statisticsStore?.Flush();
         _overlayWindow?.Close();
         _overlayWindow = null;
         _trayIcon?.Dispose();
         _trayIcon = null;
         if (_settings!.HideNativeCursor)
-            _systemCursorMode!.ApplyShellTheme(_settings, _protectedShellDpi);
+            _systemCursorMode!.ApplyShellTheme(_settings, _hit.Dpi);
         _singleInstance?.Dispose();
         _singleInstance = null;
     }
@@ -318,7 +320,8 @@ public partial class App
         _singleInstance.ListenForActivation(() => Dispatcher.BeginInvoke(OpenSettings));
         _pointerYielded = false;
         _systemCursorMode!.Restore();
-        _pointerOverProtectedShell = _pointerOverElevatedWindow = _fullscreenYieldActive = false;
+        _hit = new(false, false, 96);
+        _fullscreenYieldActive = false;
         StartPointerAndTray();
     }
 

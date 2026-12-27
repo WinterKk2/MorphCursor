@@ -24,9 +24,20 @@ public partial class OverlayWindow : Window
     private readonly SpringMotion _motion = new();
     private readonly PointerFinder _finder = new();
     private readonly FinderInterrupt _interrupt = new();
+    private KeyStatistics? _statistics;
+    private bool _statisticsAllowed;
+    internal bool CountingKeys => _interrupt.Counting;
+    internal bool CountingMouse => _interrupt.CountingMouse;
+    private readonly InputFeedback _feedback = new();
+    private readonly KeyboardLayers _keyboardLayers = new();
+    private bool _keyboardLayerUnavailable;
+    private bool _feedbackAllowed;
     private bool _interruptPending;
 
     private bool _fullscreenDetected;
+    private CursorExclusions _exclusions;
+    private long _lastExclusionCheck;
+    private bool _excluded;
     private readonly FramePacer _framePacer = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private System.Threading.Timer? _renderTimer;
@@ -48,13 +59,11 @@ public partial class OverlayWindow : Window
     private nint _windowHandle;
     private HwndSource? _windowSource;
 
-    private bool _pointerOverProtectedShell;
+    private ProtectedShellDetector.ProtectedShellHit _hit = new(false, false, 96);
     private volatile bool _altTabHeld;
     private volatile nint _foreground;
     private bool _resetFollowOnResume = true;
-    private bool _pointerOverElevatedWindow;
-    private bool _fullscreenYieldActive;
-    private uint _protectedShellDpi = 96;
+    private volatile bool _fullscreenYieldActive;
     private bool _highResolutionTimerActive;
     private int _renderCallbackPending;
     private volatile bool _isClosing;
@@ -76,9 +85,7 @@ public partial class OverlayWindow : Window
 
     public event EventHandler? EmergencyToggleRequested;
 
-    public event Action<bool, bool, uint>? ProtectedShellChanged;
-
-    public event Action<bool>? FullscreenYieldChanged;
+    internal event Action<ProtectedShellDetector.ProtectedShellHit, bool>? PointerEnvironmentChanged;
 
     internal Func<CursorSnapshot, long, float, FinderFrame, bool>? UpdateShellFrame { get; init; }
     internal Func<CursorSnapshot, bool>? CanAnimateShell { get; init; }
@@ -89,7 +96,10 @@ public partial class OverlayWindow : Window
     public OverlayWindow(CursorSettings settings)
     {
         _settings = settings;
+        _exclusions = new(settings.ExcludedApps);
         _renderAction = RunQueuedFrame;
+        _interrupt.CanCount = () => KeycapPrivacy.CanShowLetters(NativeMethods.GetForegroundWindow());
+        _interrupt.RelativeMotion = new MouseDpiMonitor(Dispatcher).Move;
         InitializeComponent();
 
         Left = SystemParameters.VirtualScreenLeft;
@@ -110,13 +120,22 @@ public partial class OverlayWindow : Window
 
     public void ApplySettings(CursorSettings settings)
     {
+        if (!settings.KeyPulseEnabled || settings.ShowKeyLetters != _settings.ShowKeyLetters ||
+            settings.KeyEffect != _settings.KeyEffect)
+        {
+            _feedback.ClearKeycap();
+            _keyboardLayers.Dispose();
+            _keyboardLayerUnavailable = false;
+        }
+        if (_settings.ExcludedApps != settings.ExcludedApps)
+        {
+            _exclusions = new(settings.ExcludedApps);
+            _lastExclusionCheck = 0;
+            _excluded = false;
+        }
         _settings = settings.Normalize();
         Surface.ApplySettings(_settings);
-        if (!_settings.PauseInFullscreen && _fullscreenYieldActive)
-        {
-            _fullscreenYieldActive = false;
-            FullscreenYieldChanged?.Invoke(false);
-        }
+        _lastFullscreenCheckTicks = _lastProtectedShellCheckTicks = -Stopwatch.Frequency;
 
         WakeFromIdle();
     }
@@ -128,11 +147,33 @@ public partial class OverlayWindow : Window
         WakeFromIdle();
     }
 
-    private void StopFinder()
+    private void StopFinder(bool keepFeedback = false)
     {
-        _interrupt.Listen(0);
+        if (!keepFeedback)
+        {
+            _feedbackAllowed = false;
+            _statisticsAllowed = false;
+            _feedback.Reset();
+            _keyboardLayers.Clear();
+        }
         _interruptPending = false;
         _finder.Reset();
+        UpdateInputRegistration();
+    }
+
+    internal void SetStatistics(KeyStatistics counts)
+    {
+        _statistics = counts;
+        UpdateInputRegistration();
+    }
+
+    private void UpdateInputRegistration()
+    {
+        var finding = _finder.Frame.Active && !_finder.Frame.Retracting;
+        _interrupt.Listen(_windowHandle,
+            mouse: finding || (_feedbackAllowed && _settings.WheelPullEnabled),
+            keyboard: finding || (_feedbackAllowed && _settings.KeyPulseEnabled),
+            statistics: _statisticsAllowed && !_isPaused && !_isClosing ? _statistics : null);
     }
 
     internal void SetPaused(bool paused)
@@ -236,6 +277,7 @@ public partial class OverlayWindow : Window
     {
         _isClosing = true;
         StopFinder();
+        _keyboardLayers.Dispose();
         lock (_framePacer)
         {
             _renderTimer?.Dispose();
@@ -319,8 +361,15 @@ public partial class OverlayWindow : Window
         var now = _clock.ElapsedTicks;
         if (_isIdle)
         {
-            // 休眠模式下仅做极轻量输入和环境变化探测，未发生变化则不唤醒 UI Dispatcher。
-            if (_tracker.TryGetSnapshot(out var probe))
+            // While yielding, motion does not require an animation frame.
+            // Still detect a focus change immediately and recheck window size
+            // on the normal fullscreen cadence, even without pointer motion.
+            if (_fullscreenYieldActive && NativeMethods.GetForegroundWindow() == _foreground &&
+                AltTabHeld() == _altTabHeld)
+            {
+                if (now - _lastFullscreenCheckTicks < Stopwatch.Frequency / 10) return;
+            }
+            else if (_tracker.TryGetSnapshot(out var probe))
             {
                 var inputChanged =
                     AltTabHeld() != _altTabHeld ||
@@ -416,7 +465,9 @@ public partial class OverlayWindow : Window
 
         if (!_tracker.TryGetSnapshot(out var snapshot))
         {
-            if (_pointerOverProtectedShell) UpdateShellFrame?.Invoke(default, now, deltaSeconds, FinderFrame.Rest);
+            if (_fullscreenYieldActive) _lastFullscreenCheckTicks = now;
+            if (_hit.CanSendFrames || HoldNativeShell)
+                UpdateShellFrame?.Invoke(default, now, deltaSeconds, FinderFrame.Rest);
             StopFinder();
             Surface.SetVisible(false);
             _resetFollowOnResume = true;
@@ -433,7 +484,13 @@ public partial class OverlayWindow : Window
         var switching = AltTabHeld();
         var foreground = NativeMethods.GetForegroundWindow();
         var focusChanged = switching != _altTabHeld || foreground != _foreground;
-        if (focusChanged || now - _lastProtectedShellCheckTicks >= Stopwatch.Frequency / 60)
+        if (focusChanged)
+        {
+            _feedback.ClearKeycap();
+            _keyboardLayers.Clear();
+        }
+        if (focusChanged || _lastProtectedShellCheckTicks == 0 ||
+            now - _lastProtectedShellCheckTicks >= Stopwatch.Frequency / 60)
         {
             _altTabHeld = switching;
             _foreground = foreground;
@@ -442,55 +499,53 @@ public partial class OverlayWindow : Window
                     (int)Math.Round(snapshot.ScreenX),
                     (int)Math.Round(snapshot.ScreenY),
                     _windowHandle);
-            if (switching || ProtectedShellDetector.IsSystemOverlayForeground(foreground))
-                protectedShell = protectedShell with { IsProtected = true };
-            // A failed Start flyout and the next Alt+Tab surface may share
-            // both the protected flag and DPI. Allow a fresh attempt on focus.
-            if ((focusChanged && protectedShell.IsProtected) ||
-                protectedShell.IsProtected != _pointerOverProtectedShell ||
-                protectedShell.IsElevated != _pointerOverElevatedWindow ||
-                protectedShell.Dpi != _protectedShellDpi)
+            var kind = ProtectedShellDetector.ClassifyForeground(foreground);
+            protectedShell = protectedShell.ForDisplay(kind, switching, _settings.ShellCursorFallback);
+            var match = kind == ProtectedShellDetector.ForegroundKind.Match;
+            if (focusChanged || _lastFullscreenCheckTicks == 0 ||
+                now - _lastFullscreenCheckTicks >= Stopwatch.Frequency / 10)
             {
-                _pointerOverProtectedShell = protectedShell.IsProtected;
-                _pointerOverElevatedWindow = protectedShell.IsElevated;
-                _protectedShellDpi = protectedShell.Dpi;
-                ProtectedShellChanged?.Invoke(
-                    protectedShell.IsProtected,
-                    protectedShell.IsElevated,
-                    protectedShell.Dpi);
+                _fullscreenDetected = match ||
+                    (kind != ProtectedShellDetector.ForegroundKind.SystemOverlay &&
+                    (_settings.EffectivePauseInFullscreen || _settings.FinderEnabled) &&
+                    FullscreenDetector.IsFullscreen(foreground, _windowHandle,
+                        _ownSettingsWindowHandleProvider?.Invoke() ?? nint.Zero));
+                _lastFullscreenCheckTicks = now;
+            }
+            if (_exclusions.Enabled && (focusChanged || _lastExclusionCheck == 0 ||
+                now - _lastExclusionCheck >= Stopwatch.Frequency / 4))
+            {
+                _excluded = FullscreenDetector.IsExcluded(_exclusions, foreground, _windowHandle,
+                    (int)snapshot.ScreenX, (int)snapshot.ScreenY);
+                _lastExclusionCheck = now;
+            }
+            if (_excluded)
+                protectedShell = protectedShell with { UseOriginalCursor = true, StaticOnly = true };
+            var shouldYield = _excluded || match || (_settings.EffectivePauseInFullscreen && _fullscreenDetected);
+            // Publish the window and fullscreen decisions together. On a
+            // lobby/match transition never install an intermediate frame.
+            // Retry the helper on focus even if the new Shell surface looks identical.
+            if ((focusChanged && protectedShell.IsProtected) ||
+                protectedShell != _hit || shouldYield != _fullscreenYieldActive)
+            {
+                _hit = protectedShell;
+                _fullscreenYieldActive = shouldYield;
+                PointerEnvironmentChanged?.Invoke(_hit, shouldYield);
                 inputChanged = true;
             }
 
             _lastProtectedShellCheckTicks = now;
         }
 
-        if ((_settings.PauseInFullscreen || _settings.FinderEnabled) &&
-            (focusChanged || now - _lastFullscreenCheckTicks >= Stopwatch.Frequency / 10))
-        {
-            var settingsHandle = _ownSettingsWindowHandleProvider?.Invoke() ?? nint.Zero;
-            _fullscreenDetected = FullscreenDetector.IsFullscreenForegroundActive(
-                _windowHandle,
-                settingsHandle);
-            var fullscreen = _settings.PauseInFullscreen && _fullscreenDetected;
-            if (fullscreen != _fullscreenYieldActive)
-            {
-                _fullscreenYieldActive = fullscreen;
-                FullscreenYieldChanged?.Invoke(fullscreen);
-                inputChanged = true;
-            }
-
-            _lastFullscreenCheckTicks = now;
-        }
-
-        if (_isIdle && !inputChanged && !Surface.IsAnimating)
+        if (_isIdle && !inputChanged && !Surface.IsAnimating && !_feedback.Active)
         {
             return;
         }
 
-        var useShell = _pointerOverProtectedShell || HoldNativeShell;
+        var useShell = !_fullscreenYieldActive && (_hit.CanSendFrames || HoldNativeShell);
         var drawOverlay = snapshot.IsVisible && CursorVisibilityPolicy.ShouldRenderOverlay(
-            snapshot.State, _settings.ShellCursorFallback, useShell,
-            _pointerOverElevatedWindow, _settings.PauseInFullscreen && _fullscreenYieldActive);
+            snapshot.State, _settings.ShellCursorFallback, _hit.IsProtected || HoldNativeShell,
+            _hit.IsElevated, _fullscreenYieldActive, _hit.StaticOnly);
         var shellMotion = !drawOverlay && useShell && CanAnimateShell?.Invoke(snapshot) == true;
 
         // Keep one trajectory in monitor DIPs. Crossing a popup boundary must
@@ -509,8 +564,47 @@ public partial class OverlayWindow : Window
         var finding = _finder.Step(target, elapsed, dpiScaleX, _settings,
             blocked: _fullscreenDetected || !snapshot.IsVisible ||
                 (!drawOverlay && !shellMotion), pressed: pressed);
-        if (wasFinding != finding.Active || wasRetracting != finding.Retracting)
-            _interrupt.Listen(finding.Active && !finding.Retracting ? _windowHandle : 0);
+        // Keep the ordinary input event stream untouched. Neither feedback
+        // channel is needed while yielding or showing a static/custom image.
+        _feedbackAllowed = (drawOverlay || shellMotion) && !_fullscreenYieldActive && !finding.Active;
+        // Statistics do not depend on animation or the cursor being visible
+        // (e.g. an editor can hide the arrow while the user types).
+        _statisticsAllowed = !_fullscreenYieldActive && !_hit.StaticOnly && !_hit.IsElevated;
+        UpdateInputRegistration();
+        if (_interrupt.CountingMouse && _statistics != null &&
+            (!_hasLastSnapshot || snapshot.ScreenX != _lastSnapshot.ScreenX ||
+             snapshot.ScreenY != _lastSnapshot.ScreenY || !_statistics.HasPointerSample))
+            _statistics.SamplePointer(snapshot.ScreenX, snapshot.ScreenY, DateOnly.FromDateTime(DateTime.Now));
+        // The idle probe only needs pointer state. Keep transient key labels
+        // out of the stored snapshot and any subsequent position comparisons.
+        _lastSnapshot = snapshot;
+        _hasLastSnapshot = true;
+        if (_feedback.Active)
+        {
+            if (!drawOverlay && _feedback.Keycap.HasPrintable)
+                _feedback.ClearKeycap();
+            _feedback.Step(deltaSeconds, _feedbackAllowed && _settings.WheelPullEnabled,
+                _feedbackAllowed && _settings.KeyPulseEnabled);
+            var cap = _feedback.Keycap;
+            if (cap.Visible && !_keyboardLayerUnavailable)
+            {
+                try
+                {
+                    _keyboardLayers.Present(cap, !drawOverlay, _windowHandle, _settings, Surface.BurstColor);
+                }
+                catch (Exception error) when (error is System.ComponentModel.Win32Exception or
+                    System.Runtime.InteropServices.COMException or InvalidOperationException)
+                {
+                    Debug.WriteLine($"Keyboard layer unavailable: {error.Message}");
+                    _keyboardLayers.Dispose();
+                    _keyboardLayerUnavailable = true;
+                }
+            }
+            else _keyboardLayers.Clear();
+            // Only send effects born on a shell surface to the native path.
+            if (drawOverlay || !cap.HasNative) cap = default;
+            snapshot = snapshot with { WheelPull = _feedback.WheelPull, Keycap = cap };
+        }
         if (wasFinding && !finding.Active)
         {
             _motion.Reset(target);
@@ -521,15 +615,13 @@ public partial class OverlayWindow : Window
         {
             Surface.SetVisible(false);
             _resetFollowOnResume = true;
-            _lastSnapshot = snapshot;
-            _hasLastSnapshot = true;
             _previousLeftDown = snapshot.IsLeftButtonDown;
             _previousRightDown = snapshot.IsRightButtonDown;
             _previousMiddleDown = snapshot.IsMiddleButtonDown;
             var animating = useShell &&
                 UpdateShellFrame?.Invoke(snapshot, now, deltaSeconds, finding) == true;
             RecordUpdateTime(frameStart);
-            TryTransitionToIdle(now, inputChanged && shellMotion, !animating && !finding.Active);
+            TryTransitionToIdle(now, inputChanged && shellMotion, !animating && !finding.Active && !_feedback.Active);
             return;
         }
 
@@ -569,11 +661,14 @@ public partial class OverlayWindow : Window
             (float)_settings.DampingRatio);
         // Keep the visible tip on the Windows hotspot throughout the gesture.
         // Allow room for large user themes only while the finder is active.
+        // Keep room for both ends of a large-to-small shape transition.
+        var size = Math.Max(_settings.SizeFor(snapshot.State), Surface.VisibleSize);
         var anchor = finding.Active
-            ? Math.Max(_settings.FinderStars ? 160 : CursorAnchor, 32 * Math.Ceiling(_settings.CursorSize * _settings.FinderZoom * 1.70))
-            : NormalAnchor(_settings);
+            ? Math.Max(_settings.FinderStars ? 160 : CursorAnchor, 32 * Math.Ceiling(size * _settings.FinderZoom * 1.70))
+            : NormalAnchor(_settings, size);
         MoveOverlay(finding.Active ? target : smoothed, anchor, dpiScaleX, dpiScaleY);
         Surface.SetFinder(finding);
+        Surface.SetFeedback(snapshot.WheelPull, snapshot.Keycap);
         Surface.UpdateCursor(
             new Point(anchor, anchor),
             snapshot.State,
@@ -587,14 +682,12 @@ public partial class OverlayWindow : Window
                 : 1_000 / _smoothedFrameMilliseconds,
             _lastUpdateMilliseconds);
 
-        _lastSnapshot = snapshot;
-        _hasLastSnapshot = true;
         RecordUpdateTime(frameStart);
 
         var canSleep =
             !inputChanged &&
             _motion.IsSettled(target) &&
-            !Surface.IsAnimating;
+            !Surface.IsAnimating && !_feedback.Active;
         TryTransitionToIdle(now, inputChanged, canSleep);
     }
 
@@ -624,7 +717,7 @@ public partial class OverlayWindow : Window
 
         if (now - _settledSinceTicks >= Stopwatch.Frequency / 8)
         {
-            StopFinder();
+            StopFinder(keepFeedback: true);
             lock (_framePacer)
             {
                 if (_isPaused || _isClosing) return;
@@ -637,11 +730,14 @@ public partial class OverlayWindow : Window
 
     // Normal poses only need a fraction of the transparent window. Reserve
     // extra room for high stretch, large themes, and the diagnostics panel.
-    internal static double NormalAnchor(CursorSettings settings)
+    internal static double NormalAnchor(CursorSettings settings, double? size = null)
     {
-        if (settings.ShowDiagnostics) return CursorAnchor;
+        var scale = size ?? settings.SizeFor(CursorState.Arrow);
         var radius = settings.VelocityStretchStrength > 1.5 ? 72 : 52;
-        return Math.Clamp(8 * Math.Ceiling(radius * settings.CursorSize / 8), 48, CursorAnchor);
+        // At 3x, a stretched Windows arrow with glow and a downward wheel
+        // impulse can reach past the old 128 DIP half-window.
+        var limit = scale > 2.4 ? 160 : CursorAnchor;
+        return Math.Clamp(8 * Math.Ceiling(radius * scale / 8), settings.ShowDiagnostics ? CursorAnchor : 48, limit);
     }
 
     private void MoveOverlay(Vector2 screenPosition, double anchor, double dpiScaleX, double dpiScaleY)
@@ -709,6 +805,28 @@ public partial class OverlayWindow : Window
         return (dpi.DpiScaleX, dpi.DpiScaleY);
     }
 
+    private void TapKey(byte key)
+    {
+        var isCap = _settings.KeyEffect == KeyboardEffect.Keycap;
+        var source = CaptureKeyOrigin(isCap);
+        KeycapBounds bounds = default;
+        if (isCap)
+        {
+            var monitor = NativeMethods.MonitorFromPoint(new NativeMethods.Point
+            {
+                X = (int)Math.Round(source.Center.X), Y = (int)Math.Round(source.Center.Y)
+            }, NativeMethods.MonitorDefaultToNearest);
+            var info = new NativeMethods.MonitorInfo
+                { Size = System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.MonitorInfo>() };
+            if (NativeMethods.GetMonitorInfo(monitor, ref info))
+            {
+                var r = info.MonitorBounds;
+                bounds = new(r.Left, r.Top, r.Right, r.Bottom);
+            }
+        }
+        _feedback.Tap(key, _settings.EffectiveKeyEffect, source, bounds, _settings.KeycapSize);
+    }
+
     private static bool SnapshotsEqual(
         CursorSnapshot left,
         CursorSnapshot right) =>
@@ -720,6 +838,31 @@ public partial class OverlayWindow : Window
         left.IsRightButtonDown == right.IsRightButtonDown &&
         left.IsMiddleButtonDown == right.IsMiddleButtonDown;
 
+    private KeyOrigin CaptureKeyOrigin(bool isCap)
+    {
+        // Sample the visible spring pose at the event, not the next render.
+        // Multiple key-downs can share a frame without moving older sprites.
+        if (!_resetFollowOnResume && _lastOverlayX != int.MinValue)
+        {
+            var center = isCap ? Surface.KeycapAnchor : Surface.BurstCenter;
+            var actual = VisualTreeHelper.GetDpi(Surface);
+            var (dx, dy) = (actual.DpiScaleX, actual.DpiScaleY);
+            return new(new Vector2((float)(_lastOverlayX + center.X * dx),
+                (float)(_lastOverlayY + center.Y * dy)), (float)dx);
+        }
+        var state = _lastSnapshot.State;
+        var (x, y) = KeyboardLayout.Center(_settings, state);
+        var size = _settings.SizeFor(state);
+        var dpi = _hit.Dpi == 0 ? 96u : _hit.Dpi;
+        var scale = SystemCursorScale.ResolveCanvasSize(size, dpi) / (32 * size);
+        var tip = NativeMethods.GetPhysicalCursorPos(out var pos) ? new Vector2(pos.X, pos.Y) :
+            new Vector2((float)_lastSnapshot.ScreenX, (float)_lastSnapshot.ScreenY);
+        var effectScale = Math.Min(scale,
+            ShellCursorAnimator.FrameSize(_settings, dpi, state) / KeyboardLayout.ShellSide(_settings));
+        return new(isCap ? tip : tip + new Vector2((float)(x * size * scale), (float)(y * size * scale)),
+            (float)effectScale, Native: true);
+    }
+
     private nint WindowMessageHook(
         nint window,
         int message,
@@ -727,18 +870,36 @@ public partial class OverlayWindow : Window
         nint lParam,
         ref bool handled)
     {
-        if (message == FinderInterrupt.WmInput && _finder.Frame.Active && !_finder.Frame.Retracting &&
-            !_interruptPending && _interrupt.Pressed(lParam))
+        if (message == FinderInterrupt.WmInput && !_isPaused && !_isClosing &&
+            _interrupt.Read(lParam, out var pressed, out var wheelDelta, out var key,
+                _feedbackAllowed && _settings.KeyPulseEnabled,
+                _settings.ShowKeyLetters && !_hit.IsProtected && !_hit.IsElevated && !HoldNativeShell,
+                symbolsOnly: !_settings.ShowKeyLetters))
         {
-            // Latch even a tap shorter than a render interval. A queued render
-            // may consume it first. Never re-enter the HWND hook to redraw.
-            _interruptPending = true;
-            Dispatcher.InvokeAsync(() =>
+            if (pressed && _finder.Frame.Active && !_finder.Frame.Retracting && !_interruptPending)
             {
-                if (_interruptPending && !_isPaused && !_isClosing) RenderFrame();
-            }, System.Windows.Threading.DispatcherPriority.Render);
+                // Interrupt a shake even if the key is released by the next frame.
+                _interruptPending = true;
+                Dispatcher.InvokeAsync(() =>
+                {
+                    if (_interruptPending && !_isPaused && !_isClosing) RenderFrame();
+                }, System.Windows.Threading.DispatcherPriority.Render);
+            }
+            else if (_feedbackAllowed)
+            {
+                if (wheelDelta != 0 && _settings.WheelPullEnabled) _feedback.Roll(wheelDelta);
+                if (key != 0 && _settings.KeyPulseEnabled)
+                {
+                    if (KeycapFrame.IsPrintable(key) && !KeycapPrivacy.CanShowLetters(_foreground))
+                        key = KeycapFrame.Mask;
+                    TapKey(key);
+                }
+                if (_feedback.Active && _isIdle) WakeFromIdle();
+            }
         }
 
+        if (message == 0x007e) // WM_DISPLAYCHANGE
+            _statistics?.ForgetPointer();
         if (message == NativeMethods.WmHotKey &&
             wParam.ToInt32() == EmergencyHotkeyId)
         {

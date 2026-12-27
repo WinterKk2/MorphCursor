@@ -27,15 +27,30 @@ internal sealed class ShellCursorAnimator
     private Vector2 _lastPosition;
     private (bool Left, bool Right, bool Middle) _lastButtons;
     private uint _dpi;
+    private int _normalSize, _hotspot;
+    private double _scale, _anchor, _effectScale;
     internal bool PositionOnly { get; private set; }
     private bool _pending;
     internal int ActiveId { get; private set; }
 
-    // High stretch settings need extra headroom for the trailing end.
-    private static int Extent(CursorSettings settings) => settings.VelocityStretchStrength > 1.5 ? 80 : 64;
-
-    internal static int FrameSize(CursorSettings settings, uint dpi) =>
-        SystemCursorScale.ResolveCanvasSize(settings.CursorSize, dpi) * Extent(settings) / 32;
+    internal static int FrameSize(CursorSettings settings, uint dpi, CursorState state = CursorState.Arrow)
+    {
+        var canvas = SystemCursorScale.ResolveCanvasSize(settings.SizeFor(state), dpi);
+        var extent = settings.VelocityStretchStrength > 1.5 ? 80 : 64;
+        var side = canvas * extent / 32;
+        // Pad long tails and heavy glows, keeping the glyph scale and the
+        // existing per-slot animation limit independent of this extra margin.
+        if (side < PointerChannel.MaxSide && settings.VelocityStretchStrength > .5 &&
+            (settings.GlowStrength > 1 || settings.BaseStyle == CursorBaseStyle.WindowsArrow))
+            side = Math.Min(PointerChannel.MaxSide, (canvas * (extent + 8) + 31) / 32);
+        if (settings.KeyPulseEnabled && side < PointerChannel.MaxSide)
+        {
+            var scale = canvas / (32 * settings.SizeFor(state));
+            var reserve = (int)Math.Ceiling(KeyboardLayout.ShellSide(settings) * scale);
+            side = Math.Max(side, Math.Min(reserve, PointerChannel.MaxSide));
+        }
+        return side;
+    }
 
     internal void Reset()
     {
@@ -64,6 +79,10 @@ internal sealed class ShellCursorAnimator
         var id = Slot(snapshot, viaHelper);
         if (id == 0) return false;
         var position = new Vector2((float)snapshot.ScreenX, (float)snapshot.ScreenY);
+        // The helper handles physical position, including vertical motion.
+        // Only the horizontal spring can change the I-beam's rendered tilt.
+        var text = snapshot.State == CursorState.Text;
+        var target = text ? new Vector2(position.X, 0) : position;
         var first = ActiveId != id || _settings != settings || _dpi != dpi;
         if (first)
         {
@@ -74,23 +93,39 @@ internal sealed class ShellCursorAnimator
             }
             _budget.Reset();
             _surface.ResetNativeFrame(snapshot.State);
-            _motion.Reset(position);
+            _motion.Reset(target);
             ActiveId = id;
             _dpi = dpi;
+            // Slot, DPI and settings are invariant between frame resets.
+            _normalSize = FrameSize(settings, dpi, snapshot.State);
+            _hotspot = (int)Math.Round(_normalSize * 0.375);
+            var sizeFactor = settings.SizeFor(snapshot.State);
+            _scale = SystemCursorScale.ResolveCanvasSize(sizeFactor, dpi) / (32 * sizeFactor);
+            _anchor = _hotspot / _scale;
+            _effectScale = settings.KeyPulseEnabled
+                ? Math.Min(1, _normalSize / (KeyboardLayout.ShellSide(settings) * _scale)) : 1;
             _pending = true;
         }
 
+        // Printable key labels never enter the native cursor or helper channel.
+        var cap = snapshot.Keycap;
+        if (cap.HasPrintable) cap = cap with { Code = KeycapFrame.Mask, Burst = null, Caps = null };
+        _surface.SetFeedback(snapshot.WheelPull, cap);
         var moved = _lastPosition != position;
+        // Even during a keycap's still phase the bitmap must counter the
+        // hotspot's movement so the cap stays at the key-down location.
+        if (moved && cap.Source.Scale > 0) _pending = true;
         _lastPosition = position;
         var buttons = (snapshot.IsLeftButtonDown, snapshot.IsRightButtonDown, snapshot.IsMiddleButtonDown);
         // Text tilt uses velocity independently of the stretch slider.
-        var stretch = settings.VelocityStretchStrength > 0.001 || snapshot.State == CursorState.Text;
+        var stretch = settings.VelocityStretchStrength > 0.001 || text;
         // Windows or the helper moves the hotspot. With stretch disabled, even
         // a held press can reuse its settled image throughout a drag. Never
         // skip a deferred native write, a release, the spinner, or a finder frame.
+        var stationaryPress = !moved && buttons != (false, false, false);
+        var fixedShape = !stretch || ((text || stationaryPress) && _motion.IsSettled(target));
         if (!_pending && !_finding && !finder.Active && _lastButtons == buttons &&
-            (!stretch || (!moved && buttons != (false, false, false) && _motion.IsSettled(position))) &&
-            !_surface.IsAnimating)
+            fixedShape && !_surface.IsAnimating)
         {
             PositionOnly = viaHelper && moved;
             return false;
@@ -98,24 +133,23 @@ internal sealed class ShellCursorAnimator
         _lastButtons = buttons;
         if (_finding && !finder.Active)
         {
-            _motion.Reset(position);
+            _motion.Reset(target);
             _surface.CancelFinder();
             _pending = true;
         }
         _finding = finder.Active;
         _surface.SetFinder(_finding ? finder : FinderFrame.Rest);
         if (stretch)
-            _motion.Step(position, delta, (float)settings.FollowFrequency, (float)settings.DampingRatio);
+            _motion.Step(target, delta, (float)settings.FollowFrequency, (float)settings.DampingRatio);
         // 24 units before the hotspot allow for the centred link and dot.
         // Leave at least 40 after it so the arrow can stretch towards its tail.
-        var size = FrameSize(settings, dpi);
-        var hotspot = (int)Math.Round(size * 0.375);
-        var scale = size / (Extent(settings) * settings.CursorSize);
-        var anchor = _finding ? 0 : hotspot / scale;
-        if (_finding) size = PointerChannel.MaxSide;
+        var size = _finding ? PointerChannel.MaxSide : _normalSize;
+        var hotspot = _hotspot;
+        var scale = _scale;
+        var anchor = _finding ? 0 : _anchor;
         _surface.UpdateCursor(new Point(anchor, anchor), snapshot.State, snapshot.IsLeftButtonDown,
             snapshot.IsRightButtonDown, snapshot.IsMiddleButtonDown, delta, _motion.Velocity, 0, 0);
-        var moving = _surface.IsAnimating || (stretch && !_motion.IsSettled(position));
+        var moving = _surface.IsAnimating || (stretch && !_motion.IsSettled(target));
         _pending |= _surface.FrameChanged;
         if (!_pending || !_budget.Due(now, settings, viaHelper))
         {
@@ -144,7 +178,8 @@ internal sealed class ShellCursorAnimator
                     _normalScale.Freeze();
                 }
                 dc.PushTransform(_normalScale);
-                _surface.RenderContent(dc);
+                _surface.RenderContent(dc, keycapScale: _effectScale,
+                    viewport: new KeyboardViewport(position.X - hotspot, position.Y - hotspot, scale));
                 dc.Pop();
             }
         }
@@ -170,10 +205,13 @@ internal sealed class ShellCursorAnimator
             Math.Max(margin, (int)Math.Ceiling(before * zoom) + 1),
             Math.Min(size - margin, size - (int)Math.Ceiling(after * zoom) - 1));
 
-        var starScale = Math.Min(scale, 1);
-        dc.PushTransform(new MatrixTransform(starScale, 0, 0, starScale, hotspot, hotspot));
-        _surface.DrawStars(dc, hotspot / starScale, (size - hotspot) / starScale);
-        dc.Pop();
+        if (_surface.HasStars)
+        {
+            var starScale = Math.Min(scale, 1);
+            dc.PushTransform(new MatrixTransform(starScale, 0, 0, starScale, hotspot, hotspot));
+            _surface.DrawStars(dc, hotspot / starScale, (size - hotspot) / starScale);
+            dc.Pop();
+        }
         dc.PushTransform(new MatrixTransform(zoom, 0, 0, zoom, hotspot, hotspot));
         dc.DrawDrawing(_shape);
         dc.Pop();

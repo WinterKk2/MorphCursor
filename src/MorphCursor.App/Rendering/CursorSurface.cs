@@ -18,6 +18,18 @@ internal sealed class CursorSurface : FrameworkElement
 {
     private static readonly Typeface DiagnosticTypeface = new("Segoe UI");
     private const double Sqrt2Over2 = 0.7071067811865476;
+    private static readonly Point[] UnitCircle = BuildUnitCircle();
+
+    private static Point[] BuildUnitCircle()
+    {
+        var points = new Point[36];
+        for (var i = 0; i < points.Length; i++)
+        {
+            var angle = i * (Math.PI * 2 / points.Length);
+            points[i] = new Point(Math.Cos(angle), Math.Sin(angle));
+        }
+        return points;
+    }
 
     // 食指指尖精确锚定在热点 (0, 0)，其余控制点构成流畅圆润的极简指向手轮廓。
     private static readonly (double X, double Y)[] HandBaseControlPoints =
@@ -49,7 +61,14 @@ internal sealed class CursorSurface : FrameworkElement
     private readonly VisualInertia _visualInertia = new();
     private Vector2 _inertiaAmount;
     private Vector2 _activeDragOffset;
+    private VisualInertia.RadialTransform _radial;
+    private bool _radialReady;
     private double _transitionProgress = 1;
+    private double _sizeFrom = 1, _sizeTo = 1, _sizeProgress = 1;
+    private (double Wheel, KeycapFrame Key) _feedback, _drawnFeedback;
+    private readonly KeycapRenderer _keycap = new();
+    private ScaleTransform? _feedbackScale;
+    private RotateTransform? _pressRotation;
     private readonly ClickFeedback _click = new();
     private double _forbiddenShakeRemaining;
     private double _stateFoldAmount;
@@ -111,6 +130,8 @@ internal sealed class CursorSurface : FrameworkElement
         dc.DrawGeometry(style == 1 ? StarCream : StarGold, StarEdge, shape);
     }
 
+    internal bool HasStars => !_stars.Visible.IsEmpty;
+
     internal void DrawStars(DrawingContext dc, double before = double.PositiveInfinity,
         double after = double.PositiveInfinity)
     {
@@ -157,6 +178,14 @@ internal sealed class CursorSurface : FrameworkElement
     private ScaleTransform? _normalScale;
     private bool _simpleFrame;
     private Vector2 _lastDrawnInertia;
+    private double _lastDrawnTilt;
+    private (bool Left, bool Right, bool Middle) _lastDrawnButtons;
+    // Retain only the last outline for each symbol. Rotation is applied
+    // separately, so a change of angle does not require new line segments.
+    private (Point Position, double Top, double Bottom, double Width) _beamKey;
+    private StreamGeometry? _beamGeometry;
+    private (Point Center, double HalfLength) _spinnerKey;
+    private StreamGeometry? _spinnerGeometry;
     internal bool FrameChanged { get; private set; }
     private double _framesPerSecond;
     private double _updateMilliseconds;
@@ -186,12 +215,55 @@ internal sealed class CursorSurface : FrameworkElement
 
     internal double TransitionProgress => _transitionProgress;
 
+    // Absolute theme scale before click, input feedback and finder zoom.
+    internal double VisibleSize { get; private set; } = 1;
+    internal bool IsSizeTransitioning => _sizeProgress < 1;
+    internal bool FeedbackChanged => _feedback != _drawnFeedback;
+
+    internal void SetFeedback(double wheelPull, KeycapFrame key)
+    {
+        if (_feedback.Key.Visible && !key.Visible) _keycap.Clear();
+        // During the readable hold the key face is identical. A held key
+        // should not keep invalidating WPF or rewriting the native cursor.
+        if (key.Burst == null && key.Age is >= .115f and <= .275f) key = key with { Age = .12f };
+        _feedback = (double.IsFinite(wheelPull) ? Math.Clamp(wheelPull, -1, 1) : 0,
+            key.Visible ? key : default);
+    }
+
+    private void SnapSize(CursorState state)
+    {
+        VisibleSize = _sizeFrom = _sizeTo = _settings.SizeFor(state);
+        _sizeProgress = 1;
+    }
+
+    private void UpdateSize(CursorState state, double delta)
+    {
+        var target = _settings.SizeFor(state);
+        if (target != _sizeTo)
+        {
+            // A third shape or a quick reversal starts at the currently
+            // visible size. A resize glyph may switch instantly while its
+            // size continues to blend independently of the glyph transition.
+            _sizeFrom = VisibleSize;
+            _sizeTo = target;
+            _sizeProgress = _sizeFrom == _sizeTo ? 1 : 0;
+        }
+        else if (IsSizeTransitioning)
+        {
+            _sizeProgress = Math.Min(1, _sizeProgress + delta * _settings.TransitionSpeed);
+            VisibleSize = IsSizeTransitioning
+                ? Lerp(_sizeFrom, _sizeTo, SmoothStep(_sizeProgress))
+                : _sizeTo;
+        }
+    }
+
     internal CursorState CurrentState => _state;
 
     internal CursorState PreviousState => _previousState;
 
     internal bool IsAnimating =>
         _finder.Active
+        || IsSizeTransitioning || FeedbackChanged
         || _transitionProgress < 0.999
         || !_visualInertia.IsSettled()
         || _click.IsAnimating
@@ -214,6 +286,8 @@ internal sealed class CursorSurface : FrameworkElement
             _click.OnShapeChanged();
         _simpleFrame = false;
         _settings = settings.Normalize();
+        if (!_isVisible || _settings.SizeFor(_state) != _sizeTo)
+            SnapSize(_state);
         if (_settings.LeftButtonAnimation == ButtonAnimation.None)
             _forbiddenShakeRemaining = 0;
         var colors = CursorColors.Resolve(_settings);
@@ -237,6 +311,9 @@ internal sealed class CursorSurface : FrameworkElement
         if (!visible)
         {
             SetFinder(FinderFrame.Rest);
+            _feedback = _drawnFeedback = default;
+            _keycap.Clear();
+            SnapSize(_state);
             _visualInertia.Reset();
             _inertiaAmount = Vector2.Zero;
             _activeDragOffset = Vector2.Zero;
@@ -292,8 +369,10 @@ internal sealed class CursorSurface : FrameworkElement
         var delta = Math.Clamp(deltaSeconds, 0, 0.05);
         var samePose = _simpleFrame && _position == position && state == _state;
         _position = position;
+        if (state != _state || IsSizeTransitioning)
+            UpdateSize(state, delta);
         if (_finder.Active)
-            _stars.Step(_finder, deltaSeconds, _settings.CursorSize,
+            _stars.Step(_finder, deltaSeconds, VisibleSize,
                 state == CursorState.Arrow && _settings.BaseStyle != CursorBaseStyle.Dot);
         _velocity = velocity;
         _inertiaAmount = _visualInertia.Step(
@@ -360,16 +439,28 @@ internal sealed class CursorSurface : FrameworkElement
         // Windows moves the window (or HCURSOR) separately. Once a steady
         // glide produces the same shape, keep its pixels. Compare against the
         // last drawn pose, not the previous sample, so tiny changes accumulate.
-        _simpleFrame = state is CursorState.Arrow or CursorState.Link &&
+        _simpleFrame = state is not (CursorState.Wait or CursorState.AppStarting) &&
             !_settings.ShowDiagnostics && !_finder.Active && _transitionProgress >= 1 &&
-            !leftPressed && !rightPressed && !middlePressed && !_click.IsAnimating &&
-            _forbiddenShakeRemaining <= 0;
+            !IsSizeTransitioning && !_click.IsAnimating && _forbiddenShakeRemaining <= 0;
+        var buttons = (leftPressed, rightPressed, middlePressed);
         var pose = _settings.VelocityStretchStrength <= 0.001 ? Vector2.Zero : _inertiaAmount;
-        var changed = Vector2.DistanceSquared(_lastDrawnInertia, pose) > 0.00000025f ||
-            (_lastDrawnInertia.LengthSquared() < 0.000001f) != (pose.LengthSquared() < 0.000001f);
-        FrameChanged = !samePose || !_simpleFrame || changed;
+        // The I-beam responds only to horizontal tilt. Vertical movement,
+        // the dead zone and the capped tilt do not change its pixels.
+        var tilt = state == CursorState.Text ? TextTilt() : 0;
+        var changed = state switch
+        {
+            CursorState.Text => _lastDrawnTilt != tilt,
+            CursorState.Arrow or CursorState.Link when !leftPressed && !rightPressed && !middlePressed =>
+                Vector2.DistanceSquared(_lastDrawnInertia, pose) > 0.00000025f ||
+                (_lastDrawnInertia.LengthSquared() < 0.000001f) != (pose.LengthSquared() < 0.000001f),
+            _ => _lastDrawnInertia != pose
+        };
+        FrameChanged = !samePose || !_simpleFrame || FeedbackChanged || _lastDrawnButtons != buttons || changed;
         if (!FrameChanged) return;
+        _drawnFeedback = _feedback;
         _lastDrawnInertia = pose;
+        _lastDrawnTilt = tilt;
+        _lastDrawnButtons = buttons;
         InvalidateVisual();
     }
 
@@ -385,10 +476,24 @@ internal sealed class CursorSurface : FrameworkElement
     {
         SetVisible(false);
         _previousState = _state = state;
+        SnapSize(state);
         _transitionProgress = 1;
     }
 
-    internal void RenderContent(DrawingContext drawingContext, bool includeStars = true)
+    internal Color BurstColor => _accent;
+    internal Point KeycapAnchor => _position;
+
+    internal Point BurstCenter
+    {
+        get
+        {
+            var (cx, cy) = KeyboardLayout.Center(_settings, _state);
+            return Lerp(_position, DeformTipPoint(Offset(cx, cy)), VisibleSize);
+        }
+    }
+
+    internal void RenderContent(DrawingContext drawingContext, bool includeStars = true, double keycapScale = 1,
+        KeyboardViewport viewport = default)
     {
         if (_settings.ShowDiagnostics)
         {
@@ -400,15 +505,28 @@ internal sealed class CursorSurface : FrameworkElement
             return;
         }
 
+        _radialReady = false;
+        // The pointer occludes the first few pixels, just like finder stars.
+        // This keeps the click tip and the body clean during rapid typing.
+        if (!_finder.Active && _feedback.Key.Burst != null && keycapScale > 0)
+        {
+            _keycap.DrawBurst(drawingContext, _feedback.Key, BurstCenter, keycapScale,
+                _settings.KeyGlyphSize, _accent, 1, viewport);
+        }
         if (_finder.Active)
         {
             if (includeStars) DrawStars(drawingContext);
-            var tip = HasInsetTip ? _settings.CursorSize : 0;
+            var tip = HasInsetTip ? VisibleSize : 0;
             var transform = Matrix.Identity;
             transform.Translate(-tip, -tip);
             transform.ScaleAt(_finder.Scale, _finder.Scale, _position.X, _position.Y);
             drawingContext.PushTransform(new MatrixTransform(transform));
         }
+
+        // Keep stars, diagnostics and the window position out of the impulse.
+        var feedback = _feedback.Wheel != 0;
+        if (feedback)
+            drawingContext.PushTransform(FeedbackTransform());
 
         var hasShake = _forbiddenShakeRemaining > 0.001 && _state == CursorState.Forbidden;
         if (hasShake)
@@ -433,9 +551,9 @@ internal sealed class CursorSurface : FrameworkElement
             // The cut arrow's drawn tip is one local unit in from the hotspot.
             // Rotate around that same tip after the inner size transform.
             var pivot = _settings.BaseStyle == CursorBaseStyle.CutArrow
-                ? Lerp(_position, DeformTipPoint(Offset(1, 1)), _settings.CursorSize * _click.MiddleScale)
+                ? Lerp(_position, DeformTipPoint(Offset(1, 1)), VisibleSize * _click.MiddleScale)
                 : _position;
-            drawingContext.PushTransform(new RotateTransform(arrowRotation, pivot.X, pivot.Y));
+            drawingContext.PushTransform(PressRotation(arrowRotation, pivot));
         }
 
         // Squeeze scales the whole pointer. On arrows and hands the other
@@ -491,9 +609,60 @@ internal sealed class CursorSurface : FrameworkElement
         {
             drawingContext.Pop();
         }
+        if (feedback)
+            drawingContext.Pop();
         if (_finder.Active)
             drawingContext.Pop();
+        else if (_feedback.Key.Visible && _feedback.Key.Burst == null && keycapScale > 0)
+        {
+            if (viewport.PixelsPerDip > 0 && _feedback.Key.Source.Scale > 0)
+                _keycap.DrawLocated(drawingContext, _feedback.Key, viewport, _settings.KeycapSize, _accent, nativeOnly: true);
+            else DrawKeycap(drawingContext, _position, keycapScale);
+        }
     }
+
+    internal void DrawKeycap(DrawingContext dc, Point at, double scale, double burstDistance = 1)
+    {
+        if (_feedback.Key.Burst != null)
+            _keycap.DrawBurst(dc, _feedback.Key, at, scale, _settings.KeyGlyphSize, _accent, burstDistance);
+        else
+            _keycap.Draw(dc, _feedback.Key, at, scale * _settings.KeycapSize, _accent);
+    }
+
+    private RotateTransform PressRotation(double angle, Point pivot)
+    {
+        if (_pressRotation == null || _pressRotation.Angle != angle ||
+            _pressRotation.CenterX != pivot.X || _pressRotation.CenterY != pivot.Y)
+            _pressRotation = Freeze(new RotateTransform(angle, pivot.X, pivot.Y));
+        return _pressRotation;
+    }
+
+    private ScaleTransform FeedbackTransform()
+    {
+        var wheel = _feedback.Wheel;
+        var centered = _state switch
+        {
+            CursorState.Link => _settings.LinkStyle == LinkCursorStyle.Circle,
+            CursorState.Text or CursorState.Crosshair or CursorState.Forbidden or CursorState.Move => true,
+            CursorState.Wait => false,
+            _ => IsResizeState(_state) || _settings.BaseStyle == CursorBaseStyle.Dot
+        };
+        // Pull the tail relative to the same tip used for click rotation.
+        var pivot = HasInsetTip
+            ? Lerp(_position, DeformTipPoint(Offset(1, 1)), VisibleSize * _click.MiddleScale)
+            : _position;
+        var sx = 1 - 0.045 * Math.Abs(wheel);
+        var sy = 1 + (centered ? 0.055 * Math.Abs(wheel) : 0.17 * wheel);
+        if (_feedbackScale == null || _feedbackScale.ScaleX != sx || _feedbackScale.ScaleY != sy ||
+            _feedbackScale.CenterX != pivot.X || _feedbackScale.CenterY != pivot.Y)
+            _feedbackScale = Freeze(new ScaleTransform(sx, sy, pivot.X, pivot.Y));
+        return _feedbackScale;
+    }
+
+    // A symmetric zoom cannot distinguish the two wheel directions on a
+    // centered shape. Stretch the leading half and let the other half yield.
+    private double PullFromCenter(double y) =>
+        y + _feedback.Wheel * Math.Abs(y) * 0.16;
 
     private void DrawTransitionState(
         DrawingContext context,
@@ -501,23 +670,28 @@ internal sealed class CursorSurface : FrameworkElement
         double scale,
         double foldAmount = 0)
     {
+        PushStateScale(context, scale);
+        _stateFoldAmount = foldAmount;
+        DrawState(context, state);
+        _stateFoldAmount = 0;
+        context.Pop();
+    }
+
+    private void PushStateScale(DrawingContext context, double scale)
+    {
         if (scale == 1)
         {
-            if (_normalScale == null || _normalScale.ScaleX != _settings.CursorSize ||
+            if (_normalScale == null || _normalScale.ScaleX != VisibleSize ||
                 _normalScale.CenterX != _position.X || _normalScale.CenterY != _position.Y)
-                _normalScale = Freeze(new ScaleTransform(_settings.CursorSize, _settings.CursorSize,
+                _normalScale = Freeze(new ScaleTransform(VisibleSize, VisibleSize,
                     _position.X, _position.Y));
             context.PushTransform(_normalScale);
         }
         else
         {
-            context.PushTransform(new ScaleTransform(_settings.CursorSize * scale, _settings.CursorSize * scale,
+            context.PushTransform(new ScaleTransform(VisibleSize * scale, VisibleSize * scale,
                 _position.X, _position.Y));
         }
-        _stateFoldAmount = foldAmount;
-        DrawState(context, state);
-        _stateFoldAmount = 0;
-        context.Pop();
     }
 
     private bool TryDrawSemanticTransition(
@@ -527,12 +701,7 @@ internal sealed class CursorSurface : FrameworkElement
         double progress,
         double scale)
     {
-        context.PushTransform(new ScaleTransform(
-            _settings.CursorSize * scale,
-            _settings.CursorSize * scale,
-            _position.X,
-            _position.Y));
-
+        PushStateScale(context, scale);
         var handled = true;
         if (IsArrowState(from) && to == CursorState.Link)
         {
@@ -694,8 +863,8 @@ internal sealed class CursorSurface : FrameworkElement
             return;
         }
 
-        var arrowPoints = _settings.BaseStyle == CursorBaseStyle.WindowsArrow
-            ? new[]
+        ReadOnlySpan<Point> arrowPoints = _settings.BaseStyle == CursorBaseStyle.WindowsArrow
+            ? stackalloc Point[]
             {
                 Offset(0, 0),
                 Offset(0.5, 20),
@@ -705,7 +874,7 @@ internal sealed class CursorSurface : FrameworkElement
                 Offset(9, 13),
                 Offset(17, 13)
             }
-            : new[]
+            : stackalloc Point[]
             {
                 Offset(1, 1),
                 Offset(5, 18),
@@ -719,28 +888,27 @@ internal sealed class CursorSurface : FrameworkElement
         DrawingContext context,
         double handAmount)
     {
-        var handPoints = BuildHandContourPoints(
-            leftPress: 0,
-            rightPress: 0);
         const int samples = 48;
-        var morphPoints = new Point[samples];
+        Span<Point> handPoints = stackalloc Point[HandContourLength];
+        BuildHandContourPoints(handPoints, leftPress: 0, rightPress: 0);
+        Span<Point> handSamples = stackalloc Point[samples];
+        ResamplePolygon(handPoints, handSamples);
+        Span<Point> morphPoints = stackalloc Point[samples];
 
         if (_settings.BaseStyle == CursorBaseStyle.Chevron)
         {
             // V 形双翼先靠拢、向下舒展为手型轮廓，同时内部实心连续填满。
-            var chevronSpine = new[]
+            ReadOnlySpan<Point> chevronSpine = stackalloc Point[]
             {
                 Offset(1, 1),
                 Offset(6, 16),
                 Offset(10, 13),
                 Offset(14, 10)
             };
+            ResamplePolygon(chevronSpine, morphPoints);
             for (var index = 0; index < samples; index++)
             {
-                var t = index / (double)samples;
-                var fromPoint = DeformTipPoint(SamplePolygon(chevronSpine, t));
-                var toPoint = SamplePolygon(handPoints, t);
-                morphPoints[index] = Lerp(fromPoint, toPoint, handAmount);
+                morphPoints[index] = Lerp(DeformTipPoint(morphPoints[index]), handSamples[index], handAmount);
             }
 
             var geometry = CreatePolylineGeometry(morphPoints, isFilled: true, isClosed: true);
@@ -763,11 +931,10 @@ internal sealed class CursorSurface : FrameworkElement
             return;
         }
 
-        IReadOnlyList<Point> basePolygon;
         if (_settings.BaseStyle == CursorBaseStyle.Dot)
         {
             const int dotSamples = 24;
-            var dotPoints = new Point[dotSamples];
+            Span<Point> dotPoints = stackalloc Point[dotSamples];
             for (var index = 0; index < dotSamples; index++)
             {
                 var angle = -Math.PI / 2 + index * (Math.PI * 2 / dotSamples);
@@ -775,12 +942,12 @@ internal sealed class CursorSurface : FrameworkElement
                     Math.Cos(angle) * 4.2,
                     Math.Sin(angle) * 4.2));
             }
-            basePolygon = dotPoints;
+            ResamplePolygon(dotPoints, morphPoints);
         }
         else
         {
-            basePolygon = _settings.BaseStyle == CursorBaseStyle.WindowsArrow
-                ? new[]
+            ReadOnlySpan<Point> basePolygon = _settings.BaseStyle == CursorBaseStyle.WindowsArrow
+                ? stackalloc Point[]
                 {
                     DeformTipPoint(Offset(0, 0)),
                     DeformTipPoint(Offset(0.5, 20)),
@@ -790,21 +957,18 @@ internal sealed class CursorSurface : FrameworkElement
                     DeformTipPoint(Offset(9, 13)),
                     DeformTipPoint(Offset(17, 13))
                 }
-                : new[]
+                : stackalloc Point[]
                 {
                     DeformTipPoint(Offset(1, 1)),
                     DeformTipPoint(Offset(5, 18)),
                     DeformTipPoint(Offset(9, 11)),
                     DeformTipPoint(Offset(17, 10))
                 };
+            ResamplePolygon(basePolygon, morphPoints);
         }
-
         for (var index = 0; index < samples; index++)
         {
-            var t = index / (double)samples;
-            var fromPoint = SamplePolygon(basePolygon, t);
-            var toPoint = SamplePolygon(handPoints, t);
-            morphPoints[index] = Lerp(fromPoint, toPoint, handAmount);
+            morphPoints[index] = Lerp(morphPoints[index], handSamples[index], handAmount);
         }
 
         var morphed = CreatePolylineGeometry(morphPoints, isFilled: true, isClosed: true);
@@ -818,7 +982,7 @@ internal sealed class CursorSurface : FrameworkElement
         double linkAmount)
     {
         const int samples = 40;
-        var points = new Point[samples + 1];
+        Span<Point> points = stackalloc Point[samples + 1];
         var arcAmount = SmoothStep(Math.Clamp(linkAmount / 0.55, 0, 1));
         var closeAmount = SmoothStep(Math.Clamp(
             (linkAmount - 0.55) / 0.45,
@@ -826,13 +990,16 @@ internal sealed class CursorSurface : FrameworkElement
             1));
         var sweep = Lerp(242, 360, closeAmount);
         var start = 149 - (sweep - 242) * 0.5;
+        var left = DeformTipPoint(Offset(6, 16));
+        var tip = DeformTipPoint(Offset(1, 1));
+        var right = DeformTipPoint(Offset(14, 10));
 
         for (var index = 0; index <= samples; index++)
         {
             var amount = index / (double)samples;
             var chevronPoint = amount <= 0.5
-                ? Lerp(DeformTipPoint(Offset(6, 16)), DeformTipPoint(Offset(1, 1)), amount * 2)
-                : Lerp(DeformTipPoint(Offset(1, 1)), DeformTipPoint(Offset(14, 10)), (amount - 0.5) * 2);
+                ? Lerp(left, tip, amount * 2)
+                : Lerp(tip, right, (amount - 0.5) * 2);
             var angle = (start + sweep * amount) * Math.PI / 180;
             var arcPoint = DeformRadialPoint(Offset(
                 Math.Cos(angle) * 8,
@@ -852,17 +1019,18 @@ internal sealed class CursorSurface : FrameworkElement
 
     private void DrawFilledArrowLinkMorph(
         DrawingContext context,
-        IReadOnlyList<Point> arrowPoints,
+        ReadOnlySpan<Point> arrowPoints,
         double linkAmount)
     {
         const int samples = 48;
-        var outlinePoints = new Point[samples];
+        Span<Point> outlinePoints = stackalloc Point[samples];
+        ResamplePolygon(arrowPoints, outlinePoints);
         var firstOffset = arrowPoints[0] - _position;
         var startAngle = Math.Atan2(firstOffset.Y, firstOffset.X);
         for (var index = 0; index < samples; index++)
         {
             var amount = index / (double)samples;
-            var arrowPoint = DeformTipPoint(SamplePolygon(arrowPoints, amount));
+            var arrowPoint = DeformTipPoint(outlinePoints[index]);
             var angle = startAngle + amount * Math.PI * 2;
             var circlePoint = DeformRadialPoint(Offset(
                 Math.Cos(angle) * 8,
@@ -883,11 +1051,11 @@ internal sealed class CursorSurface : FrameworkElement
             1));
         if (fillScale > 0.005)
         {
-            var fillPoints = outlinePoints
-                .Select(point => Lerp(_position, point, fillScale))
-                .ToArray();
+            // The frozen outline has already consumed the point coordinates.
+            for (var index = 0; index < samples; index++)
+                outlinePoints[index] = Lerp(_position, outlinePoints[index], fillScale);
             var fill = CreatePolylineGeometry(
-                fillPoints,
+                outlinePoints,
                 isFilled: true,
                 isClosed: true);
             context.DrawGeometry(_accentBrush, null, fill);
@@ -918,22 +1086,20 @@ internal sealed class CursorSurface : FrameworkElement
         if (_settings.LinkStyle == LinkCursorStyle.Hand)
         {
             // 手型连续收拢为带微衬线的垂直工字梁：食指竖直拉长、其余部分向中心轴收敛。
-            var handPoints = BuildHandContourPoints(0, 0);
-            var beamSpine = new[]
-            {
-                Offset(0, -11),
-                Offset(0, 11)
-            };
+            Span<Point> handPoints = stackalloc Point[HandContourLength];
+            BuildHandContourPoints(handPoints, 0, 0);
+            var top = Offset(0, -11);
+            var bottom = Offset(0, 11);
             const int samples = 36;
-            var morphPoints = new Point[samples];
+            Span<Point> morphPoints = stackalloc Point[samples];
+            ResamplePolygon(handPoints, morphPoints);
             for (var index = 0; index < samples; index++)
             {
                 var t = index / (double)samples;
-                var fromPoint = SamplePolygon(handPoints, t);
                 var toPoint = t <= 0.5
-                    ? Lerp(beamSpine[0], beamSpine[1], t * 2)
-                    : Lerp(beamSpine[1], beamSpine[0], (t - 0.5) * 2);
-                morphPoints[index] = Lerp(fromPoint, toPoint, amount);
+                    ? Lerp(top, bottom, t * 2)
+                    : Lerp(bottom, top, (t - 0.5) * 2);
+                morphPoints[index] = Lerp(morphPoints[index], toPoint, amount);
             }
 
             if (amount < 0.72)
@@ -992,38 +1158,35 @@ internal sealed class CursorSurface : FrameworkElement
         DrawLayeredStrokeGeometry(context, geometry);
     }
 
-    private static Point SamplePolygon(
-        IReadOnlyList<Point> points,
-        double amount)
+    // The contour does not change between samples of the same frame. Measure
+    // each edge just once and preserve the original interpolation order.
+    private static void ResamplePolygon(ReadOnlySpan<Point> points, Span<Point> samples)
     {
-        var lengths = new double[points.Count];
+        Span<double> lengths = stackalloc double[points.Length];
         var perimeter = 0d;
-        for (var index = 0; index < points.Count; index++)
+        for (var index = 0; index < points.Length; index++)
         {
-            var next = (index + 1) % points.Count;
+            var next = (index + 1) % points.Length;
             lengths[index] = (points[next] - points[index]).Length;
             perimeter += lengths[index];
         }
 
-        var target = Math.Clamp(amount, 0, 0.999999) * perimeter;
-        for (var index = 0; index < points.Count; index++)
+        // Samples are ordered along the perimeter. Advance each edge at
+        // most once, including collapsed edges during a shape transition.
+        int edge = 0;
+        double edgeStart = 0;
+        for (var sample = 0; sample < samples.Length; sample++)
         {
-            if (target <= lengths[index])
-            {
-                var next = (index + 1) % points.Count;
-                return Lerp(
-                    points[index],
-                    points[next],
-                    lengths[index] <= 0 ? 0 : target / lengths[index]);
-            }
-            target -= lengths[index];
+            var target = sample / (double)samples.Length * perimeter;
+            while (edge + 1 < points.Length && target > edgeStart + lengths[edge])
+                edgeStart += lengths[edge++];
+            var fraction = lengths[edge] <= 0 ? 0 : (target - edgeStart) / lengths[edge];
+            samples[sample] = Lerp(points[edge], points[(edge + 1) % points.Length], fraction);
         }
-
-        return points[0];
     }
 
     private static StreamGeometry CreatePolylineGeometry(
-        IReadOnlyList<Point> points,
+        ReadOnlySpan<Point> points,
         bool isFilled,
         bool isClosed)
     {
@@ -1031,7 +1194,7 @@ internal sealed class CursorSurface : FrameworkElement
         using (var shape = geometry.Open())
         {
             shape.BeginFigure(points[0], isFilled, isClosed);
-            for (var index = 1; index < points.Count; index++)
+            for (var index = 1; index < points.Length; index++)
             {
                 shape.LineTo(points[index], true, false);
             }
@@ -1305,17 +1468,15 @@ internal sealed class CursorSurface : FrameworkElement
     private void AppendStretchedEllipseFigure(
         StreamGeometryContext shape,
         double radiusX,
-        double radiusY)
+        double radiusY,
+        bool isFilled = false)
     {
-        const int segments = 36;
         var first = DeformRadialPoint(Offset(radiusX, 0));
-        shape.BeginFigure(first, isFilled: false, isClosed: true);
-        for (var index = 1; index < segments; index++)
+        shape.BeginFigure(first, isFilled, isClosed: true);
+        for (var index = 1; index < UnitCircle.Length; index++)
         {
-            var angle = index * (Math.PI * 2 / segments);
-            var raw = Offset(
-                Math.Cos(angle) * radiusX,
-                Math.Sin(angle) * radiusY);
+            var unit = UnitCircle[index];
+            var raw = Offset(unit.X * radiusX, unit.Y * radiusY);
             shape.LineTo(DeformRadialPoint(raw), true, false);
         }
     }
@@ -1627,7 +1788,7 @@ internal sealed class CursorSurface : FrameworkElement
         leftInset *= pressVisibility;
         rightInset *= pressVisibility;
         Point Corner(Point p) => _finder.Active ? p : DeformTipPoint(p);
-        var points = new[]
+        ReadOnlySpan<Point> points = stackalloc Point[]
         {
             Corner(Lerp(PressedOffset(1, 1), Offset(-0.8, -11), morph)),
             Corner(Lerp(
@@ -1730,7 +1891,7 @@ internal sealed class CursorSurface : FrameworkElement
         // both ends of the stem stay fixed through the press and rebound.
         var fold = _click.WindowsWingFold * pressVisibility;
         Point Corner(Point p) => _finder.Active ? p : DeformTipPoint(p);
-        var points = new[]
+        ReadOnlySpan<Point> points = stackalloc Point[]
         {
             Corner(Lerp(PressedOffset(0, 0), Offset(-0.8, -11), morph)),
             Corner(Lerp(
@@ -1787,18 +1948,11 @@ internal sealed class CursorSurface : FrameworkElement
         double radiusX,
         double radiusY)
     {
-        const int segments = 36;
-        var points = new Point[segments];
-        for (var index = 0; index < segments; index++)
-        {
-            var angle = index * (Math.PI * 2 / segments);
-            var raw = Offset(
-                Math.Cos(angle) * radiusX,
-                Math.Sin(angle) * radiusY);
-            points[index] = DeformRadialPoint(raw);
-        }
-
-        return CreatePolylineGeometry(points, isFilled: true, isClosed: true);
+        var geometry = new StreamGeometry();
+        using (var shape = geometry.Open())
+            AppendStretchedEllipseFigure(shape, radiusX, radiusY, isFilled: true);
+        geometry.Freeze();
+        return geometry;
     }
 
     private void DrawLink(DrawingContext context)
@@ -1851,10 +2005,11 @@ internal sealed class CursorSurface : FrameworkElement
         var hasRightTilt = Math.Abs(rightTilt) > 0.05;
         if (hasRightTilt)
         {
-            context.PushTransform(new RotateTransform(rightTilt, _position.X, _position.Y));
+            context.PushTransform(PressRotation(rightTilt, _position));
         }
 
-        var points = BuildHandContourPoints(_click.LeftDeformation, _click.RightDeformation);
+        Span<Point> points = stackalloc Point[HandContourLength];
+        BuildHandContourPoints(points, _click.LeftDeformation, _click.RightDeformation);
         var geometry = CreatePolylineGeometry(points, isFilled: true, isClosed: true);
         DrawGlow(context, geometry);
         context.DrawGeometry(null, _outlinePen, geometry);
@@ -1885,11 +2040,14 @@ internal sealed class CursorSurface : FrameworkElement
         }
     }
 
-    private IReadOnlyList<Point> BuildHandContourPoints(
+    private static int HandContourLength => 2 * HandBaseControlPoints.Length - 1;
+
+    private void BuildHandContourPoints(
+        Span<Point> smoothed,
         double leftPress,
         double rightPress)
     {
-        var raw = new Point[HandBaseControlPoints.Length];
+        Span<Point> raw = stackalloc Point[HandBaseControlPoints.Length];
         var palmPressScaleY = 1.0 - leftPress * 0.14;
         var palmPressScaleX = 1.0 - leftPress * 0.07 + rightPress * 0.05;
 
@@ -1910,8 +2068,7 @@ internal sealed class CursorSurface : FrameworkElement
         }
 
         // 单轮 Chaikin 圆角平滑（锚点 index 0 固定在食指尖不钝化），呈现流畅圆润的极简手感。
-        var smoothed = new List<Point>(raw.Length * 2);
-        smoothed.Add(DeformTipPoint(raw[0]));
+        smoothed[0] = DeformTipPoint(raw[0]);
         for (var i = 1; i < raw.Length; i++)
         {
             var current = raw[i];
@@ -1919,18 +2076,22 @@ internal sealed class CursorSurface : FrameworkElement
             var prev = raw[i - 1];
             var q = i == 1 ? Lerp(prev, current, 0.45) : Lerp(prev, current, 0.75);
             var r = i == raw.Length - 1 ? Lerp(current, next, 0.55) : Lerp(current, next, 0.25);
-            smoothed.Add(DeformTipPoint(q));
-            smoothed.Add(DeformTipPoint(r));
+            smoothed[2 * i - 1] = DeformTipPoint(q);
+            smoothed[2 * i] = DeformTipPoint(r);
         }
+    }
 
-        return smoothed;
+    private double TextTilt()
+    {
+        var degrees = Math.Clamp(_velocity.X / 260.0, -4.2, 4.2);
+        return Math.Abs(degrees) > 0.15 ? degrees : 0;
     }
 
     private void DrawText(DrawingContext context)
     {
         // 精致极简工字梁：合并为单个 StreamGeometry 分层描边，彻底消除衬线与竖杆交点处被黑边切割成 3 段的问题。
-        var tiltDegrees = Math.Clamp(_velocity.X / 260.0, -4.2, 4.2);
-        var hasTilt = Math.Abs(tiltDegrees) > 0.15;
+        var tiltDegrees = TextTilt();
+        var hasTilt = tiltDegrees != 0;
         if (hasTilt)
         {
             context.PushTransform(new RotateTransform(
@@ -1959,6 +2120,13 @@ internal sealed class CursorSurface : FrameworkElement
         double bottomY,
         double serifHalfWidth)
     {
+        if (_feedback.Wheel != 0)
+        {
+            topY = PullFromCenter(topY);
+            bottomY = PullFromCenter(bottomY);
+        }
+        var key = (_position, topY, bottomY, serifHalfWidth);
+        if (_beamGeometry != null && _beamKey == key) return _beamGeometry;
         var geometry = new StreamGeometry();
         using (var shape = geometry.Open())
         {
@@ -1973,7 +2141,8 @@ internal sealed class CursorSurface : FrameworkElement
             }
         }
         geometry.Freeze();
-        return geometry;
+        _beamKey = key;
+        return _beamGeometry = geometry;
     }
 
     private void DrawCrosshair(DrawingContext context)
@@ -2024,7 +2193,7 @@ internal sealed class CursorSurface : FrameworkElement
     {
         var center = DeformTipPoint(Offset(17, -4));
         const int arcSamples = 14;
-        var arcPoints = new Point[arcSamples + 2];
+        Span<Point> arcPoints = stackalloc Point[arcSamples + 2];
         for (var i = 0; i <= arcSamples; i++)
         {
             var angle = (-205 + 245.0 * i / arcSamples) * Math.PI / 180.0;
@@ -2058,14 +2227,20 @@ internal sealed class CursorSurface : FrameworkElement
             angle,
             center.X,
             center.Y));
-        var geometry = new StreamGeometry();
-        using (var shape = geometry.Open())
+        var key = (center, halfLength);
+        if (_spinnerGeometry == null || _spinnerKey != key)
         {
-            shape.BeginFigure(new Point(center.X, center.Y - halfLength), false, false);
-            shape.LineTo(new Point(center.X, center.Y + halfLength), true, false);
+            var geometry = new StreamGeometry();
+            using (var shape = geometry.Open())
+            {
+                shape.BeginFigure(new Point(center.X, center.Y - halfLength), false, false);
+                shape.LineTo(new Point(center.X, center.Y + halfLength), true, false);
+            }
+            geometry.Freeze();
+            _spinnerKey = key;
+            _spinnerGeometry = geometry;
         }
-        geometry.Freeze();
-        DrawLayeredStrokeGeometry(context, geometry);
+        DrawLayeredStrokeGeometry(context, _spinnerGeometry);
         context.Pop();
     }
 
@@ -2196,7 +2371,7 @@ internal sealed class CursorSurface : FrameworkElement
         shape.QuadraticBezierTo(midpoint + (midpoint - chord), end, true, true);
     }
 
-    private StreamGeometry CreateJellyOutline(Point[] corners)
+    private StreamGeometry CreateJellyOutline(ReadOnlySpan<Point> corners)
     {
         var outline = new StreamGeometry();
         var softness = .21 * _finder.Jelly.Amount;
@@ -2247,6 +2422,8 @@ internal sealed class CursorSurface : FrameworkElement
 
     private Point DeformRadialPoint(Point point)
     {
+        if (_feedback.Wheel != 0)
+            point.Y = _position.Y + PullFromCenter(point.Y - _position.Y);
         if (_finder.Active)
         {
             var local = new Vector2((float)(point.X - _position.X), (float)(point.Y - _position.Y));
@@ -2259,11 +2436,14 @@ internal sealed class CursorSurface : FrameworkElement
             return point;
         }
 
-        var deformed = VisualInertia.ApplyRadialStretch(
+        if (!_radialReady)
+        {
+            _radial = new VisualInertia.RadialTransform(_inertiaAmount, _settings.VelocityStretchStrength);
+            _radialReady = true;
+        }
+        var deformed = _radial.Apply(
             new Vector2((float)point.X, (float)point.Y),
-            new Vector2((float)_position.X, (float)_position.Y),
-            _inertiaAmount,
-            _settings.VelocityStretchStrength);
+            new Vector2((float)_position.X, (float)_position.Y));
         return new Point(deformed.X, deformed.Y);
     }
 

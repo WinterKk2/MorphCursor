@@ -18,6 +18,24 @@ internal static class UiAccessTransitionTests
         Check(Eligible() && Eligible(settings with { ShellCursorAnimation = false }), "UIAccess enabled");
         Check(!Eligible(shell: false) && !Eligible(running: false) && !Eligible(secure: true) &&
             !Eligible(elevated: true) && !Eligible(fullscreen: true), "desktop/pause/yield");
+        Check(!CursorApp.AllowsUiAccess(settings, true, false, true, false, false, staticOnly: true),
+            "never use helper over a match or security dialog");
+        var lobby = new ProtectedShellDetector.ProtectedShellHit(false, true, 144);
+        var desktop = new ProtectedShellDetector.ProtectedShellHit(false, false, 144);
+        Check(CursorApp.ShouldHoldNativeShell(settings, desktop, false, true, false) &&
+            !CursorApp.ShouldHoldNativeShell(settings, desktop, false, true, true) &&
+            !CursorApp.ShouldHoldNativeShell(settings, desktop, false, false, false) &&
+            !CursorApp.ShouldHoldNativeShell(settings, desktop, true, true, false) &&
+            !CursorApp.ShouldHoldNativeShell(settings, desktop with { StaticOnly = true }, false, true, false) &&
+            !CursorApp.ShouldHoldNativeShell(settings, lobby, false, true, false), "native hold tracks actual display route");
+        Check(lobby.CanSendFrames && !(lobby with { StaticOnly = true }).CanSendFrames &&
+            !(lobby with { IsElevated = false }).CanSendFrames, "native frame routing");
+        var match = lobby.ForDisplay(ProtectedShellDetector.ForegroundKind.Match, false, false);
+        Check(!match.CanSendFrames && match.StaticOnly, "match takes priority over elevated lobby");
+        var obscured = new ProtectedShellDetector.ProtectedShellHit(false, false, 96, Obscured: true);
+        Check(obscured.ForDisplay(ProtectedShellDetector.ForegroundKind.Normal, false, true).StaticOnly &&
+            !obscured.ForDisplay(ProtectedShellDetector.ForegroundKind.Normal, false, false).StaticOnly,
+            "obscuring popups honor fallback preference");
         Check(!Eligible(settings with { HideNativeCursor = false }) &&
             !Eligible(settings with { ShellCursorFallback = false }), "disabled display settings");
 

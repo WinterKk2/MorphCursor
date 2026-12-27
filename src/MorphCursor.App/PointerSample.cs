@@ -14,6 +14,8 @@ public sealed class PointerSample : FrameworkElement
 {
     private readonly CursorSurface _surface = new();
     private readonly Stopwatch _pressTime = new();
+    private readonly InputFeedback _feedback = new();
+    private CursorState _state = CursorState.Arrow;
     private readonly DispatcherTimer _timer;
     private CursorSettings? _settings;
     private double _previousTime;
@@ -30,22 +32,44 @@ public sealed class PointerSample : FrameworkElement
         Unloaded += (_, _) => _timer.Stop();
     }
 
-    public void Configure(CursorSettings settings, bool large = false)
+    public void Configure(CursorSettings settings, bool large = false, CursorState state = CursorState.Arrow)
     {
-        if (_settings == settings && _large == large)
+        if (_settings == settings && _large == large && state == _state)
             return;
 
-        if (_settings?.Preset != settings.Preset)
+        if (_settings?.Preset != settings.Preset || state != _state ||
+            _settings.KeyPulseEnabled != settings.KeyPulseEnabled || _settings.ShowKeyLetters != settings.ShowKeyLetters ||
+            _settings.KeyEffect != settings.KeyEffect)
         {
             _timer.Stop();
             _heldButtons = 0;
-            _surface.SetVisible(false);
+            _releaseAt = 0;
+            _feedback.Reset();
+            _state = state;
+            _surface.ResetNativeFrame(state);
         }
         _large = large;
         _settings = settings;
         _surface.SetVisible(true);
-        _surface.Configure(settings with { CursorSize = 1, ShowDiagnostics = false });
+        _surface.Configure(settings with { CursorSize = 1, ShapeSizes = CursorSizes.Empty, ShowDiagnostics = false });
         InvalidateVisual();
+    }
+
+    internal void DemoInput(int wheelDelta, byte key = (byte)'A')
+    {
+        if (wheelDelta == 0)
+        {
+            var effect = _settings?.EffectiveKeyEffect ?? KeyboardEffect.Keycap;
+            if (_settings?.ShowKeyLetters != true) key = KeycapFrame.Mask;
+            _feedback.Tap(key, effect);
+        }
+        else _feedback.Roll(wheelDelta);
+        if (_timer.IsEnabled) return;
+        _releaseAt = 0;
+        _previousTime = 0;
+        _pressTime.Restart();
+        _timer.Start();
+        Animate(null, EventArgs.Empty);
     }
 
     // A disabled button must not hide a color or spring preview when
@@ -101,7 +125,8 @@ public sealed class PointerSample : FrameworkElement
         double time = _pressTime.Elapsed.TotalSeconds;
         Advance(_button, time < _releaseAt, Math.Clamp(time - _previousTime, 1d / 120, .04));
         _previousTime = time;
-        if (time >= _releaseAt && !_surface.IsAnimating)
+        if (time >= _releaseAt && !_feedback.Active &&
+            (!_surface.IsAnimating || (_state is CursorState.Wait or CursorState.AppStarting && time > .8)))
             _timer.Stop();
     }
 
@@ -109,7 +134,9 @@ public sealed class PointerSample : FrameworkElement
     {
         // The preview controls use left / middle / right in display order.
         int buttons = IsHolding ? _heldButtons : down ? 1 << button : 0;
-        _surface.UpdateCursor(new Point(), CursorState.Arrow, (buttons & 1) != 0,
+        _feedback.Step(seconds);
+        _surface.SetFeedback(_feedback.WheelPull, _feedback.Keycap);
+        _surface.UpdateCursor(new Point(), _state, (buttons & 1) != 0,
             (buttons & 4) != 0, (buttons & 2) != 0, seconds, Vector2.Zero, 60, 0);
         InvalidateVisual();
     }
@@ -120,23 +147,41 @@ public sealed class PointerSample : FrameworkElement
             return;
 
         // Center each silhouette around its own optical center rather than its tip.
-        var (cx, cy, extent) = _settings.BaseStyle switch
+        var (cx, cy) = KeyboardLayout.Center(_settings, _state);
+        var extent = _settings.BaseStyle switch
         {
-            CursorBaseStyle.Chevron => (7.4, 8.8, 20d),
-            CursorBaseStyle.Dot => (0d, 0d, 15d),
-            CursorBaseStyle.WindowsArrow => (6.8, 10.5, 26d),
-            _ => (6.7, 10.4, 25d)
+            CursorBaseStyle.Chevron => 20d,
+            CursorBaseStyle.Dot => 15d,
+            CursorBaseStyle.WindowsArrow => 26d,
+            _ => 25d
+        };
+        extent = _state switch
+        {
+            CursorState.Arrow or CursorState.Unknown or CursorState.UpArrow => extent,
+            CursorState.Help or CursorState.AppStarting => 32d,
+            _ => 30d
         };
         double fit = Math.Min(ActualWidth, ActualHeight) / extent;
-        double zoom = _large ? .46 * Math.Sqrt(_settings.CursorSize / .8) : .74;
-        double scale = fit * Math.Min(zoom, .77);
+        double zoom = _large ? .43 * Math.Sqrt(_settings.SizeFor(_state) / .8) : .74;
+        double scale = fit * Math.Min(zoom, .84);
 
+        var effectScale = Math.Min(1.12, Math.Min(ActualWidth / 265, ActualHeight / 200));
+        if (_feedback.Keycap.Burst != null)
+            // The preview arrow is much larger than the desktop pointer.
+            // Let the glyphs clear the silhouette without inflating their type.
+            _surface.DrawKeycap(dc, new Point(ActualWidth / 2, ActualHeight / 2), effectScale,
+                burstDistance: Math.Min(1.45, Math.Max(1, scale / 2.6)));
         dc.PushTransform(new TranslateTransform(ActualWidth / 2, ActualHeight / 2));
         dc.PushTransform(new ScaleTransform(scale, scale));
         dc.PushTransform(new TranslateTransform(-cx, -cy));
-        _surface.RenderContent(dc);
+        _surface.RenderContent(dc, keycapScale: 0);
         dc.Pop();
         dc.Pop();
         dc.Pop();
+        // Keep labels readable at every pointer size without magnifying them
+        // along with the cursor or clipping wide keys in the preview.
+        if (_feedback.Keycap.Visible && _feedback.Keycap.Burst == null)
+            _surface.DrawKeycap(dc, new Point(ActualWidth * .5, ActualHeight * .5),
+                Math.Min(effectScale, Math.Min(ActualWidth, ActualHeight) / (184 * _settings.KeycapSize)));
     }
 }

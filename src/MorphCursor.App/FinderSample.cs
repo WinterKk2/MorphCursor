@@ -47,7 +47,7 @@ public sealed class FinderSample : FrameworkElement
 
     public void Configure(CursorSettings settings)
     {
-        _settings = settings with { CursorSize = .75, ShowDiagnostics = false };
+        _settings = settings with { CursorSize = .75, ShapeSizes = CursorSizes.Empty, ShowDiagnostics = false };
         _surface.Configure(_settings);
         Stop();
     }

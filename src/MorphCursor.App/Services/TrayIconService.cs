@@ -224,8 +224,8 @@ internal sealed class TrayIconService : IDisposable
                 settings.LinkStyle == LinkCursorStyle.Hand;
             _shellFallbackItem.Checked =
                 settings.ShellCursorFallback;
-            _fullscreenPauseItem.Checked =
-                settings.PauseInFullscreen;
+            _fullscreenPauseItem.Enabled = !settings.CompatibilityMode;
+            _fullscreenPauseItem.Checked = settings.EffectivePauseInFullscreen;
             _diagnosticsItem.Checked =
                 settings.ShowDiagnostics;
         }

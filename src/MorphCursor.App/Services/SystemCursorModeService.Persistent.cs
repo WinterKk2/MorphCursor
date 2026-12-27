@@ -192,49 +192,49 @@ internal sealed partial class SystemCursorModeService
     {
         var dpi = NativeMethods.GetDpiForSystem();
         var colors = NativeColors.From(settings);
-        var canvasSize = SystemCursorScale.ResolveCanvasSize(settings.CursorSize, dpi);
         var arrowTip = settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1;
         var handTipX = settings.LinkStyle == LinkCursorStyle.Hand ? 10 : 16;
         var handTipY = settings.LinkStyle == LinkCursorStyle.Hand ? 2 : 16;
 
-        void Save(string name, int hotspotX, int hotspotY, Action<Graphics, NativeColors> draw) =>
-            SaveThemeCursor(Path.Combine(folder, name + ".cur"), colors, canvasSize,
-                hotspotX, hotspotY, draw, durable: true);
+        void Save(string name, CursorState state, int hotspotX, int hotspotY, Action<Graphics, NativeColors> draw) =>
+            SaveThemeCursor(Path.Combine(folder, name + ".cur"), colors,
+                SystemCursorScale.ResolveCanvasSize(settings.SizeFor(state), dpi), hotspotX, hotspotY, draw,
+                durable: true);
         void Base(Graphics graphics, NativeColors color) =>
             DrawBase(graphics, color, settings.BaseStyle, settings.StrokeWidth);
 
-        Save("Arrow", arrowTip, arrowTip, Base);
-        Save("IBeam", 16, 16, (g, c) => DrawIBeam(g, c, settings.StrokeWidth));
-        Save("Wait", 16, 16, (g, c) => DrawBusyRing(g, c, settings.StrokeWidth, 16, 16, 9));
-        Save("Crosshair", 16, 16, (g, c) => DrawCrosshair(g, c, settings.StrokeWidth));
-        Save("UpArrow", 16, 3, (g, c) =>
+        Save("Arrow", CursorState.Arrow, arrowTip, arrowTip, Base);
+        Save("IBeam", CursorState.Text, 16, 16, (g, c) => DrawIBeam(g, c, settings.StrokeWidth));
+        Save("Wait", CursorState.Wait, 16, 16, (g, c) => DrawBusyRing(g, c, settings.StrokeWidth, 16, 16, 9));
+        Save("Crosshair", CursorState.Crosshair, 16, 16, (g, c) => DrawCrosshair(g, c, settings.StrokeWidth));
+        Save("UpArrow", CursorState.UpArrow, 16, 3, (g, c) =>
         {
             using var arrow = new GraphicsPath();
             arrow.AddPolygon([new PointF(16, 3), new PointF(25, 14), new PointF(18, 12),
                 new PointF(18, 25), new PointF(14, 25), new PointF(14, 12), new PointF(7, 14)]);
             FillOutlined(g, arrow, c, (float)settings.StrokeWidth);
         });
-        Save("NWPen", 4, 26, (g, c) =>
+        Save("NWPen", CursorState.Unknown, 4, 26, (g, c) =>
         {
             using var pencil = new GraphicsPath();
             pencil.AddPolygon([new PointF(4, 26), new PointF(6, 20), new PointF(21, 5),
                 new PointF(25, 9), new PointF(10, 24)]);
             FillOutlined(g, pencil, c, (float)settings.StrokeWidth);
         });
-        Save("No", 16, 16, (g, c) => DrawForbidden(g, c, settings.StrokeWidth));
-        Save("SizeNS", 16, 16, (g, c) => DrawResize(g, c, settings.StrokeWidth, 90));
-        Save("SizeWE", 16, 16, (g, c) => DrawResize(g, c, settings.StrokeWidth, 0));
-        Save("SizeNWSE", 16, 16, (g, c) => DrawResize(g, c, settings.StrokeWidth, 45));
-        Save("SizeNESW", 16, 16, (g, c) => DrawResize(g, c, settings.StrokeWidth, -45));
-        Save("SizeAll", 16, 16, (g, c) => DrawMove(g, c, settings.StrokeWidth));
-        Save("Hand", handTipX, handTipY,
+        Save("No", CursorState.Forbidden, 16, 16, (g, c) => DrawForbidden(g, c, settings.StrokeWidth));
+        Save("SizeNS", CursorState.ResizeVertical, 16, 16, (g, c) => DrawResize(g, c, settings.StrokeWidth, 90));
+        Save("SizeWE", CursorState.ResizeHorizontal, 16, 16, (g, c) => DrawResize(g, c, settings.StrokeWidth, 0));
+        Save("SizeNWSE", CursorState.ResizeDiagonalDown, 16, 16, (g, c) => DrawResize(g, c, settings.StrokeWidth, 45));
+        Save("SizeNESW", CursorState.ResizeDiagonalUp, 16, 16, (g, c) => DrawResize(g, c, settings.StrokeWidth, -45));
+        Save("SizeAll", CursorState.Move, 16, 16, (g, c) => DrawMove(g, c, settings.StrokeWidth));
+        Save("Hand", CursorState.Link, handTipX, handTipY,
             (g, c) => DrawLinkCursor(g, c, settings.LinkStyle, settings.StrokeWidth));
-        Save("AppStarting", arrowTip, arrowTip, (g, c) =>
+        Save("AppStarting", CursorState.AppStarting, arrowTip, arrowTip, (g, c) =>
         {
             Base(g, c);
             DrawBusyRing(g, c, settings.StrokeWidth, 24, 7, 4);
         });
-        Save("Help", arrowTip, arrowTip,
+        Save("Help", CursorState.Help, arrowTip, arrowTip,
             (g, c) => DrawHelp(g, c, settings.BaseStyle, settings.StrokeWidth));
     }
 }

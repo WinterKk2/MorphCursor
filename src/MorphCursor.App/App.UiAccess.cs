@@ -22,7 +22,7 @@ public partial class App
     private DispatcherTimer? _accessTimer;
     private long _launchTime;
     private bool _hostReady, _usingUiAccess, _blockedHere;
-    private uint _accessDpi;
+    private const string AccessReady = "UIAccess 已就绪。遇到遮挡时自动使用备用指针。";
     private string _accessStatus = "已关闭。系统界面沿用原有备用指针设置。";
 
     private bool _setupBusy;
@@ -59,7 +59,10 @@ public partial class App
             ? "首次需管理员确认。将安装指针组件，并在本机受信任的根证书库添加自签名代码签名证书，影响所有用户。"
             : local ? "关闭开关仅停用辅助显示。卸载会同时移除本机签名证书。"
                     : "需开启上方两项。仅显示指针，不接管输入。";
-        window.UiAccessStatus.Text = _accessStatus;
+        window.UiAccessStatus.Text = enabled && !_setupBusy &&
+            _settings is not { HideNativeCursor: true, ShellCursorFallback: true }
+            ? "辅助显示尚未生效。请开启「隐藏 Windows 原生指针」和「系统界面使用备用指针」。"
+            : _accessStatus;
         window.RetryUiAccess.Visibility = enabled && !_setupBusy
             ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
         window.RetryUiAccess.Content = offerInstall ? "开始安装" : "重新检测";
@@ -215,11 +218,14 @@ public partial class App
                 }
                 ProtectedShellDetector.PointerHostWindow = _channel.Window;
                 _hostReady = true;
-                SetAccessStatus("UIAccess 已就绪。遇到遮挡时自动使用备用指针。");
+                SetAccessStatus(AccessReady);
                 _overlayWindow?.RefreshShell();
             }
-            if (_channel.Rejected || (_usingUiAccess && !_channel.Presented))
+            if (_channel.ReadFrameState(_usingUiAccess) == PointerFrameState.Rejected)
+            {
                 BlockCurrentSurface();
+                UpdateNativeCursorMode();
+            }
         }
         catch (Exception ex) when (IsAccessError(ex))
         {
@@ -230,9 +236,8 @@ public partial class App
     private void BlockCurrentSurface()
     {
         _blockedHere = true;
-        SetAccessStatus("此界面无法使用辅助显示，已切回备用指针。");
         EndAccessFrame();
-        UpdateNativeCursorMode();
+        SetAccessStatus("此界面无法使用辅助显示，已切回备用指针。");
         _overlayWindow?.RefreshShell();
     }
 
@@ -262,50 +267,86 @@ public partial class App
         }
     }
 
-    private bool CanUseUiAccess => _hostReady && !_blockedHere && _cursorModeEnabled &&
-        !_pointerYielded && !_secureDesktopActive && !_pointerOverElevatedWindow &&
-        _pointerOverProtectedShell && _settings is { HideNativeCursor: true, ShellCursorFallback: true } &&
-        !(_settings.PauseInFullscreen && _fullscreenYieldActive);
+    private bool CanUseUiAccess => _hostReady && !_blockedHere && !_pointerYielded &&
+        AllowsUiAccess(_settings, _cursorModeEnabled, _secureDesktopActive,
+            _pointerOverProtectedShell, _pointerOverElevatedWindow, _fullscreenYieldActive);
+
+    internal static bool AllowsUiAccess(CursorSettings? settings, bool running, bool secure,
+        bool shell, bool elevated, bool fullscreen) =>
+        running && !secure && shell && !elevated &&
+        settings is { HideNativeCursor: true, ShellCursorFallback: true } &&
+        !(settings.PauseInFullscreen && fullscreen);
+
+    internal static bool SupportsUiAccessFrame(CursorSnapshot snapshot, CursorSettings settings, uint dpi) =>
+        ShellCursorAnimator.Slot(snapshot, viaHelper: true) != 0 &&
+        ShellCursorAnimator.FrameSize(settings, dpi) <= PointerChannel.MaxSide;
+
+    // Preserve the previous native mode until the first frame is confirmed.
+    // On entry from the desktop the cursor is already transparent. On entry
+    // from a native fallback the last visible image stays in place instead.
+    private PointerFrameState SyncAccessFrame()
+    {
+        if (_channel is not { Active: true } channel) return PointerFrameState.Inactive;
+        if (!CanUseUiAccess)
+        {
+            EndAccessFrame();
+            return PointerFrameState.Inactive;
+        }
+        var state = channel.ReadFrameState(_usingUiAccess);
+        switch (state)
+        {
+            case PointerFrameState.Rejected:
+                BlockCurrentSurface();
+                break;
+            case PointerFrameState.Presented:
+                _usingUiAccess = true;
+                if (_accessStatus != AccessReady) SetAccessStatus(AccessReady);
+                break;
+        }
+        return state;
+    }
 
     private bool RenderShellFrame(CursorSnapshot snapshot, long ticks, float delta, FinderFrame finding)
     {
         if (_systemCursorMode == null || _settings == null || _pointerYielded) return false;
         try
         {
-            if (CanUseUiAccess && _channel is { } channel && ShellCursorAnimator.Slot(snapshot) != 0 &&
-                ShellCursorAnimator.FrameSize(_settings, _protectedShellDpi) <= PointerChannel.MaxSide)
+            if (CanUseUiAccess && _channel is { } channel &&
+                SupportsUiAccessFrame(snapshot, _settings, _protectedShellDpi))
             {
-                if (channel.Rejected)
-                    BlockCurrentSurface();
-                else
+                var state = channel.ReadFrameState(_usingUiAccess);
+                if (state != PointerFrameState.Rejected)
                 {
                     _accessAnimator ??= new ShellCursorAnimator();
-                    if (_accessDpi != _protectedShellDpi)
-                    {
-                        _accessDpi = _protectedShellDpi;
-                        _accessAnimator.Reset();
-                    }
                     var moving = _accessAnimator.Step(snapshot, _settings, _protectedShellDpi,
                         ticks, delta, channel.Submit, finding, viaHelper: true);
                     if (_accessAnimator.PositionOnly) channel.UpdatePosition();
-                    // Until the first visible frame is acknowledged, leave
-                    // the original native cursor active, including at rest.
-                    if (channel.Presented)
+                    // Step always submits the first frame after Reset. Keep
+                    // rendering even at rest until the bounded wait ends.
+                    if (state == PointerFrameState.Inactive) state = channel.ReadFrameState();
+                    if (state == PointerFrameState.Pending) return true;
+                    if (state == PointerFrameState.Presented)
                     {
-                        if (!_usingUiAccess)
-                        {
-                            SetAccessStatus("UIAccess 已就绪。遇到遮挡时自动使用备用指针。");
-                            _usingUiAccess = true;
-                            UpdateNativeCursorMode();
-                        }
+                        if (!_usingUiAccess) UpdateNativeCursorMode();
                         return moving;
                     }
-                    if (_usingUiAccess) BlockCurrentSurface();
-                    else return true;
                 }
+                BlockCurrentSurface();
+                UpdateNativeCursorMode();
             }
-            else if (_channel?.Active == true)
+            else if (CanUseUiAccess && (!snapshot.IsVisible || snapshot.State == CursorState.Unknown))
             {
+                // A hidden or app-drawn cursor can occur for a single sample
+                // while the menu is opening. No standard slot needs replacing.
+                EndAccessFrame();
+                CancelShellModeUpdate();
+                return false;
+            }
+            else if (_channel?.Active == true || (CanUseUiAccess &&
+                (_shellModeUpdatePending || !_systemCursorMode.ShowingShellTheme)))
+            {
+                // Unsupported shapes and oversized images need a native
+                // cursor immediately, even on direct entry with no Submit.
                 EndAccessFrame();
                 UpdateNativeCursorMode();
             }

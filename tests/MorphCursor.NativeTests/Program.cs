@@ -98,6 +98,10 @@ internal static class Program
             TestSetupInMemory();
         }
         TestReleaseNotes();
+        PersistentThemeTests.Run();
+        TestThemeSettings();
+        ShellPerfTests.Run();
+        UiAccessTransitionTests.Run();
         TestPointerChannel();
         if (args.Contains("--test-transport")) TestTransport();
         var animator = new ShellCursorAnimator();
@@ -163,13 +167,21 @@ internal static class Program
         }
         WaitFor(() => channel.Pulse() && channel.Window != 0);
         var image = Sample();
-        for (var i = 0; i < 50; i++)
+        using var observer = System.IO.MemoryMappedFiles.MemoryMappedFile.OpenExisting(channel.Name);
+        using var memory = observer.CreateViewAccessor(0, PointerChannel.Capacity);
+        var elapsed = new double[50];
+        for (var i = 0; i < elapsed.Length; i++)
         {
+            long start = Stopwatch.GetTimestamp();
             channel.Present(NativeMethods.IdcArrow, image, 24);
             WaitFor(() => channel.Presented);
+            elapsed[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             channel.Hide();
+            WaitFor(() => memory.ReadInt32(28) == 0);
             channel.Pulse();
         }
+        Array.Sort(elapsed);
+        Console.WriteLine($"Isolated host acknowledgement with 8ms polling, p95 {elapsed[47]:F2}ms, max {elapsed[^1]:F2}ms");
         channel.Disconnect();
         Check(process.WaitForExit(2000) && process.ExitCode == 0, "clean shutdown");
         Console.WriteLine("PASS 50 isolated cross-process show/hide cycles and disconnect");
@@ -292,6 +304,32 @@ internal static class Program
         Check(!channel.Pulse(), "hung host");
         Check(!PointerHost.IsTrusted(typeof(Program).Assembly.Location), "unsigned executable");
         Console.WriteLine("PASS UIAccess channel, visibility handshake, occlusion, stale host, unsigned file");
+    }
+
+    private static void TestThemeSettings()
+    {
+        var window = new MorphCursor.App.SettingsWindow(new CursorSettings(), "settings.json",
+            false, _ => false, PresetCatalog.Create, _ => { });
+        try
+        {
+            window.ShowUpdatePage();
+            window.SystemCursorThemeStatus.Text = "已安装静态指针，退出后仍生效。更换配色或大小后，可点下方按钮更新。";
+            var layout = (System.Windows.FrameworkElement)window.Content;
+            foreach (var width in new[] { window.MinWidth, 1016d })
+            {
+                var size = new System.Windows.Size(width, 640);
+                layout.Measure(size);
+                layout.Arrange(new System.Windows.Rect(size));
+                layout.UpdateLayout();
+                var install = window.InstallSystemCursorButton;
+                var restore = window.RestoreSystemCursorButton;
+                var right = restore.TranslatePoint(new System.Windows.Point(restore.ActualWidth, 0), layout);
+                Check(install.ActualWidth > 80 && restore.ActualWidth > 100 && right.X <= width &&
+                    !restore.IsEnabled && install.IsEnabled, "static theme controls must fit the settings page");
+            }
+        }
+        finally { window.Close(); }
+        Console.WriteLine("PASS offscreen system cursor settings at minimum and default width");
     }
 
     private static void TestReleaseNotes()

@@ -6,6 +6,8 @@ using System.Threading;
 
 namespace MorphCursor.App.Services;
 
+internal enum PointerFrameState { Inactive, Pending, Presented, Rejected }
+
 // A fixed-size image mailbox, never a command channel. Only the helper can
 // acknowledge that the requested shape has actually appeared on screen.
 internal sealed class PointerChannel : IDisposable
@@ -22,9 +24,21 @@ internal sealed class PointerChannel : IDisposable
     internal bool Active { get; private set; }
     internal nint Window => (nint)_view.ReadInt64(48);
     internal bool Ready => _view.ReadInt32(24) == 1;
-    internal bool Presented => Active && _view.ReadInt32(28) == _epoch;
-    internal bool Rejected => Active && (_view.ReadInt32(28) == -_epoch ||
-        (!Presented && Now - _requestedAt > 300));
+    internal bool Presented => ReadFrameState() == PointerFrameState.Presented;
+    internal bool Rejected => ReadFrameState() == PointerFrameState.Rejected;
+
+    // The host is already running when we submit. Start the deadline once
+    // per entry, never on subsequent animation frames in the same epoch.
+    internal const int FirstFrameTimeoutMs = 60;
+    internal PointerFrameState ReadFrameState(bool wasPresented = false, long? now = null)
+    {
+        if (!Active) return PointerFrameState.Inactive;
+        var ack = _view.ReadInt32(28);
+        if (ack == _epoch) return PointerFrameState.Presented;
+        if (wasPresented || ack == -_epoch || (now ?? Now) - _requestedAt >= FirstFrameTimeoutMs)
+            return PointerFrameState.Rejected;
+        return PointerFrameState.Pending;
+    }
 
     [DllImport("kernel32.dll")]
     private static extern long GetTickCount64();
@@ -65,7 +79,10 @@ internal sealed class PointerChannel : IDisposable
 
     // The host reads the cursor position on wake, even when the shape
     // has not changed and there is no new image to copy.
-    internal void UpdatePosition() => _wake.Set();
+    internal void UpdatePosition()
+    {
+        if (Active) _wake.Set();
+    }
 
     private unsafe void Publish(BitmapSource? image, int hotspot)
     {

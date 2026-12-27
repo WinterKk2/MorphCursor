@@ -11,24 +11,33 @@ internal sealed class CursorTracker
 
     public CursorTracker()
     {
-        _knownCursors = new Dictionary<nint, CursorState>
+        var cursors = new Dictionary<nint, CursorState>();
+        foreach (var state in Enum.GetValues<CursorState>())
         {
-            [Load(NativeMethods.IdcArrow)] = CursorState.Arrow,
-            [Load(NativeMethods.IdcHand)] = CursorState.Link,
-            [Load(NativeMethods.IdcIBeam)] = CursorState.Text,
-            [Load(NativeMethods.IdcCross)] = CursorState.Crosshair,
-            [Load(NativeMethods.IdcWait)] = CursorState.Wait,
-            [Load(NativeMethods.IdcAppStarting)] = CursorState.AppStarting,
-            [Load(NativeMethods.IdcNo)] = CursorState.Forbidden,
-            [Load(NativeMethods.IdcSizeAll)] = CursorState.Move,
-            [Load(NativeMethods.IdcSizeWe)] = CursorState.ResizeHorizontal,
-            [Load(NativeMethods.IdcSizeNs)] = CursorState.ResizeVertical,
-            [Load(NativeMethods.IdcSizeNwSe)] = CursorState.ResizeDiagonalDown,
-            [Load(NativeMethods.IdcSizeNeSw)] = CursorState.ResizeDiagonalUp,
-            [Load(NativeMethods.IdcUpArrow)] = CursorState.UpArrow,
-            [Load(NativeMethods.IdcHelp)] = CursorState.Help
-        };
+            var id = StandardId(state);
+            if (id != 0) cursors[Load(id)] = state;
+        }
+        _knownCursors = cursors;
     }
+
+    internal static int StandardId(CursorState state) => state switch
+    {
+        CursorState.Arrow => NativeMethods.IdcArrow,
+        CursorState.Link => NativeMethods.IdcHand,
+        CursorState.Text => NativeMethods.IdcIBeam,
+        CursorState.Crosshair => NativeMethods.IdcCross,
+        CursorState.Wait => NativeMethods.IdcWait,
+        CursorState.AppStarting => NativeMethods.IdcAppStarting,
+        CursorState.Forbidden => NativeMethods.IdcNo,
+        CursorState.Move => NativeMethods.IdcSizeAll,
+        CursorState.ResizeHorizontal => NativeMethods.IdcSizeWe,
+        CursorState.ResizeVertical => NativeMethods.IdcSizeNs,
+        CursorState.ResizeDiagonalDown => NativeMethods.IdcSizeNwSe,
+        CursorState.ResizeDiagonalUp => NativeMethods.IdcSizeNeSw,
+        CursorState.UpArrow => NativeMethods.IdcUpArrow,
+        CursorState.Help => NativeMethods.IdcHelp,
+        _ => 0
+    };
 
     public bool TryGetSnapshot(out CursorSnapshot snapshot)
     {

@@ -61,8 +61,8 @@ public partial class SettingsWindow : Window
         Width = Math.Min(Width, workArea.Width);
 #if MORPHCURSOR_PREVIEW
         Title = $"MorphCursor {GetType().Assembly.GetName().Version?.ToString(3)} 试用版";
-        EditionText.Text = "性能试用";
-        MotionTab.IsChecked = true;
+        EditionText.Text = "本地试用";
+        SystemTab.IsChecked = true;
 #endif
         if (App.UsesTrialProfile)
         {

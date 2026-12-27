@@ -81,7 +81,8 @@ public partial class OverlayWindow : Window
     public event Action<bool>? FullscreenYieldChanged;
 
     internal Func<CursorSnapshot, long, float, FinderFrame, bool>? UpdateShellFrame { get; init; }
-    internal Func<bool>? CanAnimateShell { get; init; }
+    internal Func<CursorSnapshot, bool>? CanAnimateShell { get; init; }
+    internal bool HoldNativeShell { get; set; }
 
     public bool IsEmergencyHotkeyRegistered { get; private set; }
 
@@ -443,7 +444,10 @@ public partial class OverlayWindow : Window
                     _windowHandle);
             if (switching || ProtectedShellDetector.IsSystemOverlayForeground(foreground))
                 protectedShell = protectedShell with { IsProtected = true };
-            if (protectedShell.IsProtected != _pointerOverProtectedShell ||
+            // A failed Start flyout and the next Alt+Tab surface may share
+            // both the protected flag and DPI. Allow a fresh attempt on focus.
+            if ((focusChanged && protectedShell.IsProtected) ||
+                protectedShell.IsProtected != _pointerOverProtectedShell ||
                 protectedShell.IsElevated != _pointerOverElevatedWindow ||
                 protectedShell.Dpi != _protectedShellDpi)
             {
@@ -483,11 +487,11 @@ public partial class OverlayWindow : Window
             return;
         }
 
+        var useShell = _pointerOverProtectedShell || HoldNativeShell;
         var drawOverlay = snapshot.IsVisible && CursorVisibilityPolicy.ShouldRenderOverlay(
-            snapshot.State, _settings.ShellCursorFallback, _pointerOverProtectedShell,
+            snapshot.State, _settings.ShellCursorFallback, useShell,
             _pointerOverElevatedWindow, _settings.PauseInFullscreen && _fullscreenYieldActive);
-        var shellMotion = !drawOverlay && _pointerOverProtectedShell &&
-            ShellCursorAnimator.Slot(snapshot) != 0 && CanAnimateShell?.Invoke() == true;
+        var shellMotion = !drawOverlay && useShell && CanAnimateShell?.Invoke(snapshot) == true;
 
         // Keep one trajectory in monitor DIPs. Crossing a popup boundary must
         // not discard the reversals that happened just before entering it.
@@ -522,7 +526,7 @@ public partial class OverlayWindow : Window
             _previousLeftDown = snapshot.IsLeftButtonDown;
             _previousRightDown = snapshot.IsRightButtonDown;
             _previousMiddleDown = snapshot.IsMiddleButtonDown;
-            var animating = _pointerOverProtectedShell &&
+            var animating = useShell &&
                 UpdateShellFrame?.Invoke(snapshot, now, deltaSeconds, finding) == true;
             RecordUpdateTime(frameStart);
             TryTransitionToIdle(now, inputChanged && shellMotion, !animating && !finding.Active);

@@ -793,6 +793,20 @@
                                           ToolTip="启动后及每隔 24 小时检查 GitHub。下载并校验后自动切换，保留原有预设，成功后显示本版更新。"/>
                             </StackPanel>
                         </Border>
+                        <Border Margin="0,0,0,10" Padding="14,12" Background="#F0F5EF" CornerRadius="10">
+                            <StackPanel>
+                                <TextBlock Text="系统指针主题" Style="{StaticResource Heading}"/>
+                                <TextBlock x:Name="SystemCursorThemeStatus" Style="{StaticResource Small}" TextWrapping="Wrap"
+                                           Margin="0,4,0,9" LineHeight="19" AutomationProperties.LiveSetting="Polite"/>
+                                <WrapPanel>
+                                    <Button x:Name="InstallSystemCursorButton" Content="安装当前主题" Padding="12,5"
+                                            Background="{StaticResource Pine}" Foreground="White" BorderBrush="{StaticResource Pine}"
+                                            ToolTip="将当前预设、配色和大小生成 15 个静态指针。更新时仍保留首次安装前的备份。"/>
+                                    <Button x:Name="RestoreSystemCursorButton" Content="还原 Windows 指针" Margin="8,0,0,0"
+                                            Padding="12,5" IsEnabled="False" ToolTip="还原首次安装前的 Windows 指针方案。"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
                         <TextBlock Text="系统行为" Style="{StaticResource Heading}" Margin="0,8,0,6"/>
                         <CheckBox x:Name="HideNativeCursorBox" Content="隐藏 Windows 原生指针" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
                         <CheckBox x:Name="ShellFallbackBox" Content="系统界面使用备用指针" ToolTip="开始菜单、任务栏、Alt+Tab、Win+G 和输入法候选框使用同主题的备用指针。箭头和链接指针支持摇晃放大，尺寸受系统指针画布限制。" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
@@ -818,7 +832,7 @@
                                   IsEnabled="{Binding IsChecked, ElementName=ShellFallbackBox}"
                                   ToolTip="适用于箭头和链接指针。遇到卡顿或闪烁可单独关闭动效，继续使用静态备用指针。"
                                   Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
-                        <CheckBox x:Name="PauseInFullscreenBox" Content="全屏游戏与视频时自动避让" ToolTip="暂停动画，使用当前主题的静态指针。退出程序可还原原来的 Windows 指针。" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
+                        <CheckBox x:Name="PauseInFullscreenBox" Content="全屏游戏与视频时自动避让" ToolTip="暂停动画，使用当前主题的静态指针。退出后使用 Windows 当前的指针方案。" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
                         <CheckBox x:Name="ClickAnchorSnapBox" Content="点击瞬间热点吸附防偏" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
                         <CheckBox x:Name="AutoStartBox" Content="登录 Windows 后自动启动" Checked="AutoStartBox_OnChanged" Unchecked="AutoStartBox_OnChanged"/>
                         <CheckBox x:Name="TrayIconBox" Content="显示托盘图标" ToolTip="关闭后 MorphCursor 仍会在后台运行。再次启动程序可以重新打开设置。" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>

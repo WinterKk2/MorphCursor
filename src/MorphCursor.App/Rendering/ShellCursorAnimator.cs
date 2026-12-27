@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using MorphCursor.App.Interop;
+using MorphCursor.App.Cursor;
 using MorphCursor.App.Services;
 using MorphCursor.Core;
 using Point = System.Windows.Point;
@@ -11,7 +11,7 @@ namespace MorphCursor.App.Rendering;
 
 /// <summary>
 /// Render the existing WPF shapes off-screen, with the real cursor hotspot
-/// fixed. Only the current standard arrow or link slot receives frames.
+/// fixed. The helper draws all recognized states without touching native slots.
 /// </summary>
 internal sealed class ShellCursorAnimator
 {
@@ -25,6 +25,8 @@ internal sealed class ShellCursorAnimator
     private CursorSettings? _settings;
     private readonly ShellFrameBudget _budget = new();
     private Vector2 _lastPosition;
+    private (bool Left, bool Right, bool Middle) _lastButtons;
+    private uint _dpi;
     internal bool PositionOnly { get; private set; }
     private bool _pending;
     internal int ActiveId { get; private set; }
@@ -38,18 +40,19 @@ internal sealed class ShellCursorAnimator
     internal void Reset()
     {
         ActiveId = 0;
+        PositionOnly = false;
         _finding = false;
         _budget.Reset();
         _pending = false;
     }
 
-    internal static int Slot(CursorSnapshot snapshot) => !snapshot.IsVisible ? 0 : snapshot.State switch
+    internal static int Slot(CursorSnapshot snapshot, bool viaHelper = false)
     {
-        CursorState.Arrow => NativeMethods.IdcArrow,
-        CursorState.Link => NativeMethods.IdcHand,
-        CursorState.AppStarting => NativeMethods.IdcAppStarting,
-        _ => 0
-    };
+        if (!snapshot.IsVisible) return 0;
+        if (!viaHelper && snapshot.State is not (CursorState.Arrow or CursorState.Link or CursorState.AppStarting))
+            return 0;
+        return CursorTracker.StandardId(snapshot.State);
+    }
 
     // Keep normal rendering independent of native writes. Reuse the buffer
     // and stop issuing frames once the animation (including release) settles.
@@ -58,10 +61,10 @@ internal sealed class ShellCursorAnimator
         FinderFrame finder = default, bool viaHelper = false)
     {
         PositionOnly = false;
-        var id = Slot(snapshot);
+        var id = Slot(snapshot, viaHelper);
         if (id == 0) return false;
         var position = new Vector2((float)snapshot.ScreenX, (float)snapshot.ScreenY);
-        var first = ActiveId != id || _settings != settings;
+        var first = ActiveId != id || _settings != settings || _dpi != dpi;
         if (first)
         {
             if (_settings != settings)
@@ -73,11 +76,26 @@ internal sealed class ShellCursorAnimator
             _surface.ResetNativeFrame(snapshot.State);
             _motion.Reset(position);
             ActiveId = id;
+            _dpi = dpi;
             _pending = true;
         }
 
-        PositionOnly = viaHelper && _lastPosition != position;
+        var moved = _lastPosition != position;
         _lastPosition = position;
+        var buttons = (snapshot.IsLeftButtonDown, snapshot.IsRightButtonDown, snapshot.IsMiddleButtonDown);
+        // Text tilt uses velocity independently of the stretch slider.
+        var stretch = settings.VelocityStretchStrength > 0.001 || snapshot.State == CursorState.Text;
+        // Windows or the helper moves the hotspot. With stretch disabled, even
+        // a held press can reuse its settled image throughout a drag. Never
+        // skip a deferred native write, a release, the spinner, or a finder frame.
+        if (!_pending && !_finding && !finder.Active && _lastButtons == buttons &&
+            (!stretch || (!moved && buttons != (false, false, false) && _motion.IsSettled(position))) &&
+            !_surface.IsAnimating)
+        {
+            PositionOnly = viaHelper && moved;
+            return false;
+        }
+        _lastButtons = buttons;
         if (_finding && !finder.Active)
         {
             _motion.Reset(position);
@@ -86,7 +104,8 @@ internal sealed class ShellCursorAnimator
         }
         _finding = finder.Active;
         _surface.SetFinder(_finding ? finder : FinderFrame.Rest);
-        _motion.Step(position, delta, (float)settings.FollowFrequency, (float)settings.DampingRatio);
+        if (stretch)
+            _motion.Step(position, delta, (float)settings.FollowFrequency, (float)settings.DampingRatio);
         // 24 units before the hotspot allow for the centred link and dot.
         // Leave at least 40 after it so the arrow can stretch towards its tail.
         var size = FrameSize(settings, dpi);
@@ -96,10 +115,14 @@ internal sealed class ShellCursorAnimator
         if (_finding) size = PointerChannel.MaxSide;
         _surface.UpdateCursor(new Point(anchor, anchor), snapshot.State, snapshot.IsLeftButtonDown,
             snapshot.IsRightButtonDown, snapshot.IsMiddleButtonDown, delta, _motion.Velocity, 0, 0);
-        var moving = _surface.IsAnimating || !_motion.IsSettled(position);
+        var moving = _surface.IsAnimating || (stretch && !_motion.IsSettled(position));
         _pending |= _surface.FrameChanged;
         if (!_pending || !_budget.Due(now, settings, viaHelper))
+        {
+            // Publishing a bitmap already wakes the helper, including on entry.
+            PositionOnly = viaHelper && moved;
             return moving || _pending;
+        }
 
         var start = Stopwatch.GetTimestamp();
 
@@ -128,7 +151,6 @@ internal sealed class ShellCursorAnimator
         _target.Render(_visual);
         present(id, _target, hotspot);
         _budget.Record(Stopwatch.GetTimestamp() - start);
-        PositionOnly = false;
         _pending = false;
         return moving;
     }

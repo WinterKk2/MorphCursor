@@ -55,10 +55,26 @@ if ($RemoveSettings) {
             [System.StringComparison]::OrdinalIgnoreCase)) {
         throw 'Unexpected settings target.'
     }
-    Remove-Item -LiteralPath $settingsRoot `
-        -Recurse `
-        -Force `
-        -ErrorAction SilentlyContinue
+    # An explicitly installed Windows theme is independent of the app.
+    # Keep its cursor files and the backup needed to undo that choice.
+    if (Test-Path -LiteralPath $settingsRoot -PathType Container) {
+        $root = Get-Item -LiteralPath $settingsRoot -Force
+        if ($root.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+            throw 'Cannot safely clean a redirected settings directory.'
+        }
+        foreach ($item in Get-ChildItem -LiteralPath $settingsRoot -Force) {
+            if ($item.Name -in @('installed-cursors', 'installed-cursor-backup.json',
+                    'cursor-scheme-backup.json', 'secure-desktop-cursors')) { continue }
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+            if ([System.IO.Path]::GetDirectoryName($item.FullName) -ne $expectedSettingsRoot) {
+                throw 'Unexpected settings item.'
+            }
+            Remove-Item -LiteralPath $item.FullName -Recurse -Force
+        }
+        if (-not (Get-ChildItem -LiteralPath $settingsRoot -Force)) {
+            Remove-Item -LiteralPath $settingsRoot -Force
+        }
+    }
 }
 
 if (-not $Quiet) {

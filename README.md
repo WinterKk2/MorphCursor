@@ -76,12 +76,13 @@ The settings window and tray menu are in Simplified Chinese. Changes take effect
 
 - **Windows menus.** Start, taskbar context menus, Search, Alt+Tab, Microsoft Pinyin candidates and supported Game Bar surfaces use themed fallback cursors. Arrows and links support animation and shake-to-find. Disable **备用指针保留弹性和按键动效** to keep the fallback static.
 - **Optional UIAccess display helper.** Off by default. The standard fallback works without it. Local installation requires explicit administrator approval and adds a self-signed code-signing certificate to the machine's Trusted Root store for all users. Automatic updates never install the helper or certificate. [Installation and removal guide (Chinese)](https://github.com/WinterKk2/MorphCursor/blob/main/docs/UIAccess.zh-CN.md).
+- **Windows cursor theme.** In 系统设置, select **安装当前主题** to install 15 static cursors for your account. The theme stays active after exit. Selecting **更新当前主题** preserves the original backup. Use **还原 Windows 指针** to restore the scheme you had before the first installation. Spring motion, clicks, and shake-to-find still require MorphCursor.
 - **Brushes, zoom tools, and custom cursors.** MorphCursor hides its overlay when it detects an unfamiliar cursor so you can see the tool the app provides.
 - **Fullscreen games and video.** Automatic fullscreen pause is on by default. MorphCursor draws a click-through overlay outside other processes. If a game or protected app has trouble with overlays, pause MorphCursor with `Ctrl+Alt+M`.
 
 Fullscreen pause, manual pause and oversized fallback images use a static version of your theme. Games that draw their own cursors may still show those cursors. Disable 隐藏 Windows 原生指针 to retain native pointers.
 
-A recovery process waits for the main process to exit and restores any remaining cursor backup. If both processes stop together or power is lost, launch MorphCursor again and quit from the tray to restore the original scheme.
+A recovery process removes temporary overrides after a crash. It preserves installed themes and rolls back interrupted theme changes. If both processes stop together or power is lost, launch MorphCursor again and quit from the tray to restore the original scheme.
 
 If the pointer disappears, pause MorphCursor first. If the shortcut is unavailable, use the tray menu to pause or quit. For a [bug report](https://github.com/WinterKk2/MorphCursor/issues/new?template=bug_report.yml), include the Windows version, display scaling, active preset, and steps to reproduce.
 
@@ -98,7 +99,7 @@ Get-FileHash .\MorphCursor-*-windows-x64.zip -Algorithm SHA256
 
 For a manual update from 7.3.0 or earlier, exit the old version from the tray. Extract the new ZIP into a fresh folder. If you installed MorphCursor, run the new `Install.cmd`. It installs for the current Windows user.
 
-If you installed the local UIAccess helper, use **卸载组件和证书** in Settings first. To uninstall, quit MorphCursor, then use Windows **Installed apps** or run `Uninstall.cmd`. Both keep personal settings and presets by default.
+The installed Windows cursor theme and its backup survive uninstallation. To remove that theme, select **还原 Windows 指针** before uninstalling. If you installed the local UIAccess helper, use **卸载组件和证书** in Settings first. To uninstall, quit MorphCursor, then use Windows **Installed apps** or run `Uninstall.cmd`. Both keep personal settings and presets by default.
 
 </details>
 

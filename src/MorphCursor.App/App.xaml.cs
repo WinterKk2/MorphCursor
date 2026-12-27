@@ -225,7 +225,10 @@ public partial class App : System.Windows.Application
         _overlayWindow = new OverlayWindow(_settings)
         {
             UpdateShellFrame = RenderShellFrame,
-            CanAnimateShell = () => CanUseUiAccess || _systemCursorMode?.ShellAnimationEnabled == true
+            CanAnimateShell = snapshot => CanUseUiAccess
+                ? SupportsUiAccessFrame(snapshot, _settings, _protectedShellDpi)
+                : _systemCursorMode?.ShellAnimationEnabled == true &&
+                    Rendering.ShellCursorAnimator.Slot(snapshot) != 0
         };
         _overlayWindow.EmergencyToggleRequested +=
             (_, _) => ToggleCursorMode();
@@ -320,6 +323,7 @@ public partial class App : System.Windows.Application
             ApplySettings);
         BindUpdateControls(_settingsWindow);
         BindUiAccess(_settingsWindow);
+        BindSystemCursorThemeControls(_settingsWindow);
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.Show();
         _settingsWindow.Activate();
@@ -436,7 +440,10 @@ public partial class App : System.Windows.Application
     private void ApplySettings(CursorSettings settings)
     {
         if (_switchingUpdate) return;
+        var refreshAccess = _settings?.HideNativeCursor != settings.HideNativeCursor ||
+            _settings?.ShellCursorFallback != settings.ShellCursorFallback;
         _settings = settings.Normalize();
+        if (refreshAccess) RefreshAccessControls();
         _presetProfiles?.Remember(_settings);
         _overlayWindow?.ApplySettings(_settings);
         UpdateNativeCursorMode(deferSecureSchemeSync: true);
@@ -457,11 +464,21 @@ public partial class App : System.Windows.Application
         bool isElevatedWindow,
         uint dpi)
     {
+        if (!_blockedHere && _pointerOverProtectedShell == isProtectedShell &&
+            _pointerOverElevatedWindow == isElevatedWindow && _protectedShellDpi == dpi)
+            return;
         _blockedHere = false;
         _pointerOverProtectedShell = isProtectedShell;
         _pointerOverElevatedWindow = isElevatedWindow;
         _protectedShellDpi = dpi;
-        QueueNativeCursorModeUpdate();
+        // On native entry install the visible cursor before hiding WPF. On
+        // exit keep that one cursor through any transient desktop hits.
+        var holdNative = !_hostReady && !isProtectedShell && !isElevatedWindow &&
+            _systemCursorMode?.ShowingShellTheme == true &&
+            _settings is { ShellCursorFallback: true, HideNativeCursor: true };
+        if (_overlayWindow != null) _overlayWindow.HoldNativeShell = holdNative;
+        if (CanUseUiAccess || holdNative) QueueNativeCursorModeUpdate();
+        else UpdateNativeCursorMode();
     }
 
     // Popup child windows can report a short-lived desktop hit while a shell
@@ -470,23 +487,22 @@ public partial class App : System.Windows.Application
     private void QueueNativeCursorModeUpdate()
     {
         _shellModeUpdatePending = true;
-        _shellModeDebounceTimer ??= new System.Windows.Threading.DispatcherTimer
+        if (_shellModeDebounceTimer == null)
         {
-            Interval = TimeSpan.FromMilliseconds(70)
-        };
+            _shellModeDebounceTimer = new System.Windows.Threading.DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(70)
+            };
+            _shellModeDebounceTimer.Tick += ShellModeDebounceTimer_OnTick;
+        }
         _shellModeDebounceTimer.Stop();
-        _shellModeDebounceTimer.Tick -= ShellModeDebounceTimer_OnTick;
-        _shellModeDebounceTimer.Tick += ShellModeDebounceTimer_OnTick;
         _shellModeDebounceTimer.Start();
     }
 
     private void ShellModeDebounceTimer_OnTick(object? sender, EventArgs e)
     {
         _shellModeDebounceTimer?.Stop();
-        if (!_shellModeUpdatePending)
-            return;
-        _shellModeUpdatePending = false;
-        UpdateNativeCursorMode();
+        if (_shellModeUpdatePending) UpdateNativeCursorMode();
     }
 
     private void OnFullscreenYieldChanged(bool fullscreenYieldActive)
@@ -516,6 +532,18 @@ public partial class App : System.Windows.Application
             });
     }
 
+    private void CancelShellModeUpdate()
+    {
+        if (!_shellModeUpdatePending) return;
+        _shellModeDebounceTimer?.Stop();
+        _shellModeUpdatePending = false;
+        if (_overlayWindow is { HoldNativeShell: true } overlay)
+        {
+            overlay.HoldNativeShell = false;
+            overlay.RefreshShell();
+        }
+    }
+
     private void UpdateNativeCursorMode(bool deferSecureSchemeSync = false)
     {
         if (_pointerYielded || _settings is null || _systemCursorMode is null)
@@ -525,7 +553,8 @@ public partial class App : System.Windows.Application
 
         try
         {
-            if (!CanUseUiAccess && _channel?.Active == true) EndAccessFrame();
+            CancelShellModeUpdate();
+            if (SyncAccessFrame() == PointerFrameState.Pending) return;
             if (!_settings.HideNativeCursor || (!_cursorModeEnabled && _cursorModeErrorShown))
             {
                 _systemCursorMode.Restore();

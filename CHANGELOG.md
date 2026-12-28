@@ -1,5 +1,17 @@
 # Changelog
 
+## 7.3.8
+
+[Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.8)
+
+- 设置页按需展开细节，键鼠动效集中管理，使用统计首次开启后显示图表。
+- 改进开始菜单等系统界面的动画恢复、指针大小、原生指针重叠和超分避让。修复 Win 键重复触发和切换显示层时键帽中断。
+- 键盘动效默认关闭。开启后默认显示真实按键，关闭显示后会保留选择。分享屏幕或输入敏感信息前请关闭显示。
+- 为早期 Windows 10 增加 DPI 兼容处理，修复部分异常配置导致的启动失败。完整压缩包新增离线启动检查。
+- Settings now group advanced controls and keep the preview visible while scrolling. Improved pointer and keycap continuity across Windows menus, scaling tools and display changes.
+- Keyboard effects remain opt-in. Key labels default to on and remember your choice. Turn them off before typing sensitive information or sharing your screen.
+- Added a fallback for older Windows DPI APIs, handling for malformed settings and an offline startup check.
+
 ## 7.3.7
 
 [Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.7)

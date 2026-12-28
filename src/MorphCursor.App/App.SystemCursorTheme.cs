@@ -16,6 +16,7 @@ public partial class App
     {
         if (_settingsWindow is not { } window || _systemCursorMode is null) return;
         var (installed, backup) = _systemCursorMode.GetThemeStatus();
+        window.ThemeDetails.Tag = installed ? "已安装 · 更新或还原" : backup ? "已有备份 · 可还原" : "退出后也保留外观，支持还原";
         window.SystemCursorThemeStatus.Text = installed
             ? "已安装静态指针，退出后仍生效。更换配色或大小后，可点下方按钮更新。"
             : backup ? "检测到备份，Windows 指针与安装时不同。可还原安装前的方案。"

@@ -30,6 +30,18 @@ internal static class UiAccessTransitionTests
             !CursorApp.ShouldHoldNativeShell(settings, lobby, false, true, false), "native hold tracks actual display route");
         Check(lobby.CanSendFrames && !(lobby with { StaticOnly = true }).CanSendFrames &&
             !(lobby with { IsElevated = false }).CanSendFrames, "native frame routing");
+        var start = desktop.ForDisplay(ProtectedShellDetector.ForegroundKind.StartOrSearch,
+            false, true, insideForeground: true);
+        Check(start.MenuSurface && start.CanSendFrames && !start.StaticOnly &&
+            !desktop.ForDisplay(ProtectedShellDetector.ForegroundKind.StartOrSearch, false, true).IsProtected,
+            "protect only Start bounds on a transient desktop hit");
+        var original = desktop.ForDisplay(ProtectedShellDetector.ForegroundKind.StartOrSearch,
+            false, false, insideForeground: true);
+        Check(original.StaticOnly && original.UseOriginalCursor && !original.CanSendFrames &&
+            !CursorVisibilityPolicy.ShouldRenderOverlay(CursorState.Arrow, false, true, staticOnly: original.StaticOnly),
+            "Start returns a visible Windows cursor when fallback is disabled");
+        Check((desktop with { MenuSurface = true }).ForDisplay(ProtectedShellDetector.ForegroundKind.Normal,
+            false, true).CanSendFrames, "Start child hit before focus change");
         var match = lobby.ForDisplay(ProtectedShellDetector.ForegroundKind.Match, false, false);
         Check(!match.CanSendFrames && match.StaticOnly, "match takes priority over elevated lobby");
         var obscured = new ProtectedShellDetector.ProtectedShellHit(false, false, 96, Obscured: true);
@@ -103,7 +115,31 @@ internal static class UiAccessTransitionTests
         Check(channel.ReadFrameState(now: reentry) == PointerFrameState.Rejected, "occluded first frame");
         channel.Hide();
         Check(channel.ReadFrameState() == PointerFrameState.Inactive, "old rejection cannot survive exit");
-        Console.WriteLine("PASS UIAccess entry, timeout, exit, re-entry, occlusion, shape and pause gates");
+        var retry = new FrameRetry();
+        long clock = 10_000;
+        foreach (var delay in new[] { 200, 600, 1500, 4000, 4000 })
+        {
+            retry.Block(clock);
+            Check(retry.Waiting && !retry.TryResume(clock + delay - 1) &&
+                retry.TryResume(clock + delay) && !retry.Waiting && !retry.TryResume(clock + delay + 1),
+                "bounded retry in the same foreground window");
+            clock += delay;
+        }
+        var attempt = PointerChannel.Now;
+        channel.Submit(NativeMethods.IdcArrow, image, 0);
+        var resumed = view.ReadInt32(20);
+        Check(resumed != current && channel.ReadFrameState(now: attempt) == PointerFrameState.Pending,
+            "preserve the native fallback during retry despite the old acknowledgement");
+        view.Write(28, resumed);
+        Check(channel.Presented, "a new frame is confirmed without a focus change");
+        retry.Reset();
+        retry.Block(clock);
+        Check(retry.TryResume(clock + 200), "successful handoff clears backoff");
+        retry.Block(clock);
+        retry.Reset();
+        Check(!retry.TryResume(long.MaxValue), "cancel pending retries on exit");
+        channel.Hide();
+        Console.WriteLine("PASS UIAccess entry, timeout, exit, re-entry, occlusion, retry, shape and pause gates");
     }
 
     private static void Check(bool ok, string label)

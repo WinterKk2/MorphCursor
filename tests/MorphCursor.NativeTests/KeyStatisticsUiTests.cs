@@ -40,6 +40,9 @@ internal static class KeyStatisticsUiTests
                     w.StatsTab.IsChecked = true;
                     Check(w.StatsPane.Visibility == Visibility.Visible && w.SamplePane.Visibility == Visibility.Collapsed &&
                         !store.Counts.Enabled && !File.Exists(data), "default off without writing files");
+                    Check(w.StatsIntro.Visibility == Visibility.Visible && w.HeatKeyboard.Children.Count == 0 &&
+                        w.StatsDashboard.Visibility == Visibility.Collapsed && w.ClearCounts.Visibility == Visibility.Collapsed,
+                        "first visit defers empty heatmap and destructive actions");
                     w.CountKeysBox.IsChecked = true;
                     w.CountKeysBox.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                     Check(store.Counts.Enabled && changes == 1 && File.Exists(data), "opt in");
@@ -70,6 +73,8 @@ internal static class KeyStatisticsUiTests
                             w.CountKeysBox.ActualWidth >= 115, "statistics layout");
                     }
                     w.StatsDevice.SelectedIndex = 1;
+                    Check(w.StatsIntro.Visibility == Visibility.Visible && w.DpiControls.Visibility == Visibility.Collapsed,
+                        "mouse setup hidden until opt-in");
                     Check(w.MouseDetails.Visibility == Visibility.Visible && w.KeyboardDetails.Visibility == Visibility.Collapsed &&
                         !store.Counts.MouseEnabled && w.CountKeysBox.IsChecked == false && w.TotalClicks.Text == "0",
                         "mouse is separate and off by default");
@@ -127,7 +132,10 @@ internal static class KeyStatisticsUiTests
                 {
                     w.BindStatistics(store, () => { }, () => false);
                     w.StatsTab.IsChecked = true;
+                    Check(w.StatsDashboard.Visibility == Visibility.Visible && w.ClearCounts.IsEnabled &&
+                        w.StatsIntro.Visibility == Visibility.Collapsed, "can inspect history even when disabled");
                     w.ResetStatistics();
+                    Check(w.StatsIntro.Visibility == Visibility.Visible, "clearing paused history returns to setup");
                     Check(w.CountToday.Text == "0" && w.CountLifetime.Text == "0" && store.Counts.MouseAll[6] == 3 &&
                         w.StatsRanking.Children.Count == 0 && !w.ClearCounts.IsEnabled, "UI reset");
                     w.StatsDevice.SelectedIndex = 1;

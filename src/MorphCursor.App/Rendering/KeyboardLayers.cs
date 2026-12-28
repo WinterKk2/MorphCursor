@@ -16,9 +16,9 @@ internal sealed class KeyboardLayers : IDisposable
     private readonly List<Layer> _layers = [];
     private readonly KeycapRenderer _renderer = new();
     private bool _active;
-    private (KeycapFrame, double, Color, bool) _lastCap;
+    private (KeycapFrame, double, Color, KeyboardViewport) _lastCap;
 
-    internal void Present(KeycapFrame frame, bool native, nint cursor, CursorSettings settings, Color color)
+    internal void Present(KeycapFrame frame, KeyboardViewport native, nint cursor, CursorSettings settings, Color color)
     {
         var burst = frame.Burst;
         if (!frame.Visible)
@@ -51,7 +51,7 @@ internal sealed class KeyboardLayers : IDisposable
             foreach (var sprite in burst.Items)
             {
                 var source = sprite.Source;
-                if (source.Scale <= 0 || (native && source.Native)) continue;
+                if (source.Scale <= 0 || native.Owns(sprite)) continue;
                 var layer = FindLayer(source, cursor, 112);
                 _active = true;
                 var dc = layer.Frame ??= layer.Visual.RenderOpen();
@@ -69,9 +69,9 @@ internal sealed class KeyboardLayers : IDisposable
         }
     }
 
-    private void DrawCap(KeycapFrame item, double radius, bool native, nint cursor, double size, Color color)
+    private void DrawCap(KeycapFrame item, double radius, KeyboardViewport native, nint cursor, double size, Color color)
     {
-        if (item.Source.Scale <= 0 || (native && item.Source.Native)) return;
+        if (item.Source.Scale <= 0 || native.Owns(item, size)) return;
         var layer = FindLayer(item.Source, cursor, radius);
         _active = true;
         var dc = layer.Frame ??= layer.Visual.RenderOpen();

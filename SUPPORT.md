@@ -2,6 +2,14 @@
 
 [English](SUPPORT.md) | [简体中文](SUPPORT.zh-CN.md)
 
+## When the app won't open
+
+Extract the whole Windows x64 archive before running `MorphCursor.exe`. Include your app version, Windows version and OS build from `winver`, and what happens after you double-click. Redact personal paths and names from screenshots. Keep settings files and statistics private.
+
+If the archive includes `StartupCheck.cmd`, double-click it and share the result code. The check reads your stable settings and tests DPI queries and offscreen rendering locally. It needs no administrator rights. If it passes, mention whether you see a tray icon, whether a second launch opens Settings, and any cursor recovery warnings.
+
+## Other issues
+
 Before opening an issue:
 
 1. Exit older MorphCursor processes from the tray.

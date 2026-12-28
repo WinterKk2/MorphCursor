@@ -239,11 +239,47 @@ internal static class NativeMethods
         nint value,
         uint updateFlags);
 
-    [DllImport("user32.dll")]
-    internal static extern uint GetDpiForSystem();
+    // The two user32 DPI exports were added in Windows 10 1607.
+    private static bool _hasWindowDpi = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 14393);
+    private static bool _hasMonitorDpi = true;
 
-    [DllImport("user32.dll")]
-    internal static extern uint GetDpiForWindow(nint window);
+    [DllImport("user32.dll", EntryPoint = "GetDpiForSystem")]
+    private static extern uint ReadSystemDpi();
+
+    [DllImport("user32.dll", EntryPoint = "GetDpiForWindow")]
+    private static extern uint ReadWindowDpi(nint window);
+
+    internal static uint GetDpiForSystem()
+    {
+        if (_hasWindowDpi)
+        {
+            try
+            {
+                var dpi = ReadSystemDpi();
+                if (dpi != 0) return dpi;
+            }
+            catch (EntryPointNotFoundException) { _hasWindowDpi = false; }
+        }
+        return LegacyDpi(0);
+    }
+
+    internal static uint GetDpiForWindow(nint window)
+    {
+        if (_hasWindowDpi)
+        {
+            try { return ReadWindowDpi(window); }
+            catch (EntryPointNotFoundException) { _hasWindowDpi = false; }
+        }
+        return LegacyDpi(window);
+    }
+
+    internal static uint LegacyDpi(nint window)
+    {
+        // The primary display contains desktop coordinate (0, 0).
+        var monitor = window == 0 ? MonitorFromPoint(default, MonitorDefaultToNearest)
+            : MonitorFromWindow(window, MonitorDefaultToNearest);
+        return TryGetMonitorDpi(monitor, out var x, out _) ? x : 96u;
+    }
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -265,6 +301,9 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     internal static extern nint GetTopWindow(nint parent);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    internal static extern nint FindWindowEx(nint parent, nint after, string className, string? title);
 
     [DllImport("user32.dll")]
     internal static extern nint GetWindow(nint window, uint command);
@@ -383,8 +422,23 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo monitorInfo);
 
+    internal static bool TryGetMonitorDpi(nint monitor, out uint x, out uint y)
+    {
+        x = y = 0;
+        if (monitor == 0 || !_hasMonitorDpi) return false;
+        try
+        {
+            return GetDpiForMonitor(monitor, MdtEffectiveDpi, out x, out y) == 0 && x > 0 && y > 0;
+        }
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
+        {
+            _hasMonitorDpi = false;
+            return false;
+        }
+    }
+
     [DllImport("shcore.dll")]
-    internal static extern int GetDpiForMonitor(
+    private static extern int GetDpiForMonitor(
         nint monitor,
         int dpiType,
         out uint dpiX,

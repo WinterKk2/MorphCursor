@@ -23,6 +23,7 @@ internal static class PersistentThemeTests
         try
         {
             CheckEnlargedSystemCursors(directory.FullName);
+            CheckSystemLoad(directory.FullName);
             using var key = Registry.CurrentUser.CreateSubKey(registryPath);
             Exercise(directory.FullName, registryPath, key);
         }
@@ -32,6 +33,66 @@ internal static class PersistentThemeTests
             finally { directory.Delete(recursive: true); }
         }
         Console.WriteLine("PASS static cursor sizes, hotspots, animation limits, install, update, rollback, session recovery and exact restore");
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "LoadImageW",
+        CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    private static extern nint LoadCursorImage(nint module, string path, uint type, int x, int y, uint flags);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DrawIconEx(nint dc, int x, int y, nint image, int width, int height,
+        uint step, nint brush, uint flags);
+
+    // Exercise the OS cursor loader with the requested size. Only draw to a
+    // private bitmap, never change the interactive system cursor scheme.
+    private static (int Width, int Height, uint X, uint Y) Bounds(nint cursor)
+    {
+        Check(cursor != 0, "create cursor for measurement");
+        try
+        {
+            Check(NativeMethods.GetIconInfo(cursor, out var info), "read cursor geometry");
+            NativeMethods.DeleteObject(info.MaskBitmap);
+            NativeMethods.DeleteObject(info.ColorBitmap);
+            using var image = new System.Drawing.Bitmap(256, 256);
+            using (var g = System.Drawing.Graphics.FromImage(image))
+            {
+                g.Clear(System.Drawing.Color.Magenta);
+                var dc = g.GetHdc();
+                try { Check(DrawIconEx(dc, 0, 0, cursor, 0, 0, 0, 0, 3), "draw native cursor"); }
+                finally { g.ReleaseHdc(dc); }
+            }
+            int left = 256, top = 256, right = -1, bottom = -1;
+            for (var y = 0; y < image.Height; y++)
+            for (var x = 0; x < image.Width; x++)
+            {
+                var color = image.GetPixel(x, y);
+                if (color.R > 240 && color.G < 15 && color.B > 240) continue;
+                left = Math.Min(left, x); right = Math.Max(right, x);
+                top = Math.Min(top, y); bottom = Math.Max(bottom, y);
+            }
+            Check(right >= left && bottom >= top, "nonempty native cursor");
+            return (right - left + 1, bottom - top + 1, info.HotspotX, info.HotspotY);
+        }
+        finally { NativeMethods.DestroyCursor(cursor); }
+    }
+
+    private static void CheckSystemLoad(string directory)
+    {
+        foreach (var (factor, dpi, baseSize) in new[] { (1.47, 120u, 80), (.74, 144u, 32) })
+        {
+            var settings = PresetCatalog.Create(CursorPreset.WindowsClassic) with
+                { CursorSize = factor, LinkStyle = LinkCursorStyle.Hand };
+            var key = SystemCursorModeService.CreateSecureThemeKey(settings, dpi);
+            int request = (int)(baseSize * dpi / 96);
+            var old = SystemCursorModeService.WriteSecureCursorFiles(directory, key with { MinimumSide = 0 });
+            var original = Bounds(LoadCursorImage(0, old.Arrow, 2, 0, 0, 0x10));
+            var enlarged = Bounds(LoadCursorImage(0, old.Arrow, 2, request, request, 0x10));
+            var padded = SystemCursorModeService.WriteSecureCursorFiles(directory, key with
+                { MinimumSide = SystemCursorScale.MinimumNativeSide(baseSize, dpi) });
+            var actual = Bounds(LoadCursorImage(0, padded.Arrow, 2, request, request, 0x10));
+            Console.WriteLine($"Native loader at {dpi} DPI, base {baseSize}, {factor}x: original {original}, forced {enlarged}, padded {actual}");
+            Check(original == actual && enlarged.Height > original.Height, "native scale and hotspot compensation");
+        }
     }
 
     private static void CheckEnlargedSystemCursors(string directory)
@@ -217,8 +278,9 @@ internal static class PersistentThemeTests
             // CUR directory hotspot coordinates and the underlying DIB width
             // and height (XOR pixels plus AND mask) must agree at system DPI.
             var data = files[i].Bytes.AsSpan();
-            Check(BinaryPrimitives.ReadInt32LittleEndian(data[26..]) == size &&
-                BinaryPrimitives.ReadInt32LittleEndian(data[30..]) == size * 2, $"{role} bitmap size");
+            var side = Math.Max(size, SystemCursorModeService.CreateSecureThemeKey(settings, dpi).MinimumSide);
+            Check(BinaryPrimitives.ReadInt32LittleEndian(data[26..]) == side &&
+                BinaryPrimitives.ReadInt32LittleEndian(data[30..]) == side * 2, $"{role} bitmap size");
             Check(BinaryPrimitives.ReadUInt16LittleEndian(data[10..]) == Math.Round(x * size / 32d) &&
                 BinaryPrimitives.ReadUInt16LittleEndian(data[12..]) == Math.Round(y * size / 32d), $"{role} hotspot");
         }

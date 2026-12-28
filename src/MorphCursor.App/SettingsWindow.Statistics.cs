@@ -52,12 +52,11 @@ public partial class SettingsWindow
     private void ShowStatistics(bool show)
     {
         SamplePane.Visibility = OptionsPane.Visibility = HotkeyText.Visibility =
-            StatusText.Visibility = ThemeActions.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+            StatusText.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
         StatsPane.Visibility = StatsPrivacy.Visibility = ClearCounts.Visibility =
             show ? Visibility.Visible : Visibility.Collapsed;
         if (show)
         {
-            if (_keys.Count == 0) BuildKeyboard();
             if (StatsDevice.SelectedIndex < 0) StatsDevice.SelectedIndex = 0;
             if (StatsPeriod.SelectedIndex < 0) StatsPeriod.SelectedIndex = 0;
             RefreshStatistics(true);
@@ -118,12 +117,12 @@ public partial class SettingsWindow
         if (StatsDevice.SelectedIndex < 0) { StatsDevice.SelectedIndex = 0; return; }
         _dpiState = null;
         bool mouse = MouseSelected;
-        MouseSummary.Visibility = DpiControls.Visibility = MouseDetails.Visibility =
+        MouseSummary.Visibility = MouseDetails.Visibility =
             mouse ? Visibility.Visible : Visibility.Collapsed;
         KeyboardSummary.Visibility = KeyboardDetails.Visibility = mouse ? Visibility.Collapsed : Visibility.Visible;
         SummaryRow.Height = new GridLength(mouse ? 62 : 112);
         RangeRow.Height = new GridLength(mouse ? 112 : 62);
-        Grid.SetRow(StatsRange, mouse ? 1 : 2);
+        Grid.SetRow(StatsRange, mouse ? 0 : 1);
         if (!mouse) StatsHint.Text = "长按只算一次。暂停动画、进入避让或安全界面时暂停统计。";
         StatsPrivacy.Text = mouse ? "统计仅保存在本机，不保存点击位置或移动轨迹。"
             : "次数仅保存在本机，不保存输入内容或按键顺序。";
@@ -152,6 +151,32 @@ public partial class SettingsWindow
         RefreshStatistics(true);
     }
 
+    private void ShowStatisticsContent(KeyStatistics counts)
+    {
+        bool mouse = MouseSelected;
+        bool show = StatsEnabled || (mouse
+            ? counts.AllTravel != default || counts.MouseAll.ContainsAnyExcept(0L)
+            : counts.All.ContainsAnyExcept(0L));
+        StatsDashboard.Visibility = ClearCounts.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        StatsIntro.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        DpiControls.Visibility = show && mouse ? Visibility.Visible : Visibility.Collapsed;
+        if (show)
+        {
+            if (!mouse && _keys.Count == 0) BuildKeyboard();
+            return;
+        }
+
+        MouseIcon.Visibility = mouse ? Visibility.Visible : Visibility.Collapsed;
+        KeyboardIcon.Visibility = mouse ? Visibility.Collapsed : Visibility.Visible;
+        StatsIntroTitle.Text = mouse ? "鼠标统计未开启" : "键盘统计未开启";
+        StatsIntroHint.Text = mouse
+            ? "开启后可查看鼠标各键的点击次数、滚轮方向和移动距离。"
+            : "开启后可查看每天按了多少次键、哪些键最常用，以及按键热力图。";
+        StatsIntroNote.Text = _stats?.Warning ?? (mouse
+            ? "只想统计鼠标时，单独打开右上角的开关即可。"
+            : "部分密码框无法识别，输入敏感信息前请关闭统计。");
+    }
+
     private void RefreshStatistics(bool force)
     {
         if (_stats == null) return;
@@ -159,6 +184,7 @@ public partial class SettingsWindow
         counts.SetDay(DateOnly.FromDateTime(DateTime.Now));
         var today = StatsPeriod.SelectedIndex != 1;
         var enabled = StatsEnabled;
+        if (force) ShowStatisticsContent(counts);
         var running = enabled && (MouseSelected ? _isCountingMouse : _isCounting)?.Invoke() == true;
         var notice = (counts.Day, today, enabled, running, _stats.Warning);
         if (notice != _noticeState)

@@ -2,10 +2,10 @@ namespace MorphCursor.Core;
 
 public static class SystemCursorScale
 {
-    // If Windows requests an enlarged accessibility cursor, supply enough
-    // transparent pixels without enlarging the artwork or moving the tip.
+    // The OS may request its nominal slot even at the default accessibility
+    // size. A small drawing must not be stretched to fill that slot.
     public static int MinimumNativeSide(int baseSize, uint dpi) =>
-        baseSize is > 32 and <= 256
+        baseSize is >= 32 and <= 256
             ? Math.Min(256, (int)Math.Round(baseSize * Math.Clamp(dpi, 96, 480) / 96d))
             : 0;
 

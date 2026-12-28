@@ -11,10 +11,17 @@ internal static class InputSettingsTests
     {
         var old = CursorThemeCodec.Deserialize("""{"settings":{"cursorSize":0.88}}""").Settings;
         Check(old.WheelPullEnabled && !old.KeyPulseEnabled, "new feedback defaults");
-        var session = old with { KeyPulseEnabled = true, ShowKeyLetters = true };
-        Check(!CursorThemeCodec.Deserialize(CursorThemeCodec.Serialize(session)).Settings.ShowKeyLetters &&
-            !CursorThemeCodec.Deserialize("""{"settings":{"showKeyLetters":true}}""").Settings.ShowKeyLetters &&
-            !System.Text.Json.JsonSerializer.Serialize(session).Contains("ShowKeyLetters"), "non-persistent reveal");
+        Check(old.ShowKeyLetters, "legacy settings default to displaying labels");
+        foreach (var enabled in new[] { false, true })
+        {
+            var local = old with { ShowKeyLetters = enabled };
+            var saved = System.Text.Json.JsonSerializer.Serialize(local.Normalize());
+            var restored = System.Text.Json.JsonSerializer.Deserialize<CursorSettings>(saved)!;
+            var imported = CursorThemeCodec.Deserialize("""{"settings":{"showKeyLetters":false}}""").Settings;
+            Check(restored.ShowKeyLetters == enabled &&
+                PresetProfiles.ApplyGlobalSettings(imported, restored).ShowKeyLetters == enabled &&
+                !CursorThemeCodec.Serialize(local).Contains("showKeyLetters"), "local reveal preference only");
+        }
         var s = old;
         foreach (var state in Enum.GetValues<CursorState>())
         {
@@ -68,13 +75,25 @@ internal static class InputSettingsTests
         Check(!new CursorExclusions(null).Enabled && (s with { ExcludedApps = null! }).Normalize().ExcludedApps == "",
             "older profiles do not enable detection");
         Check(new PresetProfiles(s).Get(CursorPreset.NeonTrail, s).ExcludedApps == s.ExcludedApps, "global exclusions");
+        const string output = "Window_Magpie_967EB565-6F73-4E94-AE53-00CC42592A22";
+        Check(CursorExclusions.IsScalingSurface("Magpie.exe", output) &&
+            CursorExclusions.IsScalingSurface("LosslessScaling", "LosslessScaling") &&
+            !CursorExclusions.IsScalingSurface("LosslessScaling", "LosslessScalingBlk") &&
+            !CursorExclusions.IsScalingSurface("Magpie", "Magpie_Main") &&
+            !CursorExclusions.IsScalingSurface("mpv", output) &&
+            !CursorExclusions.IsScalingSurface("LosslessScalingHelper", "LosslessScaling") &&
+            !CursorExclusions.IsScalingSurface("LosslessScaling", output),
+            "recognize the scaling output without excluding normal players or settings windows");
+        Check(ProtectedShellClassifier.IsStartOrSearch("StartMenuExperienceHost") &&
+            ProtectedShellClassifier.IsStartOrSearch("SearchHost") &&
+            !ProtectedShellClassifier.IsStartOrSearch("SearchIndexer"), "menu host identity");
     }
 
     internal static void NativeScale()
     {
         Check(SystemCursorScale.ResolveCanvasSize(1.47, 120) == 60 &&
             SystemCursorScale.MinimumNativeSide(80, 120) == 100, "artwork remains at requested size");
-        Check(SystemCursorScale.MinimumNativeSide(32, 120) == 0 &&
+        Check(SystemCursorScale.MinimumNativeSide(32, 120) == 40 &&
             SystemCursorScale.MinimumNativeSide(-1, 120) == 0 &&
             SystemCursorScale.MinimumNativeSide(256, 480) == 256, "native side bounds");
     }
@@ -184,10 +203,10 @@ internal static class InputSettingsTests
         var s = new CursorSettings { KeyPulseEnabled = true, KeyEffect = KeyboardEffect.KeyGlyph,
             KeycapSize = 1.85, KeyGlyphSize = .65, CompatibilityMode = true, ShowKeyLetters = true };
         var copy = CursorThemeCodec.Deserialize(CursorThemeCodec.Serialize(s)).Settings;
-        Check(copy.KeycapSize == 1.85 && copy.KeyGlyphSize == .65 && !copy.ShowKeyLetters, "size round trip");
-        Check(copy.KeyEffect == KeyboardEffect.Symbols && copy.EffectiveKeyEffect == KeyboardEffect.Symbols &&
+        Check(copy.KeycapSize == 1.85 && copy.KeyGlyphSize == .65 && copy.ShowKeyLetters, "size round trip");
+        Check(copy.KeyEffect == KeyboardEffect.Symbols && copy.EffectiveKeyEffect == KeyboardEffect.KeyGlyph &&
             (s with { ShowKeyLetters = false }).Normalize().EffectiveKeyEffect == KeyboardEffect.Symbols,
-            "former real-key setting loads with random symbols");
+            "scatter respects the local preference");
         var other = new PresetProfiles(s).Get(CursorPreset.NeonTrail, s.Normalize());
         Check(other.KeyEffect == KeyboardEffect.Symbols && other.EffectiveKeyEffect == KeyboardEffect.KeyGlyph &&
             other.KeycapSize == s.KeycapSize && other.KeyGlyphSize == s.KeyGlyphSize &&

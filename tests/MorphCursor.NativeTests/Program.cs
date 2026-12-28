@@ -107,8 +107,10 @@ internal static class Program
             TestOfflineSigning();
             TestSetupInMemory();
         }
+        StartupTests.Run();
         TestReleaseNotes();
         PersistentThemeTests.Run();
+        CursorRecoveryTests.Run();
         TestThemeSettings();
         ShellPerfTests.Run();
         SurfaceFeedbackTests.Run();
@@ -326,6 +328,9 @@ internal static class Program
         try
         {
             window.ShowUpdatePage();
+            Check(window.SystemTab.IsChecked == true && !window.ThemeDetails.IsExpanded,
+                "update shortcut leaves theme actions closed");
+            window.ThemeDetails.IsExpanded = true;
             window.SystemCursorThemeStatus.Text = "已安装静态指针，退出后仍生效。更换配色或大小后，可点下方按钮更新。";
             var layout = (System.Windows.FrameworkElement)window.Content;
             foreach (var width in new[] { window.MinWidth, 1016d })

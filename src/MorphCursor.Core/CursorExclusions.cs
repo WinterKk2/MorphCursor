@@ -15,6 +15,17 @@ public sealed class CursorExclusions
         }
     }
 
+    public const string LosslessOutput = "LosslessScaling";
+    public const string MagpieOutput = "Window_Magpie_967EB565-6F73-4E94-AE53-00CC42592A22";
+
+    // Match the actual output, never the configuration UI or a black backdrop.
+    public static bool IsScalingSurface(string processName, string windowClass) => windowClass switch
+    {
+        LosslessOutput => StripExtension(processName).Equals("LosslessScaling", StringComparison.OrdinalIgnoreCase),
+        MagpieOutput => StripExtension(processName).Equals("Magpie", StringComparison.OrdinalIgnoreCase),
+        _ => false
+    };
+
     public bool Enabled => _names.Count != 0;
     public bool Matches(string processName) => _names.Contains(StripExtension(processName));
     private static string StripExtension(string name) =>

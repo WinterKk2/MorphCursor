@@ -12,8 +12,20 @@ using Point = System.Windows.Point;
 namespace MorphCursor.App.Rendering;
 
 // Absolute screen coordinates of the top-left corner of a drawing surface.
-internal readonly record struct KeyboardViewport(double Left, double Top, double PixelsPerDip)
+internal readonly record struct KeyboardViewport(double Left, double Top, double PixelsPerDip, int Side = 0)
 {
+    // Assign each sprite to exactly one surface. A newly opened shell window
+    // can cover an existing desktop cap, and a moving native bitmap can leave
+    // an earlier emission behind. Neither change starts a new animation.
+    internal bool Owns(KeycapFrame cap, double size) =>
+        Contains(cap.Source, cap.Source.Center + cap.Target * (float)(size * cap.Source.Scale));
+
+    internal bool Owns(KeyBurst.Sprite sprite) => Contains(sprite.Source, sprite.ScreenPosition);
+
+    private bool Contains(KeyOrigin source, System.Numerics.Vector2 point) =>
+        Side == 0 ? PixelsPerDip > 0 && source.Native :
+        point.X >= Left && point.X < Left + Side && point.Y >= Top && point.Y < Top + Side;
+
     internal Point Project(System.Numerics.Vector2 at) =>
         new((at.X - Left) / PixelsPerDip, (at.Y - Top) / PixelsPerDip);
 }
@@ -87,9 +99,7 @@ internal sealed class KeycapRenderer
         {
             if (sprite.Source.Scale > 0 && viewport.PixelsPerDip > 0)
             {
-                // Desktop emissions retain their own layer when the pointer
-                // crosses a menu. Only shell emissions enter the native bitmap.
-                if (sprite.Source.Native) DrawLocated(dc, sprite, viewport, glyphSize, accent);
+                if (viewport.Owns(sprite)) DrawLocated(dc, sprite, viewport, glyphSize, accent);
                 continue;
             }
             var offset = sprite.Offset;
@@ -109,7 +119,7 @@ internal sealed class KeycapRenderer
         if (cap.Caps is { } caps)
         {
             foreach (var item in caps.Items)
-                if (!nativeOnly || item.Source.Native)
+                if (!nativeOnly || viewport.Owns(item, keycapSize))
                     DrawLocated(dc, item, viewport, keycapSize, accent);
             return;
         }

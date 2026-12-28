@@ -16,6 +16,7 @@ internal sealed class FinderInterrupt
     private readonly RegisterDevice _register;
     private nint _mouseTarget, _keyboardTarget;
     private bool _mouse, _keyboard;
+    private int _winHeld;
     private KeyStatistics? _statistics, _mouseStatistics;
     internal Func<bool>? CanCount { get; set; }
     internal Action<KeyStatistics, nint, int, int>? RelativeMotion { get; set; }
@@ -33,7 +34,9 @@ internal sealed class FinderInterrupt
         if (nextMouse != _mouseStatistics) _mouseStatistics?.ReleaseMouse();
         _mouseStatistics = nextMouse;
         var counting = statistics?.Enabled == true;
-        _keyboard = SetTarget(ref _keyboardTarget, KeyboardUsage, keyboard || counting ? hwnd : 0);
+        var target = keyboard || counting ? hwnd : 0;
+        if (_keyboardTarget != target) _winHeld = 0;
+        _keyboard = SetTarget(ref _keyboardTarget, KeyboardUsage, target);
         var next = _keyboard && counting ? statistics : null;
         if (next != _statistics) _statistics?.ReleaseHeld();
         _statistics = next;
@@ -100,7 +103,23 @@ internal sealed class FinderInterrupt
         // bounded display label, never translated characters or IME text.
         if (packet.Type == 1 && _keyboard && read >= HeaderSize + 16)
         {
+            // Discard keyboard overrun, fake extended prefixes and unassigned
+            // menu-mask VKs before they can become an extra anonymous cap.
+            var vk = packet.VirtualKey;
+            if (!KeycapFrame.IsKey(vk) || packet.Reserved == 0xff) return false;
             pressed = IsDown(1, packet.KeyboardFlags, 0);
+            if (vk is 0x5b or 0x5c)
+            {
+                // Win opens Start on release. Only coalesce repeated makes
+                // for that physical side, never time-filter the next press.
+                var bit = 1 << (vk - 0x5b);
+                if (pressed && (_winHeld & bit) != 0)
+                {
+                    pressed = false;
+                    return false;
+                }
+                _winHeld = pressed ? _winHeld | bit : _winHeld & ~bit;
+            }
             if (_statistics is { Enabled: true } counts)
                 counts.CountKey(packet.VirtualKey, packet.KeyboardFlags, packet.Reserved,
                     pressed ? DateOnly.FromDateTime(DateTime.Now) : default,

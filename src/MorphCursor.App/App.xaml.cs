@@ -37,6 +37,9 @@ public partial class App : System.Windows.Application
     private bool _fullscreenYieldActive;
     private bool _secureDesktopActive;
     private bool _cursorModeErrorShown;
+    private bool _interactiveStartup;
+    private string _startupStage = "检查运行实例";
+    private string? _startupFailure;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -66,6 +69,16 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        if (e.Args is ["--startup-check"])
+        {
+            Shutdown(StartupDiagnostics.Check());
+            return;
+        }
+
+        // Attach before reading preferences. Only a manual launch should open
+        // a failure dialog; helpers, tests and updater handoffs run unattended.
+        _interactiveStartup = e.Args.Length == 0;
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
         using var incoming = UpdateHandoff.Join(e.Args);
         if (incoming is null && e.Args.FirstOrDefault() == UpdateHandoff.Command)
         {
@@ -94,6 +107,7 @@ public partial class App : System.Windows.Application
             Dispatcher.BeginInvoke(OpenSettings);
         });
 
+        _startupStage = "读取设置与预设";
         var source = new SettingsStore();
         string? previousStatistics = null;
         _settingsStore = source;
@@ -102,11 +116,12 @@ public partial class App : System.Windows.Application
             var trials = Path.Combine(Path.GetDirectoryName(source.UserSettingsPath)!, "Preview");
             var bundled = Path.Combine(AppContext.BaseDirectory, "settings.json");
 #if MORPHCURSOR_PREVIEW
-            var folder = "MouseTravel";
+            var folder = "ShellFeedback";
 #else
             var marker = Path.Combine(AppContext.BaseDirectory, "MorphCursor.preview");
             var folder = (File.Exists(marker) ? File.ReadAllText(marker).Trim() : "") switch
             {
+                "ShellFeedback" => "ShellFeedback",
                 "MouseTravel" => "MouseTravel",
                 "InputStats" => "InputStats",
                 "KeyStats" => "KeyStats",
@@ -163,11 +178,12 @@ public partial class App : System.Windows.Application
                     break;
                 }
             }
-            else if (folder is not ("ShellMotion" or "ShellAccess" or "LocalAccess") && File.Exists(formerTrial) && File.GetLastWriteTimeUtc(formerTrial) >= File.GetLastWriteTimeUtc(source.UserSettingsPath))
+            else if (folder is not ("ShellMotion" or "ShellAccess" or "LocalAccess" or "ShellFeedback") && File.Exists(formerTrial) && File.GetLastWriteTimeUtc(formerTrial) >= File.GetLastWriteTimeUtc(source.UserSettingsPath))
                 source = new SettingsStore(formerTrial, bundled);
         }
         _settings = ApplyCommandLineOverrides(source.Load(), e.Args);
         _presetProfiles = new PresetProfiles(_settings, source.LoadProfiles());
+        _startupStage = "检查开机启动";
         _startupRegistration = new StartupRegistrationService();
         if (UsesTrialProfile)
             _settings = _settings with { AutoStart = false };
@@ -179,6 +195,7 @@ public partial class App : System.Windows.Application
                 $"Startup registration synchronization failed: {startupError}");
             _settings = _settings with { AutoStart = false };
         }
+        _startupStage = "启动指针恢复保护";
         try
         {
             _systemCursorMode = new SystemCursorModeService(() =>
@@ -192,11 +209,14 @@ public partial class App : System.Windows.Application
         catch (Exception ex) when (CursorRecoveryGuard.IsRecoveryError(ex))
         {
             Debug.WriteLine(ex);
-            if (!_receivingUpdate)
+            if (_interactiveStartup)
+                _startupFailure = StartupDiagnostics.Describe(_startupStage, ex);
+            else if (!_receivingUpdate)
                 System.Windows.MessageBox.Show("无法启动指针恢复保护。请检查权限或重启 MorphCursor。", "MorphCursor");
             Shutdown(1);
             return;
         }
+        _startupStage = "检测桌面";
         try
         {
             _desktopSwitchMonitor = new DesktopSwitchMonitor();
@@ -210,10 +230,10 @@ public partial class App : System.Windows.Application
             Debug.WriteLine(
                 $"Desktop switch monitoring is unavailable: {exception.Message}");
         }
-        DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
         AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
 
+        _startupStage = "读取本地统计";
         _statisticsStore = new KeyStatisticsStore(_settingsStore.UserSettingsPath, previousStatistics);
         StartPointerAndTray();
         if (_cursorModeErrorShown && _receivingUpdate)
@@ -230,9 +250,11 @@ public partial class App : System.Windows.Application
                 "--test-duration-ms=",
                 StringComparison.OrdinalIgnoreCase)))
         {
+            _startupStage = "打开设置窗口";
             OpenSettings();
         }
 
+        _startupStage = "初始化更新服务";
         ConfigureDiagnosticShutdown(e.Args);
         if (!e.Args.Any(arg => arg.StartsWith("--test-duration-ms=")))
             InitializeUpdates();
@@ -245,15 +267,23 @@ public partial class App : System.Windows.Application
             UpdateInstalledVersion();
             ScheduleReleaseNotes();
         }
+        if (_interactiveStartup)
+        {
+            _startupStage = "显示首帧";
+            Dispatcher.InvokeAsync(() => _interactiveStartup = false,
+                System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        }
     }
 
     private void StartPointerAndTray()
     {
         if (_settings is null)
             return;
+        _startupStage = "创建指针窗口";
         _overlayWindow = new OverlayWindow(_settings)
         {
             UpdateShellFrame = RenderShellFrame,
+            VerifyNativeCursor = VerifyNativeCursor,
             CanAnimateShell = snapshot => CanUseUiAccess
                 ? SupportsUiAccessFrame(snapshot, _settings, _hit.Dpi)
                 : _systemCursorMode?.CanAnimate(snapshot) == true
@@ -269,11 +299,13 @@ public partial class App : System.Windows.Application
         if (!_cursorModeEnabled || _secureDesktopActive)
             _overlayWindow.SetPaused(true);
         _overlayWindow.Show();
+        _startupStage = "初始化系统指针";
         if (!_cursorModeEnabled)
             _overlayWindow.Hide();
         UpdateNativeCursorMode();
         StartUiAccess();
 
+        _startupStage = "创建托盘菜单";
         _trayIcon = new TrayIconService(
             openSettings: OpenSettings,
             checkUpdates: OpenUpdateCheck,
@@ -320,6 +352,9 @@ public partial class App : System.Windows.Application
         _singleInstance?.Dispose();
         _settingsWindow?.Close();
         _overlayWindow?.Close();
+        // Never hold a dialog open while the original pointer is hidden.
+        if (_startupFailure is not null)
+            System.Windows.MessageBox.Show(_startupFailure, "MorphCursor", MessageBoxButton.OK, MessageBoxImage.Error);
         base.OnExit(e);
     }
 
@@ -495,9 +530,9 @@ public partial class App : System.Windows.Application
     private void OnPointerEnvironmentChanged(
         ProtectedShellDetector.ProtectedShellHit hit, bool fullscreenYieldActive)
     {
-        if (!_blockedHere && _hit == hit && _fullscreenYieldActive == fullscreenYieldActive)
+        if (!_accessRetry.Waiting && _hit == hit && _fullscreenYieldActive == fullscreenYieldActive)
             return;
-        _blockedHere = false;
+        _accessRetry.Reset();
         _hit = hit;
         _fullscreenYieldActive = fullscreenYieldActive;
         // On native entry install the visible cursor before hiding WPF. On
@@ -570,6 +605,20 @@ public partial class App : System.Windows.Application
         }
     }
 
+    private void VerifyNativeCursor(CursorSnapshot snapshot, bool drawingOverlay)
+    {
+        if (_pointerYielded || _secureDesktopActive || !_cursorModeEnabled || _fullscreenYieldActive ||
+            _settings?.HideNativeCursor != true || _hit.StaticOnly || _hit.UseOriginalCursor) return;
+        // During a handoff the native image is the only guaranteed pointer
+        // until our helper has actually acknowledged a visible frame.
+        if (!drawingOverlay && !(_usingUiAccess && CanUseUiAccess && _channel?.Presented == true)) return;
+        try { _systemCursorMode?.VerifyHidden(snapshot); }
+        catch (Exception exception) when (CursorRecoveryGuard.IsRecoveryError(exception))
+        {
+            HandleCursorModeError(exception);
+        }
+    }
+
     private void UpdateNativeCursorMode(bool deferSecureSchemeSync = false)
     {
         if (_pointerYielded || _settings is null || _systemCursorMode is null)
@@ -602,28 +651,33 @@ public partial class App : System.Windows.Application
         }
         catch (Exception exception) when (CursorRecoveryGuard.IsRecoveryError(exception))
         {
-            Debug.WriteLine(
-                $"System cursor mode change failed: {exception.Message}");
-            EndAccessFrame();
-            SafeRestoreSystemCursor();
-            _cursorModeEnabled = false;
-            _overlayWindow?.SetPaused(true);
-            _overlayWindow?.Hide();
-            _trayIcon?.UpdateCursorMode(
-                active: false,
-                showNotification: false);
+            HandleCursorModeError(exception);
+        }
+    }
 
-            if (!_cursorModeErrorShown)
-            {
-                _cursorModeErrorShown = true;
-                if (_receivingUpdate) return;
-                System.Windows.MessageBox.Show(
-                    "MorphCursor 无法安全切换指针，已停止动画并尝试恢复 Windows 指针。"
-                    + "\n\n你仍可以从托盘打开设置或退出程序。",
-                    "MorphCursor 安全恢复",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
-            }
+    private void HandleCursorModeError(Exception exception)
+    {
+        Debug.WriteLine(
+            $"System cursor mode change failed: {exception.Message}");
+        EndAccessFrame();
+        SafeRestoreSystemCursor();
+        _cursorModeEnabled = false;
+        _overlayWindow?.SetPaused(true);
+        _overlayWindow?.Hide();
+        _trayIcon?.UpdateCursorMode(
+            active: false,
+            showNotification: false);
+
+        if (!_cursorModeErrorShown)
+        {
+            _cursorModeErrorShown = true;
+            if (_receivingUpdate) return;
+            System.Windows.MessageBox.Show(
+                "MorphCursor 无法安全切换指针，已停止动画并尝试恢复 Windows 指针。"
+                + "\n\n你仍可以从托盘打开设置或退出程序。",
+                "MorphCursor 安全恢复",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
         }
     }
 
@@ -684,6 +738,12 @@ public partial class App : System.Windows.Application
         System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)
     {
         SafeRestoreSystemCursor();
+        if (!_interactiveStartup) return;
+        _interactiveStartup = false;
+        _startupFailure = StartupDiagnostics.Describe(_startupStage, e.Exception);
+        _pendingSave = null;
+        e.Handled = true;
+        Shutdown(1);
     }
 
     private void OnUnhandledException(
@@ -793,6 +853,7 @@ public partial class App : System.Windows.Application
                 LinkStyle = settings.LinkStyle,
                 WheelPullEnabled = settings.WheelPullEnabled,
                 KeyPulseEnabled = settings.KeyPulseEnabled,
+                ShowKeyLetters = settings.ShowKeyLetters,
                 KeyEffect = settings.KeyEffect,
                 KeycapSize = settings.KeycapSize,
                 KeyGlyphSize = settings.KeyGlyphSize,

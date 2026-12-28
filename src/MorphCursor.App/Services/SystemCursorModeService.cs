@@ -58,7 +58,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
     private ShellCursorAnimator? _animator;
     private readonly NativeFrameBuffer _nativeFrames = new();
     private CursorSettings? _animationSettings;
-    private bool _animationFailed;
+    private readonly FrameRetry _nativeRetry = new();
     private SecureThemeKey? _secureThemeKey;
     private CursorSchemeSnapshot? _originalCursorScheme;
     private bool _disposed;
@@ -140,7 +140,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
                 {
                     foreach (var cursorId in SystemCursorIds)
                     {
-                        Install(cursorId, CreateTransparentCursor());
+                        HideSlot(cursorId);
                     }
 
                     _mode = SystemCursorMode.Hidden;
@@ -172,7 +172,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
                 return;
             foreach (var cursorId in SystemCursorIds)
             {
-                Install(cursorId, CreateTransparentCursor());
+                HideSlot(cursorId);
             }
         }
     }
@@ -190,7 +190,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
             // the secure desktop scheme. Only the live image follows window DPI.
             var secureKey = CreateSecureThemeKey(settings, 0);
             // Size limits apply to the active slot, not the entire theme.
-            var next = animate && !_animationFailed ? settings : null;
+            var next = animate ? settings : null;
             if (_mode == SystemCursorMode.ShellTheme && _themeKey == key && _secureThemeKey == secureKey)
             {
                 // Changing animation parameters or crossing into a static
@@ -348,6 +348,12 @@ internal sealed partial class SystemCursorModeService : IDisposable
     private void StopShellAnimation()
     {
         _animationSettings = null;
+        _nativeRetry.Reset();
+        ClearNativeFrames();
+    }
+
+    private void ClearNativeFrames()
+    {
         _animator?.Reset();
         _nativeFrames.Clear();
     }
@@ -362,7 +368,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
     {
         lock (_sync)
         {
-            return !_disposed && ShowingShellTheme &&
+            return !_disposed && ShowingShellTheme && !_nativeRetry.Waiting &&
                 _animationSettings is { } settings && _themeKey is { } key &&
                 SupportsNativeFrame(snapshot, settings, key.SystemDpi);
         }
@@ -378,6 +384,8 @@ internal sealed partial class SystemCursorModeService : IDisposable
                 _animationSettings is not { } settings || _themeKey is not { } key)
                 return false;
 
+            if (_nativeRetry.Waiting && !_nativeRetry.TryResume(Environment.TickCount64)) return false;
+
             try
             {
                 var supported = SupportsNativeFrame(snapshot, settings, key.SystemDpi);
@@ -389,18 +397,21 @@ internal sealed partial class SystemCursorModeService : IDisposable
                     active.Reset();
                 }
                 if (!supported) return false;
+                _nativeFrames.MinimumSide = key.MinimumSide;
                 _animator ??= new ShellCursorAnimator();
-                return _animator.Step(snapshot, settings, key.SystemDpi, now, delta,
+                var moving = _animator.Step(snapshot, settings, key.SystemDpi, now, delta,
                     _nativeFrames.Present, finding);
+                _nativeRetry.Reset();
+                return moving;
             }
             catch (Exception ex) when (IsFrameError(ex))
             {
                 // A failed optional frame should not disable cursor recovery
                 // or make the last visible native image transparent.
-                Debug.WriteLine($"Native animation disabled: {ex.Message}");
-                _animationFailed = true;
+                Debug.WriteLine($"Native animation deferred: {ex.Message}");
+                _nativeRetry.Block(Environment.TickCount64);
                 var last = _animator?.ActiveId ?? 0;
-                StopShellAnimation();
+                ClearNativeFrames();
                 if (last != 0)
                 {
                     try { RestoreShellSlot(last, settings, key); }
@@ -482,11 +493,12 @@ internal sealed partial class SystemCursorModeService : IDisposable
 
             _guard.Dispose();
             _nativeFrames.Dispose();
+            _imageProbe.Dispose();
             _disposed = true;
         }
     }
 
-    private static nint CreateTransparentCursor()
+    internal static nint CreateTransparentCursor()
     {
         const int size = 32;
         var planeBytes = size * size / 8;
@@ -552,6 +564,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
         private NativeMethods.IconInfo _info;
         private nint _bits;
         private int _size;
+        internal int MinimumSide { get; set; }
         internal Action<int, BitmapSource, int> Present { get; }
 
         internal NativeFrameBuffer() =>
@@ -586,12 +599,17 @@ internal sealed partial class SystemCursorModeService : IDisposable
             if (size is < 1 or > PointerChannel.MaxSide || image.PixelHeight != size ||
                 image.Format != System.Windows.Media.PixelFormats.Pbgra32 || (uint)hotspot >= size)
                 throw new ArgumentException("Invalid cursor frame.");
-            if (_size != size) Resize(size);
+            // Match the static .cur padding for enlarged Windows schemes.
+            // Keep the rendered pixels and hotspot at their original size.
+            int side = Math.Max(size, Math.Clamp(MinimumSide, 0, PointerChannel.MaxSide));
+            if (_size != side) Resize(side);
+            var pixels = new Span<uint>((void*)_bits, side * side);
+            if (side != size) pixels.Clear();
             _info.HotspotX = _info.HotspotY = (uint)hotspot;
-            image.CopyPixels(System.Windows.Int32Rect.Empty, _bits, size * size * 4, size * 4);
+            image.CopyPixels(System.Windows.Int32Rect.Empty, _bits, side * side * 4, side * 4);
             // CreateIconIndirect premultiplies the color plane itself. Undo
             // WPF's multiplication for translucent pixels only, in place.
-            Unpremultiply(new Span<uint>((void*)_bits, size * size));
+            Unpremultiply(pixels);
             var cursor = NativeMethods.CreateIconIndirect(ref _info);
             if (cursor == 0) throw new Win32Exception();
             return cursor;
@@ -800,12 +818,13 @@ internal sealed partial class SystemCursorModeService : IDisposable
         try
         {
             using var cursors = Registry.CurrentUser.OpenSubKey(CursorRegistryPath, writable: false);
-            return cursors?.GetValue("CursorBaseSize") is int size
-                ? SystemCursorScale.MinimumNativeSide(size, dpi) : 0;
+            var size = cursors?.GetValue("CursorBaseSize") is int value && value is >= 32 and <= 256
+                ? value : 32;
+            return SystemCursorScale.MinimumNativeSide(size, dpi);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
-            return 0;
+            return SystemCursorScale.MinimumNativeSide(32, dpi);
         }
     }
 

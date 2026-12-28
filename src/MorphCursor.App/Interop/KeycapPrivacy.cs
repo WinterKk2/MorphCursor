@@ -7,9 +7,8 @@ internal static class KeycapPrivacy
 {
     private static readonly uint InfoSize = (uint)Marshal.SizeOf<NativeMethods.GuiThreadInfo>();
 
-    // Best-effort additional guard for native password controls. Custom and
-    // browser controls may not expose this style, so revealing characters
-    // always requires an explicit, non-persistent choice in settings.
+    // Check the focused control at key-down, independently of the window
+    // under the pointer. Browser/custom password fields may omit ES_PASSWORD.
     internal static bool CanShowLetters(nint foreground)
     {
         var info = new NativeMethods.GuiThreadInfo { Size = InfoSize };

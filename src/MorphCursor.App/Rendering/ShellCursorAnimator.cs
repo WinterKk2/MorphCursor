@@ -52,6 +52,15 @@ internal sealed class ShellCursorAnimator
         return side;
     }
 
+    internal static KeyboardViewport KeyViewport(CursorSnapshot snapshot, CursorSettings settings, uint dpi)
+    {
+        var side = FrameSize(settings, dpi, snapshot.State);
+        var hotspot = Hotspot(side);
+        return new(snapshot.ScreenX - hotspot, snapshot.ScreenY - hotspot, 1, side);
+    }
+
+    private static int Hotspot(int side) => (int)Math.Round(side * .375);
+
     internal void Reset()
     {
         ActiveId = 0;
@@ -98,7 +107,7 @@ internal sealed class ShellCursorAnimator
             _dpi = dpi;
             // Slot, DPI and settings are invariant between frame resets.
             _normalSize = FrameSize(settings, dpi, snapshot.State);
-            _hotspot = (int)Math.Round(_normalSize * 0.375);
+            _hotspot = Hotspot(_normalSize);
             var sizeFactor = settings.SizeFor(snapshot.State);
             _scale = SystemCursorScale.ResolveCanvasSize(sizeFactor, dpi) / (32 * sizeFactor);
             _anchor = _hotspot / _scale;
@@ -107,14 +116,15 @@ internal sealed class ShellCursorAnimator
             _pending = true;
         }
 
-        // Printable key labels never enter the native cursor or helper channel.
+        // The input path has already filtered sensitive controls. Preserve
+        // the same sprites on both renderers. Only raster pixels are submitted.
         var cap = snapshot.Keycap;
-        if (cap.HasPrintable) cap = cap with { Code = KeycapFrame.Mask, Burst = null, Caps = null };
+        if (!settings.ShowKeyLetters && cap.HasPrintable) cap = default;
         _surface.SetFeedback(snapshot.WheelPull, cap);
         var moved = _lastPosition != position;
         // Even during a keycap's still phase the bitmap must counter the
         // hotspot's movement so the cap stays at the key-down location.
-        if (moved && cap.Source.Scale > 0) _pending = true;
+        if (moved && cap.Visible) _pending = true;
         _lastPosition = position;
         var buttons = (snapshot.IsLeftButtonDown, snapshot.IsRightButtonDown, snapshot.IsMiddleButtonDown);
         // Text tilt uses velocity independently of the stretch slider.
@@ -179,7 +189,7 @@ internal sealed class ShellCursorAnimator
                 }
                 dc.PushTransform(_normalScale);
                 _surface.RenderContent(dc, keycapScale: _effectScale,
-                    viewport: new KeyboardViewport(position.X - hotspot, position.Y - hotspot, scale));
+                    viewport: new KeyboardViewport(position.X - hotspot, position.Y - hotspot, scale, size));
                 dc.Pop();
             }
         }

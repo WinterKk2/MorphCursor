@@ -35,12 +35,10 @@ public sealed record CursorSettings
     public double KeycapSize { get; init; } = 1;
     public double KeyGlyphSize { get; init; } = 1;
 
-    // Always opt in again after restart. Never import this from a theme.
-    [System.Text.Json.Serialization.JsonIgnore]
-    public bool ShowKeyLetters { get; init; }
+    // Global local preference. Keyboard effects themselves remain opt-in.
+    public bool ShowKeyLetters { get; init; } = true;
 
-    // Save a single scatter style. The renderer may show key names for this
-    // session, but that choice must not travel with a theme or settings file.
+    // Persist one scatter style independently of its display preference.
     [System.Text.Json.Serialization.JsonIgnore]
     public KeyboardEffect EffectiveKeyEffect => KeyEffect == KeyboardEffect.Keycap ? KeyboardEffect.Keycap :
         KeyPulseEnabled && ShowKeyLetters ? KeyboardEffect.KeyGlyph : KeyboardEffect.Symbols;
@@ -112,7 +110,6 @@ public sealed record CursorSettings
             ? KeyboardEffect.Symbols : KeyboardEffect.Keycap,
         KeycapSize = double.IsFinite(KeycapSize) ? Math.Clamp(KeycapSize, .5, 2) : 1,
         KeyGlyphSize = double.IsFinite(KeyGlyphSize) ? Math.Clamp(KeyGlyphSize, .5, 2) : 1,
-        ShowKeyLetters = ShowKeyLetters && KeyPulseEnabled && Enum.IsDefined(KeyEffect),
         LinkStyle = Enum.IsDefined(LinkStyle)
             ? LinkStyle
             : LinkCursorStyle.Circle,

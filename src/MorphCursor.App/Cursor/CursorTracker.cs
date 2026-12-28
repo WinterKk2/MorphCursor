@@ -39,7 +39,7 @@ internal sealed class CursorTracker
         _ => 0
     };
 
-    public bool TryGetSnapshot(out CursorSnapshot snapshot)
+    public bool TryGetSnapshot(out CursorSnapshot snapshot, bool compatibility = false)
     {
         var info = new NativeMethods.CursorInfo
         {
@@ -65,7 +65,9 @@ internal sealed class CursorTracker
         // GetCursorInfo can return a DPI-virtualized coordinate while the
         // pointer crosses monitors with different scaling. The physical API
         // keeps the spring target continuous in the virtual screen space.
-        var position = NativeMethods.GetPhysicalCursorPos(out var physical)
+        // In compatibility mode, keep the virtual desktop's window and
+        // pointer coordinates in the same space.
+        var position = !compatibility && NativeMethods.GetPhysicalCursorPos(out var physical)
             ? physical
             : info.ScreenPosition;
 

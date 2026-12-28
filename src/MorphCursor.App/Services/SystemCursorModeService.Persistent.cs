@@ -191,7 +191,7 @@ internal sealed partial class SystemCursorModeService
     private static void SavePersistentThemeFiles(CursorSettings settings, string folder)
     {
         var dpi = NativeMethods.GetDpiForSystem();
-        var colors = NativeColors.From(settings);
+        var colors = NativeColors.From(settings) with { MinimumSide = MinimumNativeSide(dpi) };
         var arrowTip = settings.BaseStyle == CursorBaseStyle.Dot ? 16 : 1;
         var handTipX = settings.LinkStyle == LinkCursorStyle.Hand ? 10 : 16;
         var handTipY = settings.LinkStyle == LinkCursorStyle.Hand ? 2 : 16;

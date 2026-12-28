@@ -84,7 +84,8 @@ internal sealed class SettingsStore
                     File.ReadAllText(PresetProfilesPath),
                     Options)
                 ?? [];
-            return profiles.ToDictionary(
+            // A null entry must not prevent the remaining presets from loading.
+            return profiles.Where(pair => pair.Value is not null).ToDictionary(
                 pair => pair.Key,
                 pair => (pair.Value with
                 {
@@ -140,6 +141,8 @@ internal sealed class SettingsStore
         {
             var json = File.ReadAllText(path);
             using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+                return false;
             var hasStrokeWidth = document.RootElement
                 .EnumerateObject()
                 .Any(property => property.Name.Equals(

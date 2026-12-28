@@ -66,7 +66,7 @@ public sealed class PresetProfiles
             KeyGlyphSize = globalSource.KeyGlyphSize,
             WheelPullEnabled = globalSource.WheelPullEnabled,
             KeyPulseEnabled = globalSource.KeyPulseEnabled,
-            ShowKeyLetters = globalSource.ShowKeyLetters && globalSource.KeyPulseEnabled,
+            ShowKeyLetters = globalSource.ShowKeyLetters,
             HideNativeCursor = globalSource.HideNativeCursor,
             ShellCursorFallback = globalSource.ShellCursorFallback,
             ShellCursorAnimation = globalSource.ShellCursorAnimation,

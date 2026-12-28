@@ -120,6 +120,9 @@ public static class ProtectedShellClassifier
     public static bool IsStartHost(string? processName) =>
         string.Equals(processName, "StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase);
 
+    public static bool IsStartOrSearch(string? processName) =>
+        IsStartHost(processName) || IsSearchHost(processName);
+
     public static bool IsTaskbarRoot(string windowClass) =>
         TaskbarRootClasses.Contains(windowClass);
 

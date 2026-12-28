@@ -28,6 +28,7 @@
             <Setter Property="Foreground" Value="{StaticResource Muted}"/>
         </Style>
         <Style TargetType="Button">
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
             <Setter Property="Padding" Value="14,7"/>
             <Setter Property="MinHeight" Value="32"/>
             <Setter Property="Foreground" Value="#39453F"/>
@@ -42,7 +43,7 @@
                         <Border x:Name="Body" Background="{TemplateBinding Background}"
                                 Padding="{TemplateBinding Padding}" CornerRadius="7"
                                 BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
-                            <ContentPresenter x:Name="ButtonLabel" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <ContentPresenter x:Name="ButtonLabel" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -166,7 +167,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="Tab" CornerRadius="8" Background="Transparent" Padding="10,9">
+                        <Border x:Name="Tab" CornerRadius="8" Background="Transparent" Padding="9,9">
                             <ContentPresenter HorizontalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -183,11 +184,12 @@
             </Setter>
         </Style>
         <Style TargetType="CheckBox">
+            <Setter Property="MinHeight" Value="52"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
-                        <DockPanel Height="52" Background="Transparent">
+                        <DockPanel Background="Transparent">
                             <Border x:Name="Switch" DockPanel.Dock="Right" Width="39" Height="22" CornerRadius="11" Background="#CFD1CB">
                                 <Ellipse x:Name="Knob" Fill="White" Width="16" Height="16" Margin="3" HorizontalAlignment="Left"/>
                             </Border>
@@ -262,6 +264,68 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <BooleanToVisibilityConverter x:Key="WhenOn"/>
+        <Style x:Key="Details" TargetType="Expander">
+            <Setter Property="Margin" Value="0,10,0,0"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Foreground" Value="#29332F"/>
+            <EventSetter Event="Expanded" Handler="Details_OnExpanded"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Expander">
+                        <Border x:Name="Frame" Background="{StaticResource Paper}" BorderBrush="{StaticResource Edge}"
+                                BorderThickness="1" CornerRadius="12">
+                            <StackPanel>
+                                <ToggleButton x:Name="HeaderSite" Content="{TemplateBinding Header}" Tag="{TemplateBinding Tag}"
+                                              AutomationProperties.Name="{Binding Header, RelativeSource={RelativeSource TemplatedParent}}"
+                                              IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                              Foreground="{TemplateBinding Foreground}" Cursor="Hand">
+                                    <ToggleButton.Template>
+                                        <ControlTemplate TargetType="ToggleButton">
+                                            <Border x:Name="Row" Padding="15,0" MinHeight="56" CornerRadius="11" Background="Transparent">
+                                                <Grid VerticalAlignment="Center">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <ContentPresenter VerticalAlignment="Center" TextBlock.FontWeight="SemiBold"/>
+                                                    <TextBlock Grid.Column="1" Style="{StaticResource Small}" Margin="14,0"
+                                                               HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"
+                                                               Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"/>
+                                                    <Path x:Name="Chevron" Grid.Column="2" Stroke="{StaticResource Pine}" StrokeThickness="1.6"
+                                                          StrokeLineJoin="Round" VerticalAlignment="Center" Data="M0,0 L5,5 10,0"/>
+                                                </Grid>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Row" Property="Background" Value="#F1F4EE"/>
+                                                </Trigger>
+                                                <Trigger Property="IsChecked" Value="True">
+                                                    <Setter TargetName="Chevron" Property="Data" Value="M0,5 L5,0 10,5"/>
+                                                    <Setter Property="Foreground" Value="{StaticResource Pine}"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </ToggleButton.Template>
+                                </ToggleButton>
+                                <ContentPresenter x:Name="Body" Visibility="Collapsed" Margin="15,0,15,14"/>
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsExpanded" Value="True">
+                                <Setter TargetName="Body" Property="Visibility" Value="Visible"/>
+                                <Setter TargetName="Frame" Property="BorderBrush" Value="#B7CABC"/>
+                            </Trigger>
+                            <Trigger SourceName="HeaderSite" Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource Pine}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
     <Grid Background="{Binding Background, RelativeSource={RelativeSource AncestorType=Window}}">
         <Grid.RowDefinitions>
@@ -284,10 +348,10 @@
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center"
                             WindowChrome.IsHitTestVisibleInChrome="True">
                     <RadioButton Style="{StaticResource Tab}" x:Name="AppearanceTab" Content="指针外观"/>
-                    <RadioButton Style="{StaticResource Tab}" x:Name="ButtonTab" Content="按键动效"/>
                     <RadioButton Style="{StaticResource Tab}" x:Name="MotionTab" Content="运动手感"/>
+                    <RadioButton Style="{StaticResource Tab}" x:Name="ButtonTab" Content="键鼠动效"/>
                     <RadioButton Style="{StaticResource Tab}" x:Name="FinderTab" Content="寻找指针"/>
-                    <RadioButton Style="{StaticResource Tab}" x:Name="StatsTab" Content="按键统计"/>
+                    <RadioButton Style="{StaticResource Tab}" x:Name="StatsTab" Content="使用统计"/>
                     <RadioButton Style="{StaticResource Tab}" x:Name="SystemTab" Content="系统设置"/>
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right"
@@ -304,105 +368,117 @@
                 </StackPanel>
             </Grid>
         </Border>
-        <ScrollViewer Grid.Row="1" x:Name="PageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <Grid Margin="28,22,28,16" MinHeight="514" MaxWidth="1270">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="39*"/>
-                    <ColumnDefinition Width="32"/>
-                    <ColumnDefinition Width="55*" MinWidth="444"/>
-                </Grid.ColumnDefinitions>
-                <Grid x:Name="SamplePane" VerticalAlignment="Top" Height="530">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="*" MinHeight="320"/>
-                        <RowDefinition Height="184"/>
-                    </Grid.RowDefinitions>
-                    <Border CornerRadius="18" Background="#F1EEE5" BorderThickness="1" BorderBrush="#E5E0D4">
-                        <Grid x:Name="PreviewCanvas" Background="Transparent" PreviewMouseDown="Preview_OnMouseDown"
-                              PreviewMouseUp="Preview_OnMouseUp" LostMouseCapture="Preview_OnLostCapture">
-                            <Grid.OpacityMask>
-                                <VisualBrush>
-                                    <VisualBrush.Visual>
-                                        <Border Background="White" Width="400" Height="355" CornerRadius="18"/>
-                                    </VisualBrush.Visual>
-                                </VisualBrush>
-                            </Grid.OpacityMask>
-                            <Viewbox Stretch="Fill" IsHitTestVisible="False">
-                                <Canvas Width="400" Height="355">
-                                    <Rectangle Width="400" Height="355">
-                                        <Rectangle.Fill>
-                                            <LinearGradientBrush StartPoint=".3,0" EndPoint=".5,1">
-                                                <GradientStop Color="#F8F4EA" Offset="0"/>
-                                                <GradientStop Color="#EDE4D4" Offset=".73"/>
-                                                <GradientStop Color="#D4D9C9" Offset="1"/>
-                                            </LinearGradientBrush>
-                                        </Rectangle.Fill>
-                                    </Rectangle>
-                                    <Ellipse Canvas.Left="282" Canvas.Top="77" Width="61" Height="61" Fill="#E7BA96"/>
-                                    <Path Fill="#E3D9C6" Data="M0 200 Q61 172 128 201 T292 183 Q352 154 400 148 V355 H0Z"/>
-                                    <Path Fill="#CBD0BC" Data="M0 177 C99 205 99 263 221 233 S347 183 400 198 V355 H0Z"/>
-                                    <Path Fill="#ADB9A6" Data="M0 220 Q67 207 148 244 T340 245 L400 230 V355 H0Z"/>
-                                    <Path Fill="#819889" Data="M0 278 Q58 280 126 292 T297 263 Q347 231 400 225 V355 H0Z"/>
-                                    <Path Fill="#607A6D" Data="M0 250 Q49 258 125 299 T290 312 T400 297 V355 H0Z"/>
-                                    <Path Stroke="#819184" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                          Data="M64 125 Q68 124 72 128 Q74 124 79 123 M87 111 Q91 111 94 114 Q96 111 99 111"/>
-                                </Canvas>
-                            </Viewbox>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Top" Margin="21,17,0,0" IsHitTestVisible="False">
-                                <Ellipse Width="7" Height="7" Fill="#60816E" Margin="0,0,7,0"/>
-                                <TextBlock Text="实时预览" FontSize="13" FontWeight="SemiBold" Foreground="#435248"/>
-                            </StackPanel>
-                            <TextBlock x:Name="PreviewLabel" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,17,21,0"
-                                       FontSize="12" Foreground="#58665C"/>
-                            <local:PointerSample x:Name="LivePointer" Margin="0,38,0,79" IsHitTestVisible="False"/>
-                            <local:FinderSample x:Name="FinderPreview" Margin="0,40,0,68" IsHitTestVisible="False" Visibility="Collapsed"/>
-                            <StackPanel x:Name="PlayFinder" VerticalAlignment="Bottom" HorizontalAlignment="Center"
-                                        Margin="0,0,0,19" Orientation="Horizontal" Visibility="Collapsed">
-                                <Button x:Name="PlayLight" Click="PlayFinder_OnClick" Margin="0,0,8,0" AutomationProperties.Name="轻甩预览">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Path Fill="{StaticResource Pine}" Data="M0,0 L9,5 L0,10 Z" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                        <TextBlock Text="轻甩预览"/>
-                                    </StackPanel>
-                                </Button>
-                                <Button x:Name="PlayFast" Click="PlayFinder_OnClick" AutomationProperties.Name="快甩预览">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Path Fill="{StaticResource Pine}" Data="M0,0 L7,5 L0,10 Z M7,0 L14,5 L7,10 Z" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                        <TextBlock Text="快甩预览"/>
-                                    </StackPanel>
-                                </Button>
-                            </StackPanel>
-                            <StackPanel x:Name="PressDemos" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,19">
-                                <Button x:Name="DemoLeft" Content="左键" Width="74" Tag="0" Click="Demo_OnClick" Margin="0,0,6,0"/>
-                                <Button x:Name="DemoMiddle" Content="中键" Width="66" Tag="1" Click="Demo_OnClick" Margin="0,0,6,0"/>
-                                <Button x:Name="DemoRight" Content="右键" Width="74" Tag="2" Click="Demo_OnClick"/>
-                            </StackPanel>
-                        </Grid>
-                    </Border>
-                    <StackPanel Grid.Row="1" VerticalAlignment="Bottom" Margin="0,18,0,0">
-                        <TextBlock Text="交互试验场" Style="{StaticResource Heading}" Margin="0,0,0,13"/>
-                        <UniformGrid Rows="1" Margin="-3,0,-3,0">
-                            <Button x:Name="PlaygroundLinkButton" Content="链接" Padding="0" Margin="3,0" Cursor="Hand" PreviewMouseDown="PlaygroundLinkButton_OnPreviewMouseDown"/>
-                            <Border CornerRadius="7" BorderBrush="{StaticResource Edge}" BorderThickness="1" Background="{StaticResource Paper}"
-                                    Margin="3,0" Cursor="No" MouseLeftButtonDown="PlaygroundForbidden_OnMouseLeftButtonDown">
-                                <TextBlock Text="禁止" FontSize="13" VerticalAlignment="Center" HorizontalAlignment="Center"/>
-                            </Border>
-                            <Border CornerRadius="7" BorderBrush="{StaticResource Edge}" BorderThickness="1" Background="{StaticResource Paper}" Margin="3,0" Cursor="SizeWE">
-                                <TextBlock Text="缩放" FontSize="13" VerticalAlignment="Center" HorizontalAlignment="Center"/>
-                            </Border>
-                            <Border CornerRadius="7" BorderBrush="{StaticResource Edge}" BorderThickness="1" Background="{StaticResource Paper}" Margin="3,0" Cursor="Cross">
-                                <TextBlock Text="准星" FontSize="13" VerticalAlignment="Center" HorizontalAlignment="Center"/>
-                            </Border>
-                            <Border CornerRadius="7" BorderBrush="{StaticResource Edge}" BorderThickness="1" Background="{StaticResource Paper}" Margin="3,0" Cursor="Help">
-                                <TextBlock Text="帮助" FontSize="13" VerticalAlignment="Center" HorizontalAlignment="Center"/>
-                            </Border>
-                        </UniformGrid>
-                        <TextBox x:Name="PlaygroundTextBox" Margin="0,10,0,0" Text="拖选这行文字，试试指针变化" Cursor="IBeam"
-                                 PreviewMouseLeftButtonDown="PlaygroundTextBox_OnPreviewMouseLeftButtonDown"
-                                 PreviewQueryContinueDrag="PlaygroundTextBox_OnPreviewQueryContinueDrag"/>
-                        <TextBlock x:Name="PlaygroundFeedbackText" Style="{StaticResource Small}" Margin="1,11,0,4"
-                                   Text="悬停或点击上方控件，体验不同状态。" TextTrimming="CharacterEllipsis"/>
-                    </StackPanel>
-                </Grid>
-                <Grid x:Name="OptionsPane" Grid.Column="2">
+        <Grid Grid.Row="1" Margin="28,22,28,16" MaxWidth="1270">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="39*"/>
+                <ColumnDefinition Width="32"/>
+                <ColumnDefinition Width="55*" MinWidth="444"/>
+            </Grid.ColumnDefinitions>
+            <Grid x:Name="SamplePane" SizeChanged="SamplePane_OnSizeChanged">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" MaxHeight="346"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Border CornerRadius="18" Background="#F1EEE5" BorderThickness="1" BorderBrush="#E5E0D4">
+                    <Grid x:Name="PreviewCanvas" Background="Transparent" PreviewMouseDown="Preview_OnMouseDown"
+                          PreviewMouseUp="Preview_OnMouseUp" LostMouseCapture="Preview_OnLostCapture">
+                        <Grid.OpacityMask>
+                            <VisualBrush>
+                                <VisualBrush.Visual>
+                                    <Border Background="White" Width="400" Height="355" CornerRadius="18"/>
+                                </VisualBrush.Visual>
+                            </VisualBrush>
+                        </Grid.OpacityMask>
+                        <Viewbox Stretch="Fill" IsHitTestVisible="False">
+                            <Canvas Width="400" Height="355">
+                                <Rectangle Width="400" Height="355">
+                                    <Rectangle.Fill>
+                                        <LinearGradientBrush StartPoint=".3,0" EndPoint=".5,1">
+                                            <GradientStop Color="#F8F4EA" Offset="0"/>
+                                            <GradientStop Color="#EDE4D4" Offset=".73"/>
+                                            <GradientStop Color="#D4D9C9" Offset="1"/>
+                                        </LinearGradientBrush>
+                                    </Rectangle.Fill>
+                                </Rectangle>
+                                <Ellipse Canvas.Left="282" Canvas.Top="77" Width="61" Height="61" Fill="#E7BA96"/>
+                                <Path Fill="#E3D9C6" Data="M0 200 Q61 172 128 201 T292 183 Q352 154 400 148 V355 H0Z"/>
+                                <Path Fill="#CBD0BC" Data="M0 177 C99 205 99 263 221 233 S347 183 400 198 V355 H0Z"/>
+                                <Path Fill="#ADB9A6" Data="M0 220 Q67 207 148 244 T340 245 L400 230 V355 H0Z"/>
+                                <Path Fill="#819889" Data="M0 278 Q58 280 126 292 T297 263 Q347 231 400 225 V355 H0Z"/>
+                                <Path Fill="#607A6D" Data="M0 250 Q49 258 125 299 T290 312 T400 297 V355 H0Z"/>
+                                <Path Stroke="#819184" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                      Data="M64 125 Q68 124 72 128 Q74 124 79 123 M87 111 Q91 111 94 114 Q96 111 99 111"/>
+                            </Canvas>
+                        </Viewbox>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Top" Margin="21,17,0,0" IsHitTestVisible="False">
+                            <Ellipse Width="7" Height="7" Fill="#60816E" Margin="0,0,7,0"/>
+                            <TextBlock Text="实时预览" FontSize="13" FontWeight="SemiBold" Foreground="#435248"/>
+                        </StackPanel>
+                        <TextBlock x:Name="PreviewLabel" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,17,21,0"
+                                   FontSize="12" Foreground="#58665C"/>
+                        <local:PointerSample x:Name="LivePointer" Margin="0,38,0,79" IsHitTestVisible="False"/>
+                        <local:FinderSample x:Name="FinderPreview" Margin="0,40,0,68" IsHitTestVisible="False" Visibility="Collapsed"/>
+                        <StackPanel x:Name="PlayFinder" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                                    Margin="0,0,0,19" Orientation="Horizontal" Visibility="Collapsed">
+                            <Button x:Name="PlayLight" Click="PlayFinder_OnClick" Margin="0,0,8,0" AutomationProperties.Name="轻甩预览">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Fill="{StaticResource Pine}" Data="M0,0 L9,5 L0,10 Z" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBlock Text="轻甩预览"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="PlayFast" Click="PlayFinder_OnClick" AutomationProperties.Name="快甩预览">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Fill="{StaticResource Pine}" Data="M0,0 L7,5 L0,10 Z M7,0 L14,5 L7,10 Z" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBlock Text="快甩预览"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                        <StackPanel x:Name="PressDemos" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,19">
+                            <Button x:Name="DemoLeft" Content="左键" Width="74" Tag="0" Click="Demo_OnClick" Margin="0,0,6,0"/>
+                            <Button x:Name="DemoMiddle" Content="中键" Width="66" Tag="1" Click="Demo_OnClick" Margin="0,0,6,0"/>
+                            <Button x:Name="DemoRight" Content="右键" Width="74" Tag="2" Click="Demo_OnClick"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <StackPanel Grid.Row="1" VerticalAlignment="Bottom" Margin="0,24,0,0">
+                    <TextBlock x:Name="PlaygroundTitle" Text="试试不同的指针" Style="{StaticResource Heading}" Margin="0,0,0,13"/>
+                    <UniformGrid Rows="1" Margin="-3,0,-3,0">
+                        <Button x:Name="PlaygroundLinkButton" Content="链接" Padding="0" Margin="3,0" Cursor="Hand" PreviewMouseDown="PlaygroundLinkButton_OnPreviewMouseDown"/>
+                        <Border CornerRadius="7" BorderBrush="{StaticResource Edge}" BorderThickness="1" Background="{StaticResource Paper}"
+                                Margin="3,0" Cursor="No" MouseLeftButtonDown="PlaygroundForbidden_OnMouseLeftButtonDown">
+                            <TextBlock Text="禁止" FontSize="13" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                        </Border>
+                        <Border CornerRadius="7" BorderBrush="{StaticResource Edge}" BorderThickness="1" Background="{StaticResource Paper}" Margin="3,0" Cursor="SizeWE">
+                            <TextBlock Text="缩放" FontSize="13" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                        </Border>
+                        <Border CornerRadius="7" BorderBrush="{StaticResource Edge}" BorderThickness="1" Background="{StaticResource Paper}" Margin="3,0" Cursor="Cross">
+                            <TextBlock Text="准星" FontSize="13" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                        </Border>
+                        <Border CornerRadius="7" BorderBrush="{StaticResource Edge}" BorderThickness="1" Background="{StaticResource Paper}" Margin="3,0" Cursor="Help">
+                            <TextBlock Text="帮助" FontSize="13" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                        </Border>
+                    </UniformGrid>
+                    <TextBox x:Name="PlaygroundTextBox" Margin="0,10,0,0" Text="拖选这行文字，试试指针变化" Cursor="IBeam"
+                             PreviewMouseLeftButtonDown="PlaygroundTextBox_OnPreviewMouseLeftButtonDown"
+                             PreviewQueryContinueDrag="PlaygroundTextBox_OnPreviewQueryContinueDrag"/>
+                    <TextBlock x:Name="PlaygroundFeedbackText" Style="{StaticResource Small}" Margin="1,11,0,4"
+                               Text="把鼠标移到上面的按钮，看看指针怎么变。" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+            </Grid>
+            <ScrollViewer Grid.Column="2" x:Name="PageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                          Margin="0,0,-20,0" Padding="0,0,3,0" Focusable="False"
+                          Visibility="{Binding Visibility, ElementName=OptionsPane}">
+                <Grid x:Name="OptionsPane">
+                    <Grid.Style>
+                        <Style TargetType="Grid">
+                            <Setter Property="Margin" Value="0,0,17,0"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ComputedVerticalScrollBarVisibility, ElementName=PageScroll}" Value="Visible">
+                                    <Setter Property="Margin" Value="0,0,5,0"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Grid.Style>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
@@ -415,8 +491,6 @@
                         <TextBlock Text="预设外观" Style="{StaticResource Heading}"/>
                         <Button x:Name="ResetPreset" Content="恢复预设" Style="{StaticResource Plain}" HorizontalAlignment="Right"
                                 Click="ResetButton_OnClick" ToolTip="仅恢复当前预设"/>
-                        <Button x:Name="ResetAnimations" Content="恢复默认动效" Style="{StaticResource Plain}" HorizontalAlignment="Right"
-                                Visibility="Collapsed" Click="ResetAnimations_OnClick" ToolTip="仅恢复当前指针的三个按键动效"/>
                         <ListBox x:Name="PresetBox" Grid.Row="1" Margin="-4,9,-4,0" SelectionChanged="PresetBox_OnSelectionChanged" AutomationProperties.Name="预设外观">
                             <ListBoxItem AutomationProperties.Name="V 形指针">
                                 <StackPanel>
@@ -444,60 +518,64 @@
                             </ListBoxItem>
                         </ListBox>
                     </Grid>
-                    <Grid x:Name="AppearancePane" Grid.Row="1">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="58"/>
-                            <RowDefinition Height="38"/>
-                            <RowDefinition Height="40"/>
-                            <RowDefinition Height="132"/>
-                            <RowDefinition Height="*" MinHeight="6"/>
-                            <RowDefinition Height="38"/>
-                            <RowDefinition Height="42"/>
-                            <RowDefinition Height="42"/>
-                        </Grid.RowDefinitions>
-                        <TextBlock Grid.Row="0" Text="链接指针样式" VerticalAlignment="Center"/>
-                        <ListBox Grid.Row="0" x:Name="LinkStyleBox" VerticalAlignment="Center" HorizontalAlignment="Right" Width="274" Height="38" SelectionChanged="LinkStyleBox_OnSelectionChanged" AutomationProperties.Name="链接样式">
-                            <ListBoxItem Content="极简圆环"/>
-                            <ListBoxItem Content="灵动手型"/>
-                        </ListBox>
-
-                        <Border Grid.Row="1" BorderBrush="{StaticResource Edge}" BorderThickness="0,1,0,0">
-                            <Grid VerticalAlignment="Center">
-                                <TextBlock Text="指针配色" Style="{StaticResource Heading}"/>
-                                <TextBlock x:Name="ColorModeHint" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                           Style="{StaticResource Small}"/>
+                    <StackPanel x:Name="AppearancePane" Grid.Row="1">
+                        <Grid Margin="0,22,0,7">
+                            <TextBlock Text="大小与颜色" Style="{StaticResource Heading}"/>
+                            <TextBlock x:Name="ColorModeHint" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                       Style="{StaticResource Small}"/>
+                        </Grid>
+                        <Grid Height="42" VerticalAlignment="Center">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="118"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="82"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="默认大小" VerticalAlignment="Center"/>
+                            <Slider x:Name="CursorSizeSlider" AutomationProperties.Name="默认指针大小" Grid.Column="1" Minimum="0.5" Maximum="3" TickFrequency="0.01" SmallChange="0.01" ToolTip="只影响跟随默认大小的形态。已单独设置的大小保持不变。" ValueChanged="AnyControl_OnChanged"/>
+                            <Border Grid.Column="2" HorizontalAlignment="Right" Width="70" Height="30" CornerRadius="7" Background="#EFEFE9">
+                                <TextBlock x:Name="CursorSizeValue" FontFamily="Segoe UI" VerticalAlignment="Center" HorizontalAlignment="Center" FontSize="13" FontWeight="SemiBold" Foreground="#3D5348"/>
+                            </Border>
+                        </Grid>
+                        <StackPanel x:Name="EditableColors">
+                            <Grid Height="44">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="94"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="100"/>
+                                    <ColumnDefinition Width="45"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="主色" VerticalAlignment="Center"/>
+                                <UniformGrid Grid.Column="1" Rows="1" x:Name="AccentPalette" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                <TextBox x:Name="AccentColorBox" Grid.Column="2" AutomationProperties.Name="主色" VerticalAlignment="Center"
+                                         FontFamily="Cascadia Mono, Consolas" FontSize="12" Padding="6,0" TextAlignment="Center"
+                                         LostKeyboardFocus="ColorBox_OnLostKeyboardFocus" KeyDown="ColorBox_OnKeyDown"/>
+                                <Button Grid.Column="3" HorizontalAlignment="Right" VerticalAlignment="Center" Height="34" Padding="5" ToolTip="打开色谱，自定义主色" AutomationProperties.Name="自定义主色" Click="AccentColorPicker_OnClick">
+                                    <Grid Width="22" Height="22">
+                                        <Border CornerRadius="6" x:Name="AccentColorSwatch" BorderThickness="1" BorderBrush="#26000000"/>
+                                        <Path Stroke="#59483D" StrokeThickness="1.6" Data="M5 16 L9 15 L17 7 L14 4 L6 12 Z M12 6 L15 9" Fill="White"/>
+                                    </Grid>
+                                </Button>
                             </Grid>
-                        </Border>
-                        <ListBox x:Name="ColorModeBox" Grid.Row="2" Height="36" VerticalAlignment="Top"
-                                 AutomationProperties.Name="配色模式与黑白反转" SelectionChanged="ColorModeBox_OnSelectionChanged">
-                            <ListBoxItem Content="原色" ToolTip="使用当前预设保存的主色与描边色"/>
-                            <ListBoxItem Content="颜色反转" ToolTip="主色和描边分别取 RGB 反色，保留透明度和按键动效色"/>
-                            <ListBoxItem Content="内外互换" ToolTip="交换主色和描边色"/>
-                            <ListBoxItem Content="黑底白边" ToolTip="黑白反转 · 黑色指针，白色描边"/>
-                            <ListBoxItem Content="白底黑边" ToolTip="黑白反转 · 白色指针，黑色描边"/>
-                        </ListBox>
-                        <StackPanel Grid.Row="3" VerticalAlignment="Center">
-                            <StackPanel x:Name="EditableColors">
-                                <Grid Height="44">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="94"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="100"/>
-                                        <ColumnDefinition Width="45"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="主色" VerticalAlignment="Center"/>
-                                    <UniformGrid Grid.Column="1" Rows="1" x:Name="AccentPalette" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                    <TextBox x:Name="AccentColorBox" Grid.Column="2" AutomationProperties.Name="主色" VerticalAlignment="Center"
-                                             FontFamily="Cascadia Mono, Consolas" FontSize="12" Padding="6,0" TextAlignment="Center"
-                                             LostKeyboardFocus="ColorBox_OnLostKeyboardFocus" KeyDown="ColorBox_OnKeyDown"/>
-                                    <Button Grid.Column="3" HorizontalAlignment="Right" VerticalAlignment="Center" Height="34" Padding="5" ToolTip="打开色谱，自定义主色" AutomationProperties.Name="自定义主色" Click="AccentColorPicker_OnClick">
-                                        <Grid Width="22" Height="22">
-                                            <Border CornerRadius="6" x:Name="AccentColorSwatch" BorderThickness="1" BorderBrush="#26000000"/>
-                                            <Path Stroke="#59483D" StrokeThickness="1.6" Data="M5 16 L9 15 L17 7 L14 4 L6 12 Z M12 6 L15 9" Fill="White"/>
-                                        </Grid>
-                                    </Button>
-                                </Grid>
-                                <Grid Height="44">
+                        </StackPanel>
+                        <Grid Height="58">
+                            <TextBlock Text="链接指针样式" VerticalAlignment="Center"/>
+                            <ListBox x:Name="LinkStyleBox" VerticalAlignment="Center" HorizontalAlignment="Right" Width="274" Height="38" SelectionChanged="LinkStyleBox_OnSelectionChanged" AutomationProperties.Name="链接样式">
+                                <ListBoxItem Content="极简圆环"/>
+                                <ListBoxItem Content="灵动手型"/>
+                            </ListBox>
+                        </Grid>
+                        <Expander x:Name="ColorDetails" Style="{StaticResource Details}" Header="配色与描边" Tag="颜色反转、黑白模式、动效色">
+                            <StackPanel>
+                                <ListBox x:Name="ColorModeBox" Margin="-4,0,-4,8" Height="36" VerticalAlignment="Top"
+                                         AutomationProperties.Name="配色模式与黑白反转" SelectionChanged="ColorModeBox_OnSelectionChanged">
+                                    <ListBoxItem Content="原色" ToolTip="使用当前预设保存的主色与描边色"/>
+                                    <ListBoxItem Content="颜色反转" ToolTip="主色和描边分别取 RGB 反色，保留透明度和按键动效色"/>
+                                    <ListBoxItem Content="内外互换" ToolTip="交换主色和描边色"/>
+                                    <ListBoxItem Content="黑底白边" ToolTip="黑白反转 · 黑色指针，白色描边"/>
+                                    <ListBoxItem Content="白底黑边" ToolTip="黑白反转 · 白色指针，黑色描边"/>
+                                </ListBox>
+                                <Grid Height="44" IsEnabled="{Binding IsEnabled, ElementName=EditableColors}"
+                                      Opacity="{Binding Opacity, ElementName=EditableColors}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="94"/>
                                         <ColumnDefinition Width="*"/>
@@ -516,65 +594,49 @@
                                         </Grid>
                                     </Button>
                                 </Grid>
+                                <Grid Height="44">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="94"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="100"/>
+                                        <ColumnDefinition Width="45"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="按键动效色" VerticalAlignment="Center"/>
+                                    <UniformGrid Grid.Column="1" Rows="1" x:Name="RightClickPalette" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                    <TextBox x:Name="RightClickColorBox" Grid.Column="2" AutomationProperties.Name="按键动效色" VerticalAlignment="Center"
+                                             FontFamily="Cascadia Mono, Consolas" FontSize="12" Padding="6,0" TextAlignment="Center"
+                                             LostKeyboardFocus="ColorBox_OnLostKeyboardFocus" KeyDown="ColorBox_OnKeyDown"/>
+                                    <Button Grid.Column="3" HorizontalAlignment="Right" VerticalAlignment="Center" Height="34" Padding="5" ToolTip="打开色谱，自定义按键动效色" AutomationProperties.Name="自定义按键动效色" Click="RightClickColorPicker_OnClick">
+                                        <Grid Width="22" Height="22">
+                                            <Border CornerRadius="6" x:Name="RightClickColorSwatch" BorderThickness="1" BorderBrush="#26000000"/>
+                                            <Path Stroke="#59483D" StrokeThickness="1.6" Data="M5 16 L9 15 L17 7 L14 4 L6 12 Z M12 6 L15 9" Fill="White"/>
+                                        </Grid>
+                                    </Button>
+                                </Grid>
+                                <Grid Height="42" VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="118"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="82"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="描边粗细" VerticalAlignment="Center"/>
+                                    <Slider x:Name="StrokeWidthSlider" AutomationProperties.Name="描边粗细" Grid.Column="1" Minimum="0.8" Maximum="4" TickFrequency="0.1" SmallChange="0.1" ToolTip="调整轮廓线宽" ValueChanged="AnyControl_OnChanged"/>
+                                    <Border Grid.Column="2" HorizontalAlignment="Right" Width="70" Height="30" CornerRadius="7" Background="#EFEFE9">
+                                        <TextBlock x:Name="StrokeWidthValue" FontFamily="Segoe UI" VerticalAlignment="Center" HorizontalAlignment="Center" FontSize="13" FontWeight="SemiBold" Foreground="#3D5348"/>
+                                    </Border>
+                                </Grid>
                             </StackPanel>
-                            <Grid Height="44">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="94"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="100"/>
-                                    <ColumnDefinition Width="45"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="按键动效色" VerticalAlignment="Center"/>
-                                <UniformGrid Grid.Column="1" Rows="1" x:Name="RightClickPalette" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                <TextBox x:Name="RightClickColorBox" Grid.Column="2" AutomationProperties.Name="按键动效色" VerticalAlignment="Center"
-                                         FontFamily="Cascadia Mono, Consolas" FontSize="12" Padding="6,0" TextAlignment="Center"
-                                         LostKeyboardFocus="ColorBox_OnLostKeyboardFocus" KeyDown="ColorBox_OnKeyDown"/>
-                                <Button Grid.Column="3" HorizontalAlignment="Right" VerticalAlignment="Center" Height="34" Padding="5" ToolTip="打开色谱，自定义按键动效色" AutomationProperties.Name="自定义按键动效色" Click="RightClickColorPicker_OnClick">
-                                    <Grid Width="22" Height="22">
-                                        <Border CornerRadius="6" x:Name="RightClickColorSwatch" BorderThickness="1" BorderBrush="#26000000"/>
-                                        <Path Stroke="#59483D" StrokeThickness="1.6" Data="M5 16 L9 15 L17 7 L14 4 L6 12 Z M12 6 L15 9" Fill="White"/>
-                                    </Grid>
-                                </Button>
-                            </Grid>
-                        </StackPanel>
-
-                        <Border Grid.Row="5" BorderBrush="{StaticResource Edge}" BorderThickness="0,1,0,0" Padding="0,5,0,0">
+                        </Expander>
+                        <Button x:Name="EditShapeSizes" HorizontalContentAlignment="Stretch" Padding="15,0" Height="58"
+                                Margin="0,10,0,0" Click="EditShapeSizes_OnClick" AutomationProperties.Name="按形态设置大小">
                             <Grid>
-                                <TextBlock Text="尺寸与描边" Style="{StaticResource Heading}"/>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                    <TextBlock x:Name="ShapeSizeCount" Style="{StaticResource Small}" Margin="0,0,12,0"/>
-                                    <Button x:Name="EditShapeSizes" Padding="11,3" Foreground="{StaticResource Pine}"
-                                            Content="按形态设置大小  ›" Click="EditShapeSizes_OnClick"/>
-                                </StackPanel>
+                                <TextBlock Text="按形态设置大小" Foreground="#29332F" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="ShapeSizeCount" HorizontalAlignment="Right" Margin="0,0,25,0" Style="{StaticResource Small}"/>
+                                <Path Stroke="{StaticResource Pine}" StrokeThickness="1.6" StrokeLineJoin="Round" VerticalAlignment="Center"
+                                      HorizontalAlignment="Right" Data="M0,0 L5,5 0,10"/>
                             </Grid>
-                        </Border>
-
-                        <Grid Grid.Row="6" Height="42" VerticalAlignment="Center">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="118"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="82"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="默认大小" VerticalAlignment="Center"/>
-                            <Slider x:Name="CursorSizeSlider" AutomationProperties.Name="默认指针大小" Grid.Column="1" Minimum="0.5" Maximum="3" TickFrequency="0.01" SmallChange="0.01" ToolTip="只影响跟随默认大小的形态。已单独设置的大小保持不变。" ValueChanged="AnyControl_OnChanged"/>
-                            <Border Grid.Column="2" HorizontalAlignment="Right" Width="70" Height="30" CornerRadius="7" Background="#EFEFE9">
-                                <TextBlock x:Name="CursorSizeValue" FontFamily="Segoe UI" VerticalAlignment="Center" HorizontalAlignment="Center" FontSize="13" FontWeight="SemiBold" Foreground="#3D5348"/>
-                            </Border>
-                        </Grid>
-
-                        <Grid Grid.Row="7" Height="42" VerticalAlignment="Center">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="118"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="82"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="描边粗细" VerticalAlignment="Center"/>
-                            <Slider x:Name="StrokeWidthSlider" AutomationProperties.Name="描边粗细" Grid.Column="1" Minimum="0.8" Maximum="4" TickFrequency="0.1" SmallChange="0.1" ToolTip="调整轮廓线宽" ValueChanged="AnyControl_OnChanged"/>
-                            <Border Grid.Column="2" HorizontalAlignment="Right" Width="70" Height="30" CornerRadius="7" Background="#EFEFE9">
-                                <TextBlock x:Name="StrokeWidthValue" FontFamily="Segoe UI" VerticalAlignment="Center" HorizontalAlignment="Center" FontSize="13" FontWeight="SemiBold" Foreground="#3D5348"/>
-                            </Border>
-                        </Grid>
-                    </Grid>
+                        </Button>
+                    </StackPanel>
                     <StackPanel x:Name="ShapeSizePane" Grid.Row="1" Visibility="Collapsed" Margin="0,8,0,0">
                         <Grid Height="38">
                             <Button x:Name="BackToAppearance" HorizontalAlignment="Left" Style="{StaticResource Plain}"
@@ -612,60 +674,109 @@
                                    Margin="2,9,0,0" TextWrapping="Wrap" Style="{StaticResource Small}"/>
                     </StackPanel>
                     <StackPanel x:Name="ButtonPane" Grid.Row="1" Visibility="Collapsed">
-                        <StackPanel Orientation="Horizontal" Margin="0,22,0,9">
-                            <Grid Width="18" Height="23" Margin="0,0,9,0">
-                                <Path Style="{StaticResource MouseOutline}"/>
-                                <Path Fill="{StaticResource Pine}" Data="M7,1.6 Q1.5,2.4 1.5,8 V9.8 H7 Z"/>
-                            </Grid>
-                            <TextBlock Text="左键" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        </StackPanel>
-                        <ListBox x:Name="LeftAnimationBox" Style="{StaticResource AnimationChoices}" AutomationProperties.Name="左键动效"/>
-                        <StackPanel Orientation="Horizontal" Margin="0,22,0,9">
-                            <Grid Width="18" Height="23" Margin="0,0,9,0">
-                                <Path Style="{StaticResource MouseOutline}"/>
-                                <Rectangle Fill="{StaticResource Pine}" RadiusX="2" RadiusY="2" Width="4" Height="7"
-                                           VerticalAlignment="Top" Margin="0,2,0,0"/>
-                            </Grid>
-                            <TextBlock Text="中键" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        </StackPanel>
-                        <ListBox x:Name="MiddleAnimationBox" Style="{StaticResource AnimationChoices}" AutomationProperties.Name="中键动效"/>
-                        <StackPanel Orientation="Horizontal" Margin="0,22,0,9">
-                            <Grid Width="18" Height="23" Margin="0,0,9,0">
-                                <Path Style="{StaticResource MouseOutline}"/>
-                                <Path Fill="{StaticResource Pine}" Data="M11,1.6 Q16.5,2.4 16.5,8 V9.8 H11 Z"/>
-                            </Grid>
-                            <TextBlock Text="右键" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        </StackPanel>
-                        <ListBox x:Name="RightAnimationBox" Style="{StaticResource AnimationChoices}" AutomationProperties.Name="右键动效"/>
-                        <Border BorderBrush="{StaticResource Edge}" BorderThickness="0,1,0,0" Margin="0,26,0,0" Padding="0,16,0,0">
-                            <TextBlock Style="{StaticResource Small}" TextWrapping="Wrap"
-                                       Text="每套指针单独保存。动效可重复选择，不影响鼠标按键功能。"/>
-                        </Border>
-                    </StackPanel>
-                    <StackPanel x:Name="MotionPane" Grid.Row="1" Visibility="Collapsed">
-                        <TextBlock Text="运动与刷新" Style="{StaticResource Heading}" Height="36" Padding="0,7,0,0"/>
-
-                        <Grid Height="48" VerticalAlignment="Center">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="118"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="82"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="刷新率上限" VerticalAlignment="Center"/>
-                            <Slider x:Name="RefreshRateSlider" AutomationProperties.Name="刷新率上限" Grid.Column="1" Minimum="30" Maximum="240" TickFrequency="1" SmallChange="1" IsSnapToTickEnabled="True" ToolTip="每秒最多刷新的次数" ValueChanged="AnyControl_OnChanged"/>
-                            <Border Grid.Column="2" HorizontalAlignment="Right" Width="70" Height="30" CornerRadius="7" Background="#EFEFE9">
-                                <TextBlock x:Name="RefreshRateValue" FontFamily="Segoe UI" VerticalAlignment="Center" HorizontalAlignment="Center" FontSize="13" FontWeight="SemiBold" Foreground="#3D5348"/>
-                            </Border>
+                        <TextBlock Text="鼠标按键" Style="{StaticResource Heading}" Margin="0,6,0,4"/>
+                        <Expander x:Name="ClickDetails" Style="{StaticResource Details}" Header="点击动效" Tag="左键、中键、右键">
+                            <StackPanel>
+                                <DockPanel>
+                                    <Button x:Name="ResetAnimations" Content="恢复默认动效" Style="{StaticResource Plain}"
+                                            DockPanel.Dock="Right" Click="ResetAnimations_OnClick" ToolTip="仅恢复当前指针的三个按键动效"/>
+                                    <TextBlock Text="每套外观单独保存，可重复选用同一种动效。" Style="{StaticResource Small}" TextWrapping="Wrap"/>
+                                </DockPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,12,0,8">
+                                    <Grid Width="18" Height="23" Margin="0,0,9,0">
+                                        <Path Style="{StaticResource MouseOutline}"/>
+                                        <Path Fill="{StaticResource Pine}" Data="M7,1.6 Q1.5,2.4 1.5,8 V9.8 H7 Z"/>
+                                    </Grid>
+                                    <TextBlock Text="左键" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <ListBox x:Name="LeftAnimationBox" Style="{StaticResource AnimationChoices}" AutomationProperties.Name="左键动效"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,12,0,8">
+                                    <Grid Width="18" Height="23" Margin="0,0,9,0">
+                                        <Path Style="{StaticResource MouseOutline}"/>
+                                        <Rectangle Fill="{StaticResource Pine}" RadiusX="2" RadiusY="2" Width="4" Height="7"
+                                                   VerticalAlignment="Top" Margin="0,2,0,0"/>
+                                    </Grid>
+                                    <TextBlock Text="中键" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <ListBox x:Name="MiddleAnimationBox" Style="{StaticResource AnimationChoices}" AutomationProperties.Name="中键动效"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,12,0,8">
+                                    <Grid Width="18" Height="23" Margin="0,0,9,0">
+                                        <Path Style="{StaticResource MouseOutline}"/>
+                                        <Path Fill="{StaticResource Pine}" Data="M11,1.6 Q16.5,2.4 16.5,8 V9.8 H11 Z"/>
+                                    </Grid>
+                                    <TextBlock Text="右键" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <ListBox x:Name="RightAnimationBox" Style="{StaticResource AnimationChoices}" AutomationProperties.Name="右键动效"/>
+                            </StackPanel>
+                        </Expander>
+                        <Border Height="1" Margin="0,24,0,16" Background="{StaticResource Edge}"/>
+                        <Grid Margin="0,0,0,5">
+                            <TextBlock Text="滚轮与键盘" Style="{StaticResource Heading}"/>
+                            <TextBlock Text="所有预设通用" Style="{StaticResource Small}" HorizontalAlignment="Right"/>
                         </Grid>
-
-                        <CheckBox x:Name="LowPowerModeBox" Margin="0,6,0,12"
+                        <CheckBox x:Name="WheelPullBox" AutomationProperties.Name="滚轮拉扯"
                                   Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged">
                             <StackPanel>
-                                <TextBlock Text="轻量模式" FontWeight="SemiBold"/>
-                                <TextBlock x:Name="LowPowerHint" Style="{StaticResource Small}" TextWrapping="Wrap"
-                                           Margin="0,3,0,0"/>
+                                <TextBlock Text="滚轮拉扯" FontWeight="SemiBold"/>
+                                <TextBlock Text="随滚轮方向轻轻拉伸，停下后自然回弹。" Style="{StaticResource Small}" Margin="0,3,0,0"/>
                             </StackPanel>
                         </CheckBox>
+                        <StackPanel x:Name="KeyboardGroup">
+                            <CheckBox x:Name="KeyPulseBox" AutomationProperties.Name="键盘动效"
+                                      Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged">
+                                <StackPanel>
+                                    <TextBlock Text="键盘动效" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="KeyEffectHint" Text="按键时在指针旁弹出键帽或字符。"
+                                               Style="{StaticResource Small}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </CheckBox>
+                            <Border x:Name="KeyboardOptions" Visibility="{Binding IsChecked, ElementName=KeyPulseBox, Converter={StaticResource WhenOn}}"
+                                    Padding="15,6,15,12" Background="#EEF2EA" CornerRadius="12" Margin="0,6,0,0">
+                                <StackPanel>
+                                    <CheckBox x:Name="ShowKeyLettersBox" AutomationProperties.Name="显示真实按键"
+                                              IsEnabled="{Binding IsChecked, ElementName=KeyPulseBox}"
+                                              Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged">
+                                        <StackPanel>
+                                            <TextBlock x:Name="ShowKeyLettersLabel" Text="显示真实按键" FontWeight="SemiBold"/>
+                                            <TextBlock Text="输入密码、验证码或共享屏幕前请关闭此项。"
+                                                       Style="{StaticResource Small}" Margin="0,3,0,0"/>
+                                        </StackPanel>
+                                    </CheckBox>
+                                    <ListBox x:Name="KeyEffectBox" AutomationProperties.Name="键盘动效样式" Height="40" Margin="-4,7,-4,2"
+                                             SelectionChanged="KeyEffect_OnChanged">
+                                        <ListBoxItem Content="弹出键帽"/>
+                                        <ListBoxItem Content="飞散字符"/>
+                                    </ListBox>
+                                    <Grid Height="44">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="94"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="82"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="KeySizeLabel" Text="键帽大小" VerticalAlignment="Center"/>
+                                        <Slider x:Name="KeySizeSlider" Grid.Column="1" Minimum="0.5" Maximum="2" SmallChange=".05"
+                                                LargeChange=".1" TickFrequency=".05" IsSnapToTickEnabled="True"
+                                                ValueChanged="AnyControl_OnChanged" AutomationProperties.Name="键盘动效大小"/>
+                                        <Border Grid.Column="2" Width="70" Height="30" CornerRadius="7" Background="#EFEFE9" HorizontalAlignment="Right">
+                                            <TextBlock x:Name="KeySizeValue" VerticalAlignment="Center" HorizontalAlignment="Center"
+                                                       FontSize="13" FontWeight="SemiBold" Foreground="#3D5348"/>
+                                        </Border>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                        <WrapPanel Margin="0,16,0,0">
+                            <Button Content="向上滚" Click="DemoInput_OnClick" Tag="Up" Margin="0,0,8,0"/>
+                            <Button Content="向下滚" Click="DemoInput_OnClick" Tag="Down" Margin="0,0,8,0"/>
+                            <Button x:Name="TapDemo" Content="试敲一下" Click="DemoInput_OnClick" Tag="Tap"/>
+                            <TextBlock Text="仅在左侧演示" Style="{StaticResource Small}" Margin="12,0,0,0"/>
+                        </WrapPanel>
+                    </StackPanel>
+                    <StackPanel x:Name="MotionPane" Grid.Row="1" Visibility="Collapsed">
+                        <Grid Margin="0,6,0,10">
+                            <TextBlock Text="移动与回弹" Style="{StaticResource Heading}"/>
+                            <TextBlock Text="每套外观单独保存" Style="{StaticResource Small}" HorizontalAlignment="Right"/>
+                        </Grid>
                         <Grid Height="54">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="118"/>
@@ -680,117 +791,88 @@
                                 <ListBoxItem Content="灵敏" Tag="{x:Static core:FollowProfile.Responsive}" ToolTip="快速跟随，更贴近实际落点"/>
                             </ListBox>
                         </Grid>
-                        <TextBlock Text="从柔和到灵敏，指针会更快跟上鼠标。每套外观单独保存。" TextWrapping="Wrap" LineHeight="21" Style="{StaticResource Small}" Margin="0,4,0,0"/>
-                        <Border Height="1" Margin="0,18,0,12" Background="{StaticResource Edge}"/>
-                        <Grid Margin="0,0,0,5">
-                            <TextBlock Text="滚轮与键盘" Style="{StaticResource Heading}"/>
-                            <TextBlock Text="所有预设通用" Style="{StaticResource Small}" HorizontalAlignment="Right"/>
-                        </Grid>
-                        <CheckBox x:Name="WheelPullBox" AutomationProperties.Name="滚轮拉扯"
-                                  Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged">
-                            <StackPanel>
-                                <TextBlock Text="滚轮拉扯" FontWeight="SemiBold"/>
-                                <TextBlock Text="随滚轮方向轻轻拉伸，停下后自然回弹。" Style="{StaticResource Small}" Margin="0,3,0,0"/>
-                            </StackPanel>
-                        </CheckBox>
-                        <CheckBox x:Name="KeyPulseBox" AutomationProperties.Name="键盘动效"
-                                  Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged">
-                            <StackPanel>
-                                <TextBlock Text="键盘动效" FontWeight="SemiBold"/>
-                                <TextBlock x:Name="KeyEffectHint" Text="键帽向四周弹出，各自淡出。默认显示空白键帽。"
-                                           Style="{StaticResource Small}" Margin="0,3,0,0"/>
-                            </StackPanel>
-                        </CheckBox>
-                        <ListBox x:Name="KeyEffectBox" AutomationProperties.Name="键盘动效样式" Height="40" Margin="-4,3,-4,0"
-                                 SelectionChanged="KeyEffect_OnChanged">
-                            <ListBoxItem Content="弹出键帽"/>
-                            <ListBoxItem Content="飞散字符"/>
-                        </ListBox>
-                        <Grid Height="44">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="94"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="82"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="KeySizeLabel" Text="键帽大小" VerticalAlignment="Center"/>
-                            <Slider x:Name="KeySizeSlider" Grid.Column="1" Minimum="0.5" Maximum="2" SmallChange=".05"
-                                    LargeChange=".1" TickFrequency=".05" IsSnapToTickEnabled="True"
-                                    ValueChanged="AnyControl_OnChanged" AutomationProperties.Name="键盘动效大小"/>
-                            <Border Grid.Column="2" Width="70" Height="30" CornerRadius="7" Background="#EFEFE9" HorizontalAlignment="Right">
-                                <TextBlock x:Name="KeySizeValue" VerticalAlignment="Center" HorizontalAlignment="Center"
-                                           FontSize="13" FontWeight="SemiBold" Foreground="#3D5348"/>
-                            </Border>
-                        </Grid>
-                        <CheckBox x:Name="ShowKeyLettersBox" AutomationProperties.Name="显示真实按键"
-                                  IsEnabled="{Binding IsChecked, ElementName=KeyPulseBox}" Margin="14,0,0,0"
-                                  Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged">
-                            <StackPanel>
-                                <TextBlock x:Name="ShowKeyLettersLabel" Text="显示真实按键" FontWeight="SemiBold"/>
-                                <TextBlock Text="重启后关闭。输入密码、验证码或共享屏幕前请关闭。"
-                                           Style="{StaticResource Small}" Margin="0,3,0,0"/>
-                            </StackPanel>
-                        </CheckBox>
-                        <WrapPanel Margin="0,6,0,0">
-                            <Button Content="向上滚" Click="DemoInput_OnClick" Tag="Up" Margin="0,0,8,0"/>
-                            <Button Content="向下滚" Click="DemoInput_OnClick" Tag="Down" Margin="0,0,8,0"/>
-                            <Button x:Name="TapDemo" Content="试敲一下" Click="DemoInput_OnClick" Tag="Tap"/>
-                            <TextBlock Text="仅在左侧演示" Style="{StaticResource Small}" Margin="12,0,0,0"/>
-                        </WrapPanel>
-                        <Border Height="1" Margin="0,16,0,14" Background="{StaticResource Edge}"/>
-                        <TextBlock Text="惯性、过渡与点击" Style="{StaticResource Heading}" Margin="0,0,0,9"/>
-
+                        <TextBlock Text="想要更平滑就选柔和，想要更跟手就选灵敏。" Style="{StaticResource Small}" Margin="0,3,0,12"/>
+                        <Border Height="1" Margin="0,10,0,10" Background="{StaticResource Edge}"/>
                         <Grid Height="48" VerticalAlignment="Center">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="118"/>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="82"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="锚定甩动强度" VerticalAlignment="Center"/>
-                            <Slider x:Name="StretchSlider" AutomationProperties.Name="锚定甩动强度" Grid.Column="1" Minimum="0" Maximum="5" TickFrequency="0.05" SmallChange="0.05" ToolTip="设为 0 即可关闭拉伸" ValueChanged="AnyControl_OnChanged"/>
+                            <TextBlock Text="移动拉伸" VerticalAlignment="Center"/>
+                            <Slider x:Name="StretchSlider" AutomationProperties.Name="移动拉伸" Grid.Column="1" Minimum="0" Maximum="5" TickFrequency="0.05" SmallChange="0.05" ToolTip="设为 0 即可关闭拉伸" ValueChanged="AnyControl_OnChanged"/>
                             <Border Grid.Column="2" HorizontalAlignment="Right" Width="70" Height="30" CornerRadius="7" Background="#EFEFE9">
                                 <TextBlock x:Name="StretchValue" FontFamily="Segoe UI" VerticalAlignment="Center" HorizontalAlignment="Center" FontSize="13" FontWeight="SemiBold" Foreground="#3D5348"/>
                             </Border>
                         </Grid>
-
+                        <TextBlock Text="快速移动时，指针尾部会拉长。设为 0 关闭拉伸。" Style="{StaticResource Small}" Margin="0,0,0,10"/>
                         <Grid Height="48" VerticalAlignment="Center">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="118"/>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="82"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="锚点回正速度" VerticalAlignment="Center"/>
-                            <Slider x:Name="InertiaSpeedSlider" AutomationProperties.Name="锚点回正速度" Grid.Column="1" Minimum="1" Maximum="30" TickFrequency="0.5" SmallChange="0.5" ToolTip="调整指针甩动后回正的速度" ValueChanged="AnyControl_OnChanged"/>
-                            <Border Grid.Column="2" HorizontalAlignment="Right" Width="70" Height="30" CornerRadius="7" Background="#EFEFE9">
-                                <TextBlock x:Name="InertiaSpeedValue" FontFamily="Segoe UI" VerticalAlignment="Center" HorizontalAlignment="Center" FontSize="13" FontWeight="SemiBold" Foreground="#3D5348"/>
-                            </Border>
-                        </Grid>
-
-                        <Grid Height="48" VerticalAlignment="Center">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="118"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="82"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="形态过渡速度" VerticalAlignment="Center"/>
-                            <Slider x:Name="TransitionSlider" AutomationProperties.Name="形态过渡速度" Grid.Column="1" Minimum="1" Maximum="30" TickFrequency="0.1" SmallChange="0.1" ToolTip="控制不同指针形态间切换的快慢" ValueChanged="AnyControl_OnChanged"/>
-                            <Border Grid.Column="2" HorizontalAlignment="Right" Width="70" Height="30" CornerRadius="7" Background="#EFEFE9">
-                                <TextBlock x:Name="TransitionValue" FontFamily="Segoe UI" VerticalAlignment="Center" HorizontalAlignment="Center" FontSize="13" FontWeight="SemiBold" Foreground="#3D5348"/>
-                            </Border>
-                        </Grid>
-
-                        <Grid Height="48" VerticalAlignment="Center">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="118"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="82"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="回弹势能" VerticalAlignment="Center"/>
-                            <Slider x:Name="BounceSlider" AutomationProperties.Name="回弹势能" Grid.Column="1" Minimum="0" Maximum="4" TickFrequency="0.05" SmallChange="0.05" LargeChange="0.25" IsSnapToTickEnabled="True" ToolTip="左、中、右键松开后，指针像弹簧一样往复回弹。按下时形变越大，松开时回弹越明显。相同形变下，4 倍势能对应约 2 倍振幅。" ValueChanged="AnyControl_OnChanged"/>
+                            <TextBlock Text="松开回弹" VerticalAlignment="Center"/>
+                            <Slider x:Name="BounceSlider" AutomationProperties.Name="松开回弹" Grid.Column="1" Minimum="0" Maximum="4" TickFrequency="0.05" SmallChange="0.05" LargeChange="0.25" IsSnapToTickEnabled="True" ToolTip="左、中、右键松开后，指针像弹簧一样往复回弹。按下时形变越大，松开时回弹越明显。相同形变下，4 倍势能对应约 2 倍振幅。" ValueChanged="AnyControl_OnChanged"/>
                             <Border Grid.Column="2" HorizontalAlignment="Right" Width="70" Height="30" CornerRadius="7" Background="#EFEFE9">
                                 <TextBlock x:Name="BounceValue" FontFamily="Segoe UI" VerticalAlignment="Center" HorizontalAlignment="Center" FontSize="13" FontWeight="SemiBold" Foreground="#3D5348"/>
                             </Border>
                         </Grid>
-                        <TextBlock Text="先在左侧试按，调节势能会重放上次的按键。设为 0 关闭回弹。" TextWrapping="Wrap" LineHeight="21" Style="{StaticResource Small}" Margin="0,12,0,0"/>
+                        <TextBlock Text="在左侧试按鼠标，松开后看看指针弹几下。设为 0 关闭回弹。" Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,0,0,18"/>
+                        <Expander x:Name="SpeedDetails" Style="{StaticResource Details}" Header="速度微调" Tag="回正速度、形态过渡">
+                            <StackPanel>
+                                <Grid Height="48" VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="118"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="82"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="拉伸后回正" VerticalAlignment="Center"/>
+                                    <Slider x:Name="InertiaSpeedSlider" AutomationProperties.Name="拉伸后回正" Grid.Column="1" Minimum="1" Maximum="30" TickFrequency="0.5" SmallChange="0.5" ToolTip="调整指针甩动后回正的速度" ValueChanged="AnyControl_OnChanged"/>
+                                    <Border Grid.Column="2" HorizontalAlignment="Right" Width="70" Height="30" CornerRadius="7" Background="#EFEFE9">
+                                        <TextBlock x:Name="InertiaSpeedValue" FontFamily="Segoe UI" VerticalAlignment="Center" HorizontalAlignment="Center" FontSize="13" FontWeight="SemiBold" Foreground="#3D5348"/>
+                                    </Border>
+                                </Grid>
+
+                                <Grid Height="48" VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="118"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="82"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="切换指针形态" VerticalAlignment="Center"/>
+                                    <Slider x:Name="TransitionSlider" AutomationProperties.Name="切换指针形态" Grid.Column="1" Minimum="1" Maximum="30" TickFrequency="0.1" SmallChange="0.1" ToolTip="控制不同指针形态间切换的快慢" ValueChanged="AnyControl_OnChanged"/>
+                                    <Border Grid.Column="2" HorizontalAlignment="Right" Width="70" Height="30" CornerRadius="7" Background="#EFEFE9">
+                                        <TextBlock x:Name="TransitionValue" FontFamily="Segoe UI" VerticalAlignment="Center" HorizontalAlignment="Center" FontSize="13" FontWeight="SemiBold" Foreground="#3D5348"/>
+                                    </Border>
+                                </Grid>
+                                <TextBlock Text="数值越大，完成动作越快。把鼠标移到左侧的链接上试试。" Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Expander>
+                        <Expander x:Name="RefreshDetails" Style="{StaticResource Details}" Header="刷新与性能" Tag="轻量模式、刷新率上限">
+                            <StackPanel>
+                                <CheckBox x:Name="LowPowerModeBox" Margin="0,0,0,6"
+                                          Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged">
+                                    <StackPanel>
+                                        <TextBlock Text="轻量模式" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="LowPowerHint" Style="{StaticResource Small}" TextWrapping="Wrap"
+                                                   Margin="0,3,0,0"/>
+                                    </StackPanel>
+                                </CheckBox>
+                                <Grid Height="48" VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="118"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="82"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="刷新率上限" VerticalAlignment="Center"/>
+                                    <Slider x:Name="RefreshRateSlider" AutomationProperties.Name="刷新率上限" Grid.Column="1" Minimum="30" Maximum="240" TickFrequency="1" SmallChange="1" IsSnapToTickEnabled="True" ToolTip="每秒最多刷新的次数" ValueChanged="AnyControl_OnChanged"/>
+                                    <Border Grid.Column="2" HorizontalAlignment="Right" Width="70" Height="30" CornerRadius="7" Background="#EFEFE9">
+                                        <TextBlock x:Name="RefreshRateValue" FontFamily="Segoe UI" VerticalAlignment="Center" HorizontalAlignment="Center" FontSize="13" FontWeight="SemiBold" Foreground="#3D5348"/>
+                                    </Border>
+                                </Grid>
+                            </StackPanel>
+                        </Expander>
                     </StackPanel>
                     <StackPanel x:Name="FinderPane" Grid.Row="1" Visibility="Collapsed">
                         <Border Background="#EAF0E9" CornerRadius="14" Padding="20,18">
@@ -817,53 +899,55 @@
                                 </Canvas>
                             </Grid>
                         </Border>
-                        <CheckBox x:Name="FinderEnabledBox" Margin="0,15,0,10" Checked="Finder_OnChanged" Unchecked="Finder_OnChanged">
-                            <StackPanel>
-                                <TextBlock Text="晃动放大指针" FontWeight="SemiBold"/>
-                                <TextBlock Text="放大倍数随甩动速度线性增加，停下后弹回原来的大小。" Style="{StaticResource Small}" Margin="0,4,0,0"/>
-                            </StackPanel>
-                        </CheckBox>
-                        <StackPanel x:Name="FinderOptions">
-                            <Grid Margin="0,4,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="120"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="放大上限" VerticalAlignment="Center"/>
-                                <ListBox x:Name="FinderZoomBox" Grid.Column="1" Height="40" VerticalAlignment="Center"
-                                         AutomationProperties.Name="放大上限" SelectionChanged="Finder_OnChanged">
-                                    <ListBoxItem Content="2×"/>
-                                    <ListBoxItem Content="3×"/>
-                                    <ListBoxItem Content="4×"/>
-                                    <ListBoxItem Content="5×"/>
-                                    <ListBoxItem Content="6×"/>
-                                    <ListBoxItem Content="7×"/>
-                                </ListBox>
-                            </Grid>
-                            <Border Height="1" Margin="0,16,0,14" Background="{StaticResource Edge}"/>
-                            <TextBlock Text="果冻弹性" Style="{StaticResource Heading}" Margin="0,0,0,8"/>
-                            <TextBlock Text="尖端贴住落点，尾部随速度拉长。换向时压扁，停下时轻轻弹回。"
-                                       TextWrapping="Wrap" LineHeight="20" Style="{StaticResource Small}" Margin="0,0,0,16"/>
-                            <ListBox x:Name="FinderElasticityBox" Height="54" AutomationProperties.Name="果冻弹性"
-                                     SelectionChanged="Finder_OnChanged">
-                                <ListBoxItem Content="轻弹" ToolTip="拉扯幅度小，很快恢复"/>
-                                <ListBoxItem Content="Q 弹" ToolTip="明显拉伸，在折返时挤压回弹"/>
-                                <ListBoxItem Content="超弹" ToolTip="拉伸更长，停下后多弹两下"/>
-                            </ListBox>
-                            <TextBlock x:Name="ElasticityHint" Foreground="{StaticResource Pine}" Style="{StaticResource Small}"
-                                       Margin="0,8,0,0" TextWrapping="Wrap" LineHeight="20"/>
-                            <Border Height="1" Margin="0,13,0,10" Background="{StaticResource Edge}"/>
-                            <CheckBox x:Name="FinderStarsBox" Checked="Finder_OnChanged" Unchecked="Finder_OnChanged"
-                                      AutomationProperties.Name="持续晃动时冒星星">
+                        <StackPanel x:Name="FinderGroup">
+                            <CheckBox x:Name="FinderEnabledBox" Margin="0,15,0,10" Checked="Finder_OnChanged" Unchecked="Finder_OnChanged">
                                 <StackPanel>
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="持续晃动时冒星星" FontWeight="SemiBold"/>
-                                        <Path Margin="9,1,0,0" Fill="#F4BE50" Stroke="#B47B32" StrokeThickness=".85" StrokeLineJoin="Round"
-                                              Data="M7 0 L9 4.5 L14 5 L10.4 8.4 L11.3 13 L7 10.7 L2.7 13 L3.6 8.4 L0 5 L5 4.5 Z M18 0 Q18.5 3 21 3.5 Q18.5 4 18 7 Q17.5 4 15 3.5 Q17.5 3 18 0Z"/>
-                                    </StackPanel>
-                                    <TextBlock Text="连续晃动约 1.2 秒，小星星就会从指针周围冒出来。" Style="{StaticResource Small}" Margin="0,4,0,0"/>
+                                    <TextBlock Text="晃动放大指针" FontWeight="SemiBold"/>
+                                    <TextBlock Text="晃得越快，指针越大。停下后弹回原来的大小。" Style="{StaticResource Small}" Margin="0,4,0,0"/>
                                 </StackPanel>
                             </CheckBox>
+                            <StackPanel x:Name="FinderOptions" Visibility="{Binding IsChecked, ElementName=FinderEnabledBox, Converter={StaticResource WhenOn}}">
+                                <Grid Margin="0,4,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="120"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="放大上限" VerticalAlignment="Center"/>
+                                    <ListBox x:Name="FinderZoomBox" Grid.Column="1" Height="40" VerticalAlignment="Center"
+                                             AutomationProperties.Name="放大上限" SelectionChanged="Finder_OnChanged">
+                                        <ListBoxItem Content="2×"/>
+                                        <ListBoxItem Content="3×"/>
+                                        <ListBoxItem Content="4×"/>
+                                        <ListBoxItem Content="5×"/>
+                                        <ListBoxItem Content="6×"/>
+                                        <ListBoxItem Content="7×"/>
+                                    </ListBox>
+                                </Grid>
+                                <Border Height="1" Margin="0,16,0,14" Background="{StaticResource Edge}"/>
+                                <TextBlock Text="果冻弹性" Style="{StaticResource Heading}" Margin="0,0,0,8"/>
+                                <TextBlock Text="尖端贴住落点，尾部随速度拉长。换向时压扁，停下时轻轻弹回。"
+                                           TextWrapping="Wrap" LineHeight="20" Style="{StaticResource Small}" Margin="0,0,0,16"/>
+                                <ListBox x:Name="FinderElasticityBox" Height="54" AutomationProperties.Name="果冻弹性"
+                                         SelectionChanged="Finder_OnChanged">
+                                    <ListBoxItem Content="轻弹" ToolTip="拉扯幅度小，很快恢复"/>
+                                    <ListBoxItem Content="Q 弹" ToolTip="明显拉伸，在折返时挤压回弹"/>
+                                    <ListBoxItem Content="超弹" ToolTip="拉伸更长，停下后多弹两下"/>
+                                </ListBox>
+                                <TextBlock x:Name="ElasticityHint" Foreground="{StaticResource Pine}" Style="{StaticResource Small}"
+                                           Margin="0,8,0,0" TextWrapping="Wrap" LineHeight="20"/>
+                                <Border Height="1" Margin="0,13,0,10" Background="{StaticResource Edge}"/>
+                                <CheckBox x:Name="FinderStarsBox" Checked="Finder_OnChanged" Unchecked="Finder_OnChanged"
+                                          AutomationProperties.Name="持续晃动时冒星星">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="持续晃动时冒星星" FontWeight="SemiBold"/>
+                                            <Path Margin="9,1,0,0" Fill="#F4BE50" Stroke="#B47B32" StrokeThickness=".85" StrokeLineJoin="Round"
+                                                  Data="M7 0 L9 4.5 L14 5 L10.4 8.4 L11.3 13 L7 10.7 L2.7 13 L3.6 8.4 L0 5 L5 4.5 Z M18 0 Q18.5 3 21 3.5 Q18.5 4 18 7 Q17.5 4 15 3.5 Q17.5 3 18 0Z"/>
+                                        </StackPanel>
+                                        <TextBlock Text="连续晃动约 1.2 秒，小星星就会从指针周围冒出来。" Style="{StaticResource Small}" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                </CheckBox>
+                            </StackPanel>
                         </StackPanel>
                         <Border Height="1" Margin="0,10,0,10" Background="{StaticResource Edge}"/>
                         <TextBlock Text="单向移动、拖动和全屏时不会触发。点击或按键后，指针会快速缩回原大小。"
@@ -871,7 +955,7 @@
                     </StackPanel>
                     <StackPanel x:Name="SystemPane" Grid.Row="1" Visibility="Collapsed">
                         <Border Background="#F0F3EC" BorderBrush="#DCE5D9" BorderThickness="1"
-                                Padding="18,14,18,6" CornerRadius="14" Margin="0,0,0,14">
+                                Padding="15,11,15,5" CornerRadius="14" Margin="0,0,0,7">
                             <StackPanel>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -893,13 +977,15 @@
                                 </Grid>
                                 <ProgressBar x:Name="UpdateProgress" Minimum="0" Maximum="100" Height="4" Margin="0,12,0,0"
                                              Background="#DCE5D9" Foreground="#416458" Visibility="Collapsed"/>
-                                <CheckBox x:Name="AutoUpdateBox" Content="自动检查并安装正式版" Margin="0,4,0,0"
+                                <CheckBox x:Name="AutoUpdateBox" MinHeight="39" Content="自动检查并安装正式版" Margin="0,4,0,0"
                                           ToolTip="启动后及每隔 24 小时检查 GitHub。下载并校验后自动切换，保留原有预设，成功后显示本版更新。"/>
                             </StackPanel>
                         </Border>
-                        <Border Margin="0,0,0,10" Padding="14,12" Background="#F0F5EF" CornerRadius="10">
+                        <CheckBox x:Name="AutoStartBox" MinHeight="39" Content="登录 Windows 后自动启动" Checked="AutoStartBox_OnChanged" Unchecked="AutoStartBox_OnChanged"/>
+                        <CheckBox x:Name="TrayIconBox" MinHeight="39" Content="显示托盘图标" ToolTip="关闭后 MorphCursor 仍会在后台运行。再次启动程序可以重新打开设置。" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
+                        <CheckBox x:Name="PauseInFullscreenBox" MinHeight="39" Content="全屏游戏与视频时自动避让" ToolTip="暂停动画，使用当前主题的静态指针。退出后使用 Windows 当前的指针方案。" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
+                        <Expander x:Name="ThemeDetails" Style="{StaticResource Details}" Header="系统指针主题" Tag="退出后也保留外观，支持还原">
                             <StackPanel>
-                                <TextBlock Text="系统指针主题" Style="{StaticResource Heading}"/>
                                 <TextBlock x:Name="SystemCursorThemeStatus" Style="{StaticResource Small}" TextWrapping="Wrap"
                                            Margin="0,4,0,9" LineHeight="19" AutomationProperties.LiveSetting="Polite"/>
                                 <WrapPanel>
@@ -910,61 +996,70 @@
                                             Padding="12,5" IsEnabled="False" ToolTip="还原首次安装前的 Windows 指针方案。"/>
                                 </WrapPanel>
                             </StackPanel>
-                        </Border>
-                        <TextBlock Text="系统行为" Style="{StaticResource Heading}" Margin="0,8,0,6"/>
-                        <CheckBox x:Name="HideNativeCursorBox" Content="隐藏 Windows 原生指针" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
-                        <CheckBox x:Name="ShellFallbackBox" Content="系统界面使用备用指针" ToolTip="开始菜单、任务栏、Alt+Tab、Win+G、输入法切换菜单及可识别的候选框使用同主题的备用指针。箭头和链接指针支持摇晃放大，尺寸受系统指针画布限制。" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
-                        <Border Margin="20,4,0,8" Padding="12,8" Background="#F0F5EF" CornerRadius="10">
+                        </Expander>
+                        <Expander x:Name="ShellDetails" Style="{StaticResource Details}" Header="开始菜单与任务栏" Tag="备用指针、UIAccess 辅助显示">
                             <StackPanel>
-                                <CheckBox x:Name="UiAccessBox" Content="优先使用 UIAccess 辅助显示"
-                                          ToolTip="在系统界面优先使用受信任的指针显示组件，遮挡或断开时自动切回备用指针。"/>
-                                <TextBlock x:Name="UiAccessHint" Style="{StaticResource Small}" TextWrapping="Wrap"
-                                           Margin="0,2,0,0" LineHeight="19"/>
-                                <DockPanel LastChildFill="True" Margin="0,6,0,2">
-                                    <Button x:Name="RetryUiAccess" DockPanel.Dock="Right" Content="重新检测"
-                                            IsEnabled="{Binding IsChecked, ElementName=UiAccessBox}" Margin="12,0,0,0"
-                                            Padding="10,4" MinWidth="80" Height="30" FontSize="12"/>
-                                    <TextBlock x:Name="UiAccessStatus" Style="{StaticResource Small}"
-                                               VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#32594C"
-                                               AutomationProperties.LiveSetting="Polite"/>
-                                </DockPanel>
-                                <Button x:Name="RemoveUiAccess" Content="卸载组件和证书" Margin="0,6,0,2" Visibility="Collapsed"
-                                        HorizontalAlignment="Left" Padding="10,4" Height="30" FontSize="12"/>
+                                <CheckBox x:Name="HideNativeCursorBox" Content="隐藏 Windows 原生指针" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
+                                <CheckBox x:Name="ShellFallbackBox" Content="系统界面使用备用指针" ToolTip="开始菜单、任务栏、Alt+Tab、Win+G、输入法切换菜单及可识别的候选框使用同主题的备用指针。箭头和链接指针支持摇晃放大，尺寸受系统指针画布限制。" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
+                                <CheckBox x:Name="ShellAnimationBox" Content="备用指针保留弹性和按键动效" Margin="20,0,0,0"
+                                          Visibility="{Binding IsChecked, ElementName=ShellFallbackBox, Converter={StaticResource WhenOn}}"
+                                          ToolTip="系统菜单和普通管理员窗口中的箭头、链接和后台忙碌指针可使用原生动效。关闭后保留静态备用指针。"
+                                          Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
+                                <Border Margin="0,8,0,0" Padding="12,8" Background="#F0F5EF" CornerRadius="10">
+                                    <StackPanel>
+                                        <CheckBox x:Name="UiAccessBox" Content="优先使用 UIAccess 辅助显示"
+                                                  ToolTip="在系统界面优先使用受信任的指针显示组件，遮挡或断开时自动切回备用指针。"/>
+                                        <TextBlock x:Name="UiAccessHint" Style="{StaticResource Small}" TextWrapping="Wrap"
+                                                   Margin="0,2,0,0" LineHeight="19"/>
+                                        <DockPanel LastChildFill="True" Margin="0,6,0,2">
+                                            <Button x:Name="RetryUiAccess" DockPanel.Dock="Right" Content="重新检测"
+                                                    IsEnabled="{Binding IsChecked, ElementName=UiAccessBox}" Margin="12,0,0,0"
+                                                    Padding="10,4" MinWidth="80" Height="30" FontSize="12"/>
+                                            <TextBlock x:Name="UiAccessStatus" Style="{StaticResource Small}"
+                                                       VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#32594C"
+                                                       AutomationProperties.LiveSetting="Polite"/>
+                                        </DockPanel>
+                                        <Button x:Name="RemoveUiAccess" Content="卸载组件和证书" Margin="0,6,0,2" Visibility="Collapsed"
+                                                HorizontalAlignment="Left" Padding="10,4" Height="30" FontSize="12"/>
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
-                        </Border>
-                        <CheckBox x:Name="ShellAnimationBox" Content="备用指针保留弹性和按键动效" Margin="20,0,0,0"
-                                  IsEnabled="{Binding IsChecked, ElementName=ShellFallbackBox}"
-                                  ToolTip="系统菜单和普通管理员窗口中的箭头、链接和后台忙碌指针可使用原生动效。关闭后保留静态备用指针。"
-                                  Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
-                        <CheckBox x:Name="CompatibilityBox" AutomationProperties.Name="Winlator 兼容模式"
-                                  Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged">
+                        </Expander>
+                        <Expander x:Name="AppDetails" Style="{StaticResource Details}" Header="应用排除与兼容" Tag="指定程序、Winlator">
                             <StackPanel>
-                                <TextBlock Text="Winlator 兼容模式 · 实验性" FontWeight="SemiBold"/>
-                                <TextBlock Text="限帧至 60 Hz，暂停普通全屏避让。关闭后恢复原设置。"
-                                           Style="{StaticResource Small}" Margin="0,3,0,0"/>
+                                <TextBlock Text="应用排除 · 交还系统指针" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                <TextBlock Text="自动避让小黄鸭和 Magpie 的缩放画面。其他程序可填进程名，用逗号分隔。"
+                                           Style="{StaticResource Small}" TextWrapping="Wrap"/>
+                                <TextBox x:Name="ExcludedAppsBox" MaxLength="512" AutomationProperties.Name="应用排除"
+                                         Margin="0,7,0,8" Padding="8,5" VerticalContentAlignment="Center"
+                                         TextChanged="AnyControl_OnChanged"/>
+                                <CheckBox x:Name="CompatibilityBox" AutomationProperties.Name="Winlator 兼容模式"
+                                          Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged">
+                                    <StackPanel>
+                                        <TextBlock Text="Winlator 兼容模式 · 实验性" FontWeight="SemiBold"/>
+                                        <TextBlock Text="使用虚拟桌面坐标，最高 60 帧，暂停普通全屏避让。"
+                                                   Style="{StaticResource Small}" Margin="0,3,0,0"/>
+                                    </StackPanel>
+                                </CheckBox>
                             </StackPanel>
-                        </CheckBox>
-                        <CheckBox x:Name="PauseInFullscreenBox" Content="全屏游戏与视频时自动避让" ToolTip="暂停动画，使用当前主题的静态指针。退出后使用 Windows 当前的指针方案。" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
-                        <TextBlock Text="应用排除 · 交还系统指针" FontWeight="SemiBold" Margin="0,12,0,4"/>
-                        <TextBlock Text="填入进程名，用逗号分隔。超分时可填 Magpie.exe, LosslessScaling.exe 或播放器进程名。"
-                                   Style="{StaticResource Small}" TextWrapping="Wrap"/>
-                        <TextBox x:Name="ExcludedAppsBox" MaxLength="512" AutomationProperties.Name="应用排除"
-                                 Margin="0,7,0,8" Padding="8,5" VerticalContentAlignment="Center"
-                                 TextChanged="AnyControl_OnChanged"/>
-                        <CheckBox x:Name="ClickAnchorSnapBox" Content="点击瞬间热点吸附防偏" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
-                        <CheckBox x:Name="AutoStartBox" Content="登录 Windows 后自动启动" Checked="AutoStartBox_OnChanged" Unchecked="AutoStartBox_OnChanged"/>
-                        <CheckBox x:Name="TrayIconBox" Content="显示托盘图标" ToolTip="关闭后 MorphCursor 仍会在后台运行。再次启动程序可以重新打开设置。" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
-                        <CheckBox x:Name="DiagnosticsBox" Content="显示性能信息" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
-                        <Border Height="1" Margin="0,14,0,18" Background="{StaticResource Edge}"/>
-                        <TextBlock Text="配置文件" Style="{StaticResource Heading}"/>
-                        <TextBlock x:Name="SettingsPathText" FontSize="12" TextWrapping="Wrap" Margin="0,10,0,0" Foreground="{StaticResource Muted}" LineHeight="21"/>
+                        </Expander>
+                        <Expander x:Name="AdvancedDetails" Style="{StaticResource Details}" Header="高级设置" Tag="点击校准、性能信息、配置文件">
+                            <StackPanel>
+                                <CheckBox x:Name="ClickAnchorSnapBox" Content="点击时对齐实际落点" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
+                                <CheckBox x:Name="DiagnosticsBox" Content="显示性能信息" Checked="AnyControl_OnChanged" Unchecked="AnyControl_OnChanged"/>
+                                <Border Height="1" Margin="0,14,0,18" Background="{StaticResource Edge}"/>
+                                <TextBlock Text="配置文件" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="SettingsPathText" FontSize="12" TextWrapping="Wrap" Margin="0,10,0,0" Foreground="{StaticResource Muted}" LineHeight="21"/>
+                            </StackPanel>
+                        </Expander>
                     </StackPanel>
                 </Grid>
-                <Grid x:Name="StatsPane" Grid.ColumnSpan="3" Visibility="Collapsed" Height="526" VerticalAlignment="Top">
+            </ScrollViewer>
+            <ScrollViewer x:Name="StatsScroll" Grid.ColumnSpan="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                          Visibility="{Binding Visibility, ElementName=StatsPane}" Focusable="False">
+                <Grid x:Name="StatsPane" Visibility="Collapsed" Height="526" VerticalAlignment="Top">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="62"/>
-                        <RowDefinition x:Name="SummaryRow" Height="112"/>
-                        <RowDefinition x:Name="RangeRow" Height="62"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
                     <Grid>
@@ -989,219 +1084,253 @@
                             <TextBlock x:Name="StatsToggleText" Text="开启统计" FontWeight="SemiBold" Margin="12,0,0,0"/>
                         </CheckBox>
                     </Grid>
-                    <Border x:Name="KeyboardSummary" Grid.Row="1" Background="#E7EEE7" CornerRadius="15" Margin="0,6,0,0">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Grid.Resources>
-                                <Style x:Key="CountNumber" TargetType="TextBlock">
-                                    <Setter Property="FontSize" Value="32"/>
-                                    <Setter Property="FontWeight" Value="SemiBold"/>
-                                    <Setter Property="Foreground" Value="#284F43"/>
-                                    <Setter Property="FontFamily" Value="Segoe UI"/>
-                                    <Setter Property="Text" Value="0"/>
-                                </Style>
-                            </Grid.Resources>
-                            <StackPanel Margin="26,0,0,0" VerticalAlignment="Center">
-                                <TextBlock Text="今日按键次数" Foreground="#526B60" FontSize="13"/>
-                                <TextBlock x:Name="CountToday" Style="{StaticResource CountNumber}"/>
-                            </StackPanel>
-                            <Border Grid.Column="1" BorderThickness="1,0" BorderBrush="#CDDAD0" Margin="0,22"/>
-                            <StackPanel Grid.Column="1" Margin="26,0,0,0" VerticalAlignment="Center">
-                                <TextBlock Text="累计按键次数" Foreground="#526B60" FontSize="13"/>
-                                <TextBlock x:Name="CountLifetime" Style="{StaticResource CountNumber}"/>
-                            </StackPanel>
-                            <StackPanel Grid.Column="2" Margin="26,0,0,0" VerticalAlignment="Center">
-                                <TextBlock Text="今日用过的键数" Foreground="#526B60" FontSize="13"/>
-                                <TextBlock x:Name="CountDistinct" Style="{StaticResource CountNumber}"/>
-                            </StackPanel>
-                        </Grid>
-                    </Border>
-                    <Border x:Name="MouseSummary" Grid.Row="2" Background="#E7EEE7" CornerRadius="15" Margin="0,0,0,14" Visibility="Collapsed">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="0.85*"/>
-                                <ColumnDefinition Width="0.85*"/>
-                                <ColumnDefinition Width="1.22*"/>
-                                <ColumnDefinition Width="1.08*"/>
-                            </Grid.ColumnDefinitions>
-                            <Grid.Resources>
-                                <Style x:Key="MetricName" TargetType="TextBlock">
-                                    <Setter Property="FontSize" Value="13"/>
-                                    <Setter Property="Foreground" Value="#526B60"/>
-                                </Style>
-                                <Style x:Key="MetricValue" TargetType="TextBlock">
-                                    <Setter Property="FontSize" Value="29"/>
-                                    <Setter Property="FontWeight" Value="SemiBold"/>
-                                    <Setter Property="Foreground" Value="#284F43"/>
-                                    <Setter Property="Text" Value="0"/>
-                                </Style>
-                            </Grid.Resources>
-                            <StackPanel Margin="22,0,12,0" VerticalAlignment="Center">
-                                <TextBlock Style="{StaticResource MetricName}" Text="点击次数"/>
-                                <Viewbox Height="40" StretchDirection="DownOnly" HorizontalAlignment="Left">
-                                    <TextBlock x:Name="TotalClicks" Style="{StaticResource MetricValue}"/>
-                                </Viewbox>
-                            </StackPanel>
-                            <Border Grid.Column="1" BorderBrush="#CDDAD0" BorderThickness="1,0" Margin="0,20"/>
-                            <StackPanel Grid.Column="1" Margin="22,0,12,0" VerticalAlignment="Center">
-                                <TextBlock Style="{StaticResource MetricName}" Text="滚动格数"/>
-                                <Viewbox Height="40" StretchDirection="DownOnly" HorizontalAlignment="Left">
-                                    <TextBlock x:Name="TotalWheel" Style="{StaticResource MetricValue}"/>
-                                </Viewbox>
-                            </StackPanel>
-                            <StackPanel Grid.Column="2" Margin="22,0,12,0" VerticalAlignment="Center"
-                                        ToolTip="按屏幕上连续采样的指针位置计算。快速转弯时可能略低于实际路程。">
-                                <TextBlock Style="{StaticResource MetricName}" Text="指针移动（像素）"/>
-                                <Viewbox Height="40" StretchDirection="DownOnly" HorizontalAlignment="Left">
-                                    <TextBlock x:Name="ScreenTravel" Style="{StaticResource MetricValue}"/>
-                                </Viewbox>
-                            </StackPanel>
-                            <Border Grid.Column="3" BorderBrush="#CDDAD0" BorderThickness="1,0,0,0" Margin="0,20"/>
-                            <StackPanel Grid.Column="3" Margin="22,0,12,0" VerticalAlignment="Center"
-                                        ToolTip="用鼠标的相对位移和当时的 DPI 估算。缺少 DPI 的时段只累计屏幕像素。">
-                                <TextBlock Style="{StaticResource MetricName}" Text="桌面移动（估算）"/>
-                                <Viewbox Height="40" StretchDirection="DownOnly" HorizontalAlignment="Left">
-                                    <TextBlock x:Name="DeskTravel" Style="{StaticResource MetricValue}"/>
-                                </Viewbox>
-                            </StackPanel>
-                        </Grid>
-                    </Border>
-                    <Grid x:Name="StatsRange" Grid.Row="2">
-                        <ListBox x:Name="StatsPeriod" Width="148" Height="35" Margin="-4,4,0,0" HorizontalAlignment="Left"
-                                 AutomationProperties.Name="统计范围" SelectionChanged="StatsPeriod_OnChanged">
-                            <ListBoxItem Content="今日"/>
-                            <ListBoxItem Content="累计"/>
-                        </ListBox>
-                        <TextBlock x:Name="StatsNotice" Style="{StaticResource Small}" HorizontalAlignment="Right"
-                                   Text="统计默认关闭，开启后开始计数。"/>
-                    </Grid>
-                    <Grid x:Name="KeyboardDetails" Grid.Row="3">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="70*"/>
-                            <ColumnDefinition Width="16"/>
-                            <ColumnDefinition Width="30*" MinWidth="215"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Background="{StaticResource Paper}" BorderBrush="{StaticResource Edge}" BorderThickness="1"
-                                CornerRadius="14" Padding="16,14">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="30"/>
-                                    <RowDefinition Height="*"/>
-                                    <RowDefinition Height="27"/>
-                                </Grid.RowDefinitions>
-                                <TextBlock Text="按键热力图" Style="{StaticResource Heading}" Margin="3,0,0,0"/>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0">
-                                    <TextBlock Text="少" Style="{StaticResource Small}" Margin="0,0,6,0"/>
-                                    <StackPanel x:Name="HeatScale" Orientation="Horizontal"/>
-                                    <TextBlock Text="多" Style="{StaticResource Small}" Margin="6,0,0,0"/>
-                                </StackPanel>
-                                <UniformGrid x:Name="HeatKeyboard" Grid.Row="1" Rows="5" Columns="1" Margin="0,9,0,5"/>
-                                <TextBlock x:Name="KeyDetail" Grid.Row="2" Style="{StaticResource Small}" Margin="3,4,0,0"
-                                           Text="悬停查看单键次数，功能键和小键盘也计入统计。"/>
+                    <Border x:Name="StatsIntro" Grid.Row="1" Margin="0,12,0,0" Background="#F0F3EC"
+                            CornerRadius="16" Visibility="Collapsed">
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Grid Width="100" Height="76">
+                                <Ellipse Width="76" Height="76" Fill="#DBE7DC"/>
+                                <Canvas x:Name="KeyboardIcon" Width="92" Height="46">
+                                    <Rectangle RadiusX="8" RadiusY="8" Width="92" Height="46"
+                                               Fill="#FFFDF7" Stroke="#416458" StrokeThickness="2"/>
+                                    <Path Fill="#7B998B" Data="M9,9 h9 v7 h-9 Z M22,9 h9 v7 h-9 Z M35,9 h9 v7 h-9 Z
+                                          M48,9 h9 v7 h-9 Z M61,9 h9 v7 h-9 Z M74,9 h9 v7 h-9 Z
+                                          M9,20 h14 v7 h-14 Z M27,20 h9 v7 h-9 Z M40,20 h9 v7 h-9 Z M53,20 h9 v7 h-9 Z
+                                          M9,31 h12 v6 h-12 Z M25,31 h42 v6 h-42 Z M71,31 h12 v6 h-12 Z"/>
+                                    <Rectangle Canvas.Left="66" Canvas.Top="20" Width="17" Height="7" Fill="#DD9E77"/>
+                                </Canvas>
+                                <Canvas x:Name="MouseIcon" Width="38" Height="56" Visibility="Collapsed">
+                                    <Rectangle RadiusX="19" RadiusY="19" Width="38" Height="56"
+                                               Fill="#FFFDF7" Stroke="#416458" StrokeThickness="2"/>
+                                    <Path Stroke="#416458" StrokeThickness="2" Data="M1,24 H37 M19,1 V24"/>
+                                    <Rectangle Canvas.Left="15" Canvas.Top="8" RadiusX="4" RadiusY="4" Width="8" Height="13" Fill="#DD9E77"/>
+                                </Canvas>
                             </Grid>
-                        </Border>
-                        <Border Grid.Column="2" Background="{StaticResource Paper}" BorderBrush="{StaticResource Edge}"
-                                BorderThickness="1" CornerRadius="14" Padding="17,14">
+                            <TextBlock x:Name="StatsIntroTitle" FontWeight="SemiBold" FontSize="19" Margin="0,21,0,8" HorizontalAlignment="Center"/>
+                            <TextBlock x:Name="StatsIntroHint" Foreground="#47594E" FontSize="14" TextAlignment="Center"/>
+                            <TextBlock x:Name="StatsIntroNote" Style="{StaticResource Small}" HorizontalAlignment="Center"
+                                       Margin="0,10,0,0" AutomationProperties.LiveSetting="Polite"/>
+                        </StackPanel>
+                    </Border>
+                    <Grid x:Name="StatsDashboard" Grid.Row="1">
+                        <Grid.RowDefinitions>
+                            <RowDefinition x:Name="SummaryRow" Height="112"/>
+                            <RowDefinition x:Name="RangeRow" Height="62"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <Border x:Name="KeyboardSummary" Grid.Row="0" Background="#E7EEE7" CornerRadius="15" Margin="0,6,0,0">
                             <Grid>
-                                <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                                <TextBlock Text="常用按键" Style="{StaticResource Heading}"/>
-                                <Button x:Name="StatsExpand" Style="{StaticResource Plain}" HorizontalAlignment="Right"
-                                        FontSize="12" Padding="6,2" MinHeight="24" Foreground="{StaticResource Pine}"
-                                        Content="查看全部" Click="StatsExpand_OnClick" Visibility="Collapsed"/>
-                                <ScrollViewer Grid.Row="1" x:Name="RankingScroll" VerticalScrollBarVisibility="Auto"
-                                              HorizontalScrollBarVisibility="Disabled" Margin="0,4,0,0">
-                                    <StackPanel x:Name="StatsRanking"/>
-                                </ScrollViewer>
-                                <StackPanel Grid.Row="1" x:Name="RankingEmpty" VerticalAlignment="Center" HorizontalAlignment="Center">
-                                    <Border Width="50" Height="38" CornerRadius="8" Background="#EFF1EA"
-                                            BorderThickness="1,1,1,3" BorderBrush="#D7DED4">
-                                        <Path Stroke="#809588" StrokeThickness="2" StrokeStartLineCap="Round"
-                                              StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                                              HorizontalAlignment="Center" VerticalAlignment="Center"
-                                              Data="M 1,10 L 7,16 L 7,4 M 1,10 L 7,4 L 13,10 M 2,20 L 12,20"/>
-                                    </Border>
-                                    <TextBlock x:Name="RankingEmptyText" Text="开启统计后试着按几个键" Style="{StaticResource Small}"
-                                               Margin="0,14,0,0" HorizontalAlignment="Center"/>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.Resources>
+                                    <Style x:Key="CountNumber" TargetType="TextBlock">
+                                        <Setter Property="FontSize" Value="32"/>
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                        <Setter Property="Foreground" Value="#284F43"/>
+                                        <Setter Property="FontFamily" Value="Segoe UI"/>
+                                        <Setter Property="Text" Value="0"/>
+                                    </Style>
+                                </Grid.Resources>
+                                <StackPanel Margin="26,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="今日按键次数" Foreground="#526B60" FontSize="13"/>
+                                    <TextBlock x:Name="CountToday" Style="{StaticResource CountNumber}"/>
+                                </StackPanel>
+                                <Border Grid.Column="1" BorderThickness="1,0" BorderBrush="#CDDAD0" Margin="0,22"/>
+                                <StackPanel Grid.Column="1" Margin="26,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="累计按键次数" Foreground="#526B60" FontSize="13"/>
+                                    <TextBlock x:Name="CountLifetime" Style="{StaticResource CountNumber}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Margin="26,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="今日用过的键数" Foreground="#526B60" FontSize="13"/>
+                                    <TextBlock x:Name="CountDistinct" Style="{StaticResource CountNumber}"/>
                                 </StackPanel>
                             </Grid>
                         </Border>
-                    </Grid>
-                    <Grid x:Name="MouseDetails" Grid.Row="3" Visibility="Collapsed">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="64*"/>
-                            <ColumnDefinition Width="16"/>
-                            <ColumnDefinition Width="36*" MinWidth="235"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Background="{StaticResource Paper}" BorderBrush="{StaticResource Edge}"
-                                BorderThickness="1" CornerRadius="14" Padding="18,14">
+                        <Border x:Name="MouseSummary" Grid.Row="1" Background="#E7EEE7" CornerRadius="15" Margin="0,0,0,14" Visibility="Collapsed">
                             <Grid>
-                                <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                                <TextBlock Text="鼠标按键" Style="{StaticResource Heading}"/>
-                                <TextBlock x:Name="ClickTotal" HorizontalAlignment="Right" Style="{StaticResource Small}"/>
-                                <Viewbox Grid.Row="1" Stretch="Uniform">
-                                    <Canvas Width="488" Height="224" TextOptions.TextFormattingMode="Ideal">
-                                        <Canvas.Resources>
-                                            <Style x:Key="ButtonCount" TargetType="TextBlock">
-                                                <Setter Property="FontSize" Value="21"/>
-                                                <Setter Property="Foreground" Value="#284F43"/>
-                                                <Setter Property="FontWeight" Value="SemiBold"/>
-                                            </Style>
-                                        </Canvas.Resources>
-                                        <Rectangle Canvas.Left="177" Canvas.Top="8" Width="134" Height="208"
-                                                   RadiusX="65" RadiusY="62" Fill="#EAF0EB" Stroke="#9BAFA4" StrokeThickness="1.5"/>
-                                        <Path x:Name="LeftHeat" Data="M181,91 L181,70 Q181,12 242,12 L242,91 Z"/>
-                                        <Path x:Name="RightHeat" Data="M246,91 L246,12 Q307,12 307,70 L307,91 Z"/>
-                                        <Rectangle x:Name="MiddleHeat" Canvas.Left="233" Canvas.Top="41" Width="22" Height="44"
-                                                   RadiusX="11" RadiusY="11" Stroke="#FFFEFB" StrokeThickness="3"/>
-                                        <Path Data="M240,57 h8 M240,63 h8 M240,69 h8" Stroke="#739381" StrokeThickness="1.5"/>
-                                        <Rectangle x:Name="X2Heat" Canvas.Left="171" Canvas.Top="96" Width="11" Height="26"
-                                                   RadiusX="5" RadiusY="5" Stroke="#89A093"/>
-                                        <Rectangle x:Name="X1Heat" Canvas.Left="171" Canvas.Top="127" Width="11" Height="26"
-                                                   RadiusX="5" RadiusY="5" Stroke="#89A093"/>
-                                        <Path Data="M113,36 H164 L203,50 M113,109 H171 M113,182 H146 L171,141
-                                                    M375,36 H324 L285,50 M375,109 H306 L255,65"
-                                              Stroke="#8DA99A" StrokeThickness="1.35" StrokeLineJoin="Round"/>
-                                        <StackPanel Canvas.Left="12" Canvas.Top="10">
-                                            <TextBlock Text="左键" Foreground="#526B60"/>
-                                            <TextBlock x:Name="LeftClicks" Style="{StaticResource ButtonCount}"/>
-                                        </StackPanel>
-                                        <StackPanel Canvas.Left="12" Canvas.Top="83">
-                                            <TextBlock Text="侧键 X2" Foreground="#526B60"/>
-                                            <TextBlock x:Name="X2Clicks" Style="{StaticResource ButtonCount}"/>
-                                        </StackPanel>
-                                        <StackPanel Canvas.Left="12" Canvas.Top="156">
-                                            <TextBlock Text="侧键 X1" Foreground="#526B60"/>
-                                            <TextBlock x:Name="X1Clicks" Style="{StaticResource ButtonCount}"/>
-                                        </StackPanel>
-                                        <StackPanel Canvas.Left="390" Canvas.Top="10">
-                                            <TextBlock Text="右键" Foreground="#526B60"/>
-                                            <TextBlock x:Name="RightClicks" Style="{StaticResource ButtonCount}"/>
-                                        </StackPanel>
-                                        <StackPanel Canvas.Left="390" Canvas.Top="83">
-                                            <TextBlock Text="中键" Foreground="#526B60"/>
-                                            <TextBlock x:Name="MiddleClicks" Style="{StaticResource ButtonCount}"/>
-                                        </StackPanel>
-                                    </Canvas>
-                                </Viewbox>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="0.85*"/>
+                                    <ColumnDefinition Width="0.85*"/>
+                                    <ColumnDefinition Width="1.22*"/>
+                                    <ColumnDefinition Width="1.08*"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.Resources>
+                                    <Style x:Key="MetricName" TargetType="TextBlock">
+                                        <Setter Property="FontSize" Value="13"/>
+                                        <Setter Property="Foreground" Value="#526B60"/>
+                                    </Style>
+                                    <Style x:Key="MetricValue" TargetType="TextBlock">
+                                        <Setter Property="FontSize" Value="29"/>
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                        <Setter Property="Foreground" Value="#284F43"/>
+                                        <Setter Property="Text" Value="0"/>
+                                    </Style>
+                                </Grid.Resources>
+                                <StackPanel Margin="22,0,12,0" VerticalAlignment="Center">
+                                    <TextBlock Style="{StaticResource MetricName}" Text="点击次数"/>
+                                    <Viewbox Height="40" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                                        <TextBlock x:Name="TotalClicks" Style="{StaticResource MetricValue}"/>
+                                    </Viewbox>
+                                </StackPanel>
+                                <Border Grid.Column="1" BorderBrush="#CDDAD0" BorderThickness="1,0" Margin="0,20"/>
+                                <StackPanel Grid.Column="1" Margin="22,0,12,0" VerticalAlignment="Center">
+                                    <TextBlock Style="{StaticResource MetricName}" Text="滚动格数"/>
+                                    <Viewbox Height="40" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                                        <TextBlock x:Name="TotalWheel" Style="{StaticResource MetricValue}"/>
+                                    </Viewbox>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Margin="22,0,12,0" VerticalAlignment="Center"
+                                            ToolTip="按屏幕上连续采样的指针位置计算。快速转弯时可能略低于实际路程。">
+                                    <TextBlock Style="{StaticResource MetricName}" Text="指针移动（像素）"/>
+                                    <Viewbox Height="40" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                                        <TextBlock x:Name="ScreenTravel" Style="{StaticResource MetricValue}"/>
+                                    </Viewbox>
+                                </StackPanel>
+                                <Border Grid.Column="3" BorderBrush="#CDDAD0" BorderThickness="1,0,0,0" Margin="0,20"/>
+                                <StackPanel Grid.Column="3" Margin="22,0,12,0" VerticalAlignment="Center"
+                                            ToolTip="用鼠标的相对位移和当时的 DPI 估算。缺少 DPI 的时段只累计屏幕像素。">
+                                    <TextBlock Style="{StaticResource MetricName}" Text="桌面移动（估算）"/>
+                                    <Viewbox Height="40" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                                        <TextBlock x:Name="DeskTravel" Style="{StaticResource MetricValue}"/>
+                                    </Viewbox>
+                                </StackPanel>
                             </Grid>
                         </Border>
-                        <Border Grid.Column="2" Background="{StaticResource Paper}" BorderBrush="{StaticResource Edge}"
-                                BorderThickness="1" CornerRadius="14" Padding="18,14">
-                            <Grid>
-                                <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                                <TextBlock Text="滚轮方向" Style="{StaticResource Heading}"/>
-                                <TextBlock x:Name="WheelTotal" HorizontalAlignment="Right" Style="{StaticResource Small}"/>
-                                <StackPanel Grid.Row="1" x:Name="WheelRows" VerticalAlignment="Center"/>
-                            </Grid>
-                        </Border>
+                        <Grid x:Name="StatsRange" Grid.Row="1">
+                            <ListBox x:Name="StatsPeriod" Width="148" Height="35" Margin="-4,4,0,0" HorizontalAlignment="Left"
+                                     AutomationProperties.Name="统计范围" SelectionChanged="StatsPeriod_OnChanged">
+                                <ListBoxItem Content="今日"/>
+                                <ListBoxItem Content="累计"/>
+                            </ListBox>
+                            <TextBlock x:Name="StatsNotice" Style="{StaticResource Small}" HorizontalAlignment="Right"
+                                       Text="统计默认关闭，开启后开始计数。"/>
+                        </Grid>
+                        <Grid x:Name="KeyboardDetails" Grid.Row="2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="70*"/>
+                                <ColumnDefinition Width="16"/>
+                                <ColumnDefinition Width="30*" MinWidth="215"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Background="{StaticResource Paper}" BorderBrush="{StaticResource Edge}" BorderThickness="1"
+                                    CornerRadius="14" Padding="16,14">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="30"/>
+                                        <RowDefinition Height="*"/>
+                                        <RowDefinition Height="27"/>
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Text="按键热力图" Style="{StaticResource Heading}" Margin="3,0,0,0"/>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0">
+                                        <TextBlock Text="少" Style="{StaticResource Small}" Margin="0,0,6,0"/>
+                                        <StackPanel x:Name="HeatScale" Orientation="Horizontal"/>
+                                        <TextBlock Text="多" Style="{StaticResource Small}" Margin="6,0,0,0"/>
+                                    </StackPanel>
+                                    <UniformGrid x:Name="HeatKeyboard" Grid.Row="1" Rows="5" Columns="1" Margin="0,9,0,5"/>
+                                    <TextBlock x:Name="KeyDetail" Grid.Row="2" Style="{StaticResource Small}" Margin="3,4,0,0"
+                                               Text="悬停查看单键次数，功能键和小键盘也计入统计。"/>
+                                </Grid>
+                            </Border>
+                            <Border Grid.Column="2" Background="{StaticResource Paper}" BorderBrush="{StaticResource Edge}"
+                                    BorderThickness="1" CornerRadius="14" Padding="17,14">
+                                <Grid>
+                                    <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                    <TextBlock Text="常用按键" Style="{StaticResource Heading}"/>
+                                    <Button x:Name="StatsExpand" Style="{StaticResource Plain}" HorizontalAlignment="Right"
+                                            FontSize="12" Padding="6,2" MinHeight="24" Foreground="{StaticResource Pine}"
+                                            Content="查看全部" Click="StatsExpand_OnClick" Visibility="Collapsed"/>
+                                    <ScrollViewer Grid.Row="1" x:Name="RankingScroll" VerticalScrollBarVisibility="Auto"
+                                                  HorizontalScrollBarVisibility="Disabled" Margin="0,4,0,0">
+                                        <StackPanel x:Name="StatsRanking"/>
+                                    </ScrollViewer>
+                                    <StackPanel Grid.Row="1" x:Name="RankingEmpty" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                        <Border Width="50" Height="38" CornerRadius="8" Background="#EFF1EA"
+                                                BorderThickness="1,1,1,3" BorderBrush="#D7DED4">
+                                            <Path Stroke="#809588" StrokeThickness="2" StrokeStartLineCap="Round"
+                                                  StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  Data="M 1,10 L 7,16 L 7,4 M 1,10 L 7,4 L 13,10 M 2,20 L 12,20"/>
+                                        </Border>
+                                        <TextBlock x:Name="RankingEmptyText" Text="开启统计后试着按几个键" Style="{StaticResource Small}"
+                                                   Margin="0,14,0,0" HorizontalAlignment="Center"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                        <Grid x:Name="MouseDetails" Grid.Row="2" Visibility="Collapsed">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="64*"/>
+                                <ColumnDefinition Width="16"/>
+                                <ColumnDefinition Width="36*" MinWidth="235"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Background="{StaticResource Paper}" BorderBrush="{StaticResource Edge}"
+                                    BorderThickness="1" CornerRadius="14" Padding="18,14">
+                                <Grid>
+                                    <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                    <TextBlock Text="鼠标按键" Style="{StaticResource Heading}"/>
+                                    <TextBlock x:Name="ClickTotal" HorizontalAlignment="Right" Style="{StaticResource Small}"/>
+                                    <Viewbox Grid.Row="1" Stretch="Uniform">
+                                        <Canvas Width="488" Height="224" TextOptions.TextFormattingMode="Ideal">
+                                            <Canvas.Resources>
+                                                <Style x:Key="ButtonCount" TargetType="TextBlock">
+                                                    <Setter Property="FontSize" Value="21"/>
+                                                    <Setter Property="Foreground" Value="#284F43"/>
+                                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                                </Style>
+                                            </Canvas.Resources>
+                                            <Rectangle Canvas.Left="177" Canvas.Top="8" Width="134" Height="208"
+                                                       RadiusX="65" RadiusY="62" Fill="#EAF0EB" Stroke="#9BAFA4" StrokeThickness="1.5"/>
+                                            <Path x:Name="LeftHeat" Data="M181,91 L181,70 Q181,12 242,12 L242,91 Z"/>
+                                            <Path x:Name="RightHeat" Data="M246,91 L246,12 Q307,12 307,70 L307,91 Z"/>
+                                            <Rectangle x:Name="MiddleHeat" Canvas.Left="233" Canvas.Top="41" Width="22" Height="44"
+                                                       RadiusX="11" RadiusY="11" Stroke="#FFFEFB" StrokeThickness="3"/>
+                                            <Path Data="M240,57 h8 M240,63 h8 M240,69 h8" Stroke="#739381" StrokeThickness="1.5"/>
+                                            <Rectangle x:Name="X2Heat" Canvas.Left="171" Canvas.Top="96" Width="11" Height="26"
+                                                       RadiusX="5" RadiusY="5" Stroke="#89A093"/>
+                                            <Rectangle x:Name="X1Heat" Canvas.Left="171" Canvas.Top="127" Width="11" Height="26"
+                                                       RadiusX="5" RadiusY="5" Stroke="#89A093"/>
+                                            <Path Data="M113,36 H164 L203,50 M113,109 H171 M113,182 H146 L171,141
+                                                        M375,36 H324 L285,50 M375,109 H306 L255,65"
+                                                  Stroke="#8DA99A" StrokeThickness="1.35" StrokeLineJoin="Round"/>
+                                            <StackPanel Canvas.Left="12" Canvas.Top="10">
+                                                <TextBlock Text="左键" Foreground="#526B60"/>
+                                                <TextBlock x:Name="LeftClicks" Style="{StaticResource ButtonCount}"/>
+                                            </StackPanel>
+                                            <StackPanel Canvas.Left="12" Canvas.Top="83">
+                                                <TextBlock Text="侧键 X2" Foreground="#526B60"/>
+                                                <TextBlock x:Name="X2Clicks" Style="{StaticResource ButtonCount}"/>
+                                            </StackPanel>
+                                            <StackPanel Canvas.Left="12" Canvas.Top="156">
+                                                <TextBlock Text="侧键 X1" Foreground="#526B60"/>
+                                                <TextBlock x:Name="X1Clicks" Style="{StaticResource ButtonCount}"/>
+                                            </StackPanel>
+                                            <StackPanel Canvas.Left="390" Canvas.Top="10">
+                                                <TextBlock Text="右键" Foreground="#526B60"/>
+                                                <TextBlock x:Name="RightClicks" Style="{StaticResource ButtonCount}"/>
+                                            </StackPanel>
+                                            <StackPanel Canvas.Left="390" Canvas.Top="83">
+                                                <TextBlock Text="中键" Foreground="#526B60"/>
+                                                <TextBlock x:Name="MiddleClicks" Style="{StaticResource ButtonCount}"/>
+                                            </StackPanel>
+                                        </Canvas>
+                                    </Viewbox>
+                                </Grid>
+                            </Border>
+                            <Border Grid.Column="2" Background="{StaticResource Paper}" BorderBrush="{StaticResource Edge}"
+                                    BorderThickness="1" CornerRadius="14" Padding="18,14">
+                                <Grid>
+                                    <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                    <TextBlock Text="滚轮方向" Style="{StaticResource Heading}"/>
+                                    <TextBlock x:Name="WheelTotal" HorizontalAlignment="Right" Style="{StaticResource Small}"/>
+                                    <StackPanel Grid.Row="1" x:Name="WheelRows" VerticalAlignment="Center"/>
+                                </Grid>
+                            </Border>
+                        </Grid>
                     </Grid>
                 </Grid>
-            </Grid>
-        </ScrollViewer>
+            </ScrollViewer>
+        </Grid>
         <Border Grid.Row="2" BorderBrush="{StaticResource Edge}" BorderThickness="0,1,0,0" Background="#F5F4EF">
             <Grid Margin="28,0">
                 <Grid.ColumnDefinitions>

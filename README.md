@@ -10,7 +10,7 @@
   &nbsp;·&nbsp; <a href="README.zh-CN.md" lang="zh-CN">简体中文</a>
 </p>
 
-**[v7.3.7](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.7)** adds per-shape sizing, scroll and keyboard effects, and optional local input statistics. [Update in place](#update-in-place) from 7.3.1 or later.
+**[v7.3.8](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.8)** groups advanced settings, improves pointer transitions across Windows menus and adds an offline startup check. [Update in place](#update-in-place) from 7.3.1 or later.
 
 ![MorphCursor 7.3.0 compares Chevron, Cut Arrow, Soft Dot and Windows Classic during left, middle and right clicks, text selection, link clicks and resizing](assets/morphcursor-presets.gif)
 
@@ -22,20 +22,23 @@
 
 **Windows 10 or 11, x64.** The release includes the .NET runtime.
 
+**Upscaling**
+MorphCursor yields to the Windows cursor while a detected Lossless Scaling or Magpie output covers the pointer. If another scaler shows two pointers, enter the player executable (for example `mpv.exe`) in **系统设置 → 应用排除与兼容** to yield whenever that player has focus.
+
 **Winlator, Wine, VMs and remote desktops (experimental)**
-If animation stops in a fullscreen container or the pointer flickers, try the optional Winlator compatibility mode in System Settings. It caps desktop and helper rendering at 60 FPS and native fallback at 30 FPS, and suspends ordinary fullscreen pausing. Detected League of Legends matches and application-drawn cursors still take priority. Turning the mode off restores your preferences. Android devices have not been tested. Host-side cursor composition and coordinate mapping can still cause issues. Please include your Winlator and Wine versions, container resolution, scaling and steps in [#6](https://github.com/WinterKk2/MorphCursor/issues/6).
+If animation stops in a fullscreen container or the pointer flickers, try the optional Winlator compatibility mode in System Settings. It uses virtual desktop coordinates and caps desktop and helper rendering at 60 FPS and native fallback at 30 FPS, and suspends ordinary fullscreen pausing. Detected League of Legends matches and application-drawn cursors still take priority. Turning the mode off restores your preferences. Android devices have not been tested. Host-side cursor composition and coordinate mapping can still cause issues. Please include your Winlator and Wine versions, container resolution, scaling and steps in [#6](https://github.com/WinterKk2/MorphCursor/issues/6).
 
 1. Download the ZIP ending in `-windows-x64.zip` from the [latest release](https://github.com/WinterKk2/MorphCursor/releases/latest) and extract the entire archive.
 2. Run `MorphCursor.exe` from the extracted folder to try it. For a Start menu shortcut, run `Install.cmd` instead, then launch MorphCursor from Start.
-3. Pick a preset in Settings and try the interactive playground (**交互试验场**). Drag across the sample text, then hover over the link and move away halfway through the transition.
+3. Pick a preset in Settings and try the controls below the live preview. Drag across the sample text, then hover over the link and move away halfway through the transition.
 
 **Press `Ctrl+Alt+M` to pause animation and keep a static themed pointer.** Press it again to resume. Closing Settings keeps MorphCursor running. Double-click the tray icon to reopen Settings or right-click it and choose **退出** to quit and restore your previous Windows pointers. You can hide the tray icon in Settings and run MorphCursor.exe again to reopen Settings.
 
 ## Input effects and statistics
 
-Set sizes for individual pointer shapes in **指针外观**. Under **运动手感**, try wheel stretch, blank keycaps or scattered symbols. Showing real keys is optional and resets each session. Turn it off before entering sensitive text or sharing your screen. Some password fields cannot be detected.
+Set sizes for individual pointer shapes in **指针外观**. Under **键鼠动效**, try wheel stretch, pop-up keycaps or scattered symbols. Keyboard effects are off by default. Once enabled, they show key names by default. Turning **显示真实按键** off gives blank caps or random symbols and persists across restarts. Turn it off before entering sensitive text or sharing your screen. Some password fields cannot be detected.
 
-In **按键统计**, keyboard and mouse counters are separately opt-in. See today's totals or lifetime counts, key rankings, five mouse buttons, wheel directions and distance. Screen travel uses sampled pixel positions. Desk travel uses relative motion and the DPI at the time. Moving a wired Logitech G502 HERO triggers periodic DPI checks. For other mice, enter the sensor DPI manually. Intervals without a known DPI only contribute to screen distance.
+In **使用统计**, keyboard and mouse counters are separately opt-in. See today's totals or lifetime counts, key rankings, five mouse buttons, wheel directions and distance. Screen travel uses sampled pixel positions. Desk travel uses relative motion and the DPI at the time. Moving a wired Logitech G502 HERO triggers periodic DPI checks. For other mice, enter the sensor DPI manually. Intervals without a known DPI only contribute to screen distance.
 
 Statistics stay in `%LOCALAPPDATA%\MorphCursor\key-statistics.json` for standard installations. The file stores aggregate counts, travel, date and settings. It contains no input text, key sequence, click locations or movement history. Turning off a counter preserves previous totals. Clear each device on its statistics page.
 
@@ -49,19 +52,19 @@ A straight sweep, a single circle, dragging and fullscreen use do not trigger th
 
 ## Pointer colors
 
-Edit the fill, outline and button effects separately under **指针外观**. Invert the RGB channels while keeping alpha, swap the fill and outline, or select black with a white outline or the reverse. Switch to **原色** to restore the custom palette for that preset.
+Set the fill under **指针外观** and expand **配色与描边** for outline and click colors. Invert the RGB channels while keeping alpha, swap the fill and outline, or select black with a white outline or the reverse. Switch to **原色** to restore the custom palette for that preset.
 
 ## Update in place
 
 After a successful automatic or manual in-app update, a non-blocking window shows the release highlights. Fullscreen use delays the popup. Open **系统设置 → 本版更新** to read them again offline.
 
-Select **检查更新** in System Settings or the tray menu and choose **立即更新** when a new stable version is available. Automatic installation is opt-in. When enabled, checks run about 15 seconds after launch and every 24 hours while running.
+Select **检查更新** in System Settings or under **更多选项** in the tray menu and choose **立即更新** when a new stable version is available. Automatic installation is opt-in. When enabled, checks run about 15 seconds after launch and every 24 hours while running.
 
 MorphCursor checks the [latest stable release](https://github.com/WinterKk2/MorphCursor/releases/latest), validates the archive size, GitHub SHA-256 digest and executable version, then replaces only `MorphCursor.exe` in the current writable folder. The previous version maintains a static cursor while the new process takes over. A failed startup triggers a rollback attempt. A successful update leaves `MorphCursor.previous.bak` for recovery. The `MorphCursor.preview` marker keeps trial settings separate after an upgrade.
 
 ## Assign button animations
 
-Open **按键动效** and pick a preset. Give each button one of the preset’s three animations, reuse a favorite, or choose **无动效** (off). The mouse buttons keep their normal functions.
+Pick a preset in **指针外观**, then open **键鼠动效 → 点击动效**. Give each button one of the preset’s three animations, reuse a favorite, or choose **无动效** (off). The mouse buttons keep their normal functions.
 
 To try the **custom Cut Arrow setup** below, swap the middle and right animations from the GIF. The middle button now folds the right corner, and the right button squeezes the whole pointer.
 
@@ -76,18 +79,18 @@ The settings window and tray menu are in Simplified Chinese. Changes take effect
 | Setting | What to try |
 | --- | --- |
 | Preset · 预设外观 | Choose Chevron, Cut Arrow, Soft Dot, or Windows Classic. Each remembers its own size, colors, stroke, link style, and motion. |
-| Colors · 指针配色 | Set the base color (**主色**) and button effect color (**按键动效色**) separately. |
-| Rebound · 运动手感 → 回弹势能 | Try the same press at 0, 1× and 4×. Zero disables the bounce. At equal press depth, 4× energy gives about twice the default amplitude. |
+| Colors · 配色与描边 | Set the base color (**主色**) and button effect color (**按键动效色**) separately. |
+| Rebound · 运动手感 → 松开回弹 | Try the same press at 0, 1× and 4×. Zero disables the bounce. At equal press depth, 4× energy gives about twice the default amplitude. |
 | Link style · 链接指针样式 | Choose a ring (**极简圆环**) or a hand (**灵动手型**) with any preset. You can also switch from the tray. |
-| Inertia · 锚定甩动强度 | Try `0×` for no stretch, then increase it up to `5×`. The pointer body bends opposite the direction of travel. Windows still determines where clicks land. |
-| Motion · 运动与刷新 | Choose Soft, Balanced or Responsive under 跟随手感. Each preset remembers its own choice. Set the refresh cap between 30 and 240 Hz. |
+| Inertia · 移动拉伸 | Try `0×` for no stretch, then increase it up to `5×`. The pointer body bends opposite the direction of travel. Windows still determines where clicks land. |
+| Motion · 运动手感 | Choose Soft, Balanced or Responsive under 跟随手感. Each preset remembers its own choice. Expand **刷新与性能** to set the refresh cap between 30 and 240 Hz. |
 | Reset and share | **恢复预设** resets only the active preset. Use **导出主题** to export a JSON theme and **导入主题** to import one. |
 
 ## When the pointer changes back
 
 - **Windows menus.** Start, taskbar context menus, Search, Alt+Tab, Microsoft Pinyin candidates and supported Game Bar surfaces use themed fallback cursors. Arrows and links support animation and shake-to-find. Disable **备用指针保留弹性和按键动效** to keep the fallback static.
 - **Optional UIAccess display helper.** Off by default. The standard fallback works without it. Local installation requires explicit administrator approval and adds a self-signed code-signing certificate to the machine's Trusted Root store for all users. Automatic updates never install the helper or certificate. [Installation and removal guide (Chinese)](https://github.com/WinterKk2/MorphCursor/blob/main/docs/UIAccess.zh-CN.md).
-- **Windows cursor theme.** In 系统设置, select **安装当前主题** to install 15 static cursors for your account. The theme stays active after exit. Selecting **更新当前主题** preserves the original backup. Use **还原 Windows 指针** to restore the scheme you had before the first installation. Spring motion, clicks, and shake-to-find still require MorphCursor.
+- **Windows cursor theme.** In **系统设置 → 系统指针主题**, select **安装当前主题** to install 15 static cursors for your account. The theme stays active after exit. Selecting **更新当前主题** preserves the original backup. Use **还原 Windows 指针** to restore the scheme you had before the first installation. Spring motion, clicks, and shake-to-find still require MorphCursor.
 - **Brushes, zoom tools, and custom cursors.** MorphCursor hides its overlay when it detects an unfamiliar cursor so you can see the tool the app provides.
 - **Fullscreen games and video.** Automatic fullscreen pause is on by default. MorphCursor draws a click-through overlay outside other processes. If a game or protected app has trouble with overlays, pause MorphCursor with `Ctrl+Alt+M`.
 
@@ -110,7 +113,7 @@ Get-FileHash .\MorphCursor-*-windows-x64.zip -Algorithm SHA256
 
 For a manual update from 7.3.0 or earlier, exit the old version from the tray. Extract the new ZIP into a fresh folder. If you installed MorphCursor, run the new `Install.cmd`. It installs for the current Windows user.
 
-The installed Windows cursor theme and its backup survive uninstallation. To remove that theme, select **还原 Windows 指针** before uninstalling. If you installed the local UIAccess helper, use **卸载组件和证书** in Settings first. To uninstall, quit MorphCursor, then use Windows **Installed apps** or run `Uninstall.cmd`. Both keep personal settings and presets by default.
+The installed Windows cursor theme and its backup survive uninstallation. To remove that theme, select **还原 Windows 指针** before uninstalling. If you installed the local UIAccess helper, use **系统设置 → 开始菜单与任务栏 → 卸载组件和证书** first. To uninstall, quit MorphCursor, then use Windows **Installed apps** or run `Uninstall.cmd`. Both keep personal settings and presets by default.
 
 </details>
 

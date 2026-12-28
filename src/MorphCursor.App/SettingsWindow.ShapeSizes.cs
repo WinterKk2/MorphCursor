@@ -49,7 +49,7 @@ public partial class SettingsWindow
             _roleValues[i].Text = custom || i == 0 ? $"{_settings.SizeFor(state):0.00}×" : "跟随";
             _roleValues[i].FontWeight = custom ? FontWeights.SemiBold : FontWeights.Normal;
         }
-        ShapeSizeCount.Text = count == 0 ? "" : $"{count} 项单独设置";
+        ShapeSizeCount.Text = count == 0 ? "文字、链接、窗口缩放等" : $"{count} 项单独设置";
         if (ShapeSizePane.Visibility != Visibility.Visible) return;
         var (role, label) = SizeChoices[SizeRoles.SelectedIndex];
         _settingSize = true;

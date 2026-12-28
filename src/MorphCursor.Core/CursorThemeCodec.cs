@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 
 namespace MorphCursor.Core;
 
@@ -8,8 +9,23 @@ public static class CursorThemeCodec
     {
         PropertyNameCaseInsensitive = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        TypeInfoResolver = ThemeResolver(),
         WriteIndented = true
     };
+
+    // Themes are portable artwork. Leave the user's local display choice alone.
+    private static DefaultJsonTypeInfoResolver ThemeResolver()
+    {
+        var resolver = new DefaultJsonTypeInfoResolver();
+        resolver.Modifiers.Add(info =>
+        {
+            if (info.Type != typeof(CursorSettings)) return;
+            var field = info.Properties.FirstOrDefault(p =>
+                p.Name.Equals(nameof(CursorSettings.ShowKeyLetters), StringComparison.OrdinalIgnoreCase));
+            if (field != null) info.Properties.Remove(field);
+        });
+        return resolver;
+    }
 
     public static string Serialize(
         CursorSettings settings,

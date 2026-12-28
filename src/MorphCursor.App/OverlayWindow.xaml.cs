@@ -50,6 +50,7 @@ public partial class OverlayWindow : Window
     private long _dpiExpires;
     private (double X, double Y) _monitorScale;
     private long _lastProtectedShellCheckTicks;
+    private long _lastCursorCheckTicks;
     private long _lastFullscreenCheckTicks;
     private long _settledSinceTicks;
     private long _renderedFrames;
@@ -90,6 +91,7 @@ public partial class OverlayWindow : Window
     internal Func<CursorSnapshot, long, float, FinderFrame, bool>? UpdateShellFrame { get; init; }
     internal Func<CursorSnapshot, bool>? CanAnimateShell { get; init; }
     internal bool HoldNativeShell { get; set; }
+    internal Action<CursorSnapshot, bool>? VerifyNativeCursor { get; init; }
 
     public bool IsEmergencyHotkeyRegistered { get; private set; }
 
@@ -369,7 +371,7 @@ public partial class OverlayWindow : Window
             {
                 if (now - _lastFullscreenCheckTicks < Stopwatch.Frequency / 10) return;
             }
-            else if (_tracker.TryGetSnapshot(out var probe))
+            else if (_tracker.TryGetSnapshot(out var probe, _settings.CompatibilityMode))
             {
                 var inputChanged =
                     AltTabHeld() != _altTabHeld ||
@@ -463,7 +465,7 @@ public partial class OverlayWindow : Window
             : _smoothedFrameMilliseconds * 0.9 + frameMilliseconds * 0.1;
         var frameStart = Stopwatch.GetTimestamp();
 
-        if (!_tracker.TryGetSnapshot(out var snapshot))
+        if (!_tracker.TryGetSnapshot(out var snapshot, _settings.CompatibilityMode))
         {
             if (_fullscreenYieldActive) _lastFullscreenCheckTicks = now;
             if (_hit.CanSendFrames || HoldNativeShell)
@@ -481,14 +483,11 @@ public partial class OverlayWindow : Window
             !_hasLastSnapshot ||
             !SnapshotsEqual(snapshot, _lastSnapshot);
 
+        var target = new Vector2((float)snapshot.ScreenX, (float)snapshot.ScreenY);
+        var (dpiScaleX, dpiScaleY) = ResolveMonitorDpiScale((int)target.X, (int)target.Y);
         var switching = AltTabHeld();
         var foreground = NativeMethods.GetForegroundWindow();
         var focusChanged = switching != _altTabHeld || foreground != _foreground;
-        if (focusChanged)
-        {
-            _feedback.ClearKeycap();
-            _keyboardLayers.Clear();
-        }
         if (focusChanged || _lastProtectedShellCheckTicks == 0 ||
             now - _lastProtectedShellCheckTicks >= Stopwatch.Frequency / 60)
         {
@@ -500,20 +499,27 @@ public partial class OverlayWindow : Window
                     (int)Math.Round(snapshot.ScreenY),
                     _windowHandle);
             var kind = ProtectedShellDetector.ClassifyForeground(foreground);
-            protectedShell = protectedShell.ForDisplay(kind, switching, _settings.ShellCursorFallback);
+            var overMenu = kind == ProtectedShellDetector.ForegroundKind.StartOrSearch &&
+                NativeMethods.GetWindowRect(foreground, out var bounds) &&
+                target.X >= bounds.Left && target.X < bounds.Right && target.Y >= bounds.Top && target.Y < bounds.Bottom;
+            // A DPI-unaware or system-aware client may report a different DPI
+            // than the physical monitor on which we are drawing the cursor.
+            protectedShell = protectedShell.ForDisplay(kind, switching, _settings.ShellCursorFallback, overMenu)
+                with { Dpi = (uint)Math.Round(dpiScaleX * 96) };
             var match = kind == ProtectedShellDetector.ForegroundKind.Match;
             if (focusChanged || _lastFullscreenCheckTicks == 0 ||
                 now - _lastFullscreenCheckTicks >= Stopwatch.Frequency / 10)
             {
                 _fullscreenDetected = match ||
-                    (kind != ProtectedShellDetector.ForegroundKind.SystemOverlay &&
+                    (kind is not (ProtectedShellDetector.ForegroundKind.SystemOverlay or
+                        ProtectedShellDetector.ForegroundKind.StartOrSearch) &&
                     (_settings.EffectivePauseInFullscreen || _settings.FinderEnabled) &&
                     FullscreenDetector.IsFullscreen(foreground, _windowHandle,
                         _ownSettingsWindowHandleProvider?.Invoke() ?? nint.Zero));
                 _lastFullscreenCheckTicks = now;
             }
-            if (_exclusions.Enabled && (focusChanged || _lastExclusionCheck == 0 ||
-                now - _lastExclusionCheck >= Stopwatch.Frequency / 4))
+            if (focusChanged || _lastExclusionCheck == 0 ||
+                now - _lastExclusionCheck >= Stopwatch.Frequency / 10)
             {
                 _excluded = FullscreenDetector.IsExcluded(_exclusions, foreground, _windowHandle,
                     (int)snapshot.ScreenX, (int)snapshot.ScreenY);
@@ -537,23 +543,31 @@ public partial class OverlayWindow : Window
             _lastProtectedShellCheckTicks = now;
         }
 
+        var drawOverlay = snapshot.IsVisible && CursorVisibilityPolicy.ShouldRenderOverlay(
+            snapshot.State, _settings.ShellCursorFallback, _hit.IsProtected || HoldNativeShell,
+            _hit.IsElevated, _fullscreenYieldActive, _hit.StaticOnly);
+        // Also runs on the existing idle environment probe. A scheme reload
+        // doesn't necessarily change position, visibility or cursor handle.
+        if (_settings.HideNativeCursor && !_fullscreenYieldActive && !_hit.StaticOnly &&
+            snapshot.IsVisible && snapshot.State != CursorState.Unknown &&
+            (_lastCursorCheckTicks == 0 || focusChanged || !_hasLastSnapshot ||
+             _lastSnapshot.Handle != snapshot.Handle || now - _lastCursorCheckTicks >= Stopwatch.Frequency / 8))
+        {
+            _lastCursorCheckTicks = now;
+            VerifyNativeCursor?.Invoke(snapshot, drawOverlay);
+            if (_isPaused || _isClosing) return;
+        }
+
         if (_isIdle && !inputChanged && !Surface.IsAnimating && !_feedback.Active)
         {
             return;
         }
 
         var useShell = !_fullscreenYieldActive && (_hit.CanSendFrames || HoldNativeShell);
-        var drawOverlay = snapshot.IsVisible && CursorVisibilityPolicy.ShouldRenderOverlay(
-            snapshot.State, _settings.ShellCursorFallback, _hit.IsProtected || HoldNativeShell,
-            _hit.IsElevated, _fullscreenYieldActive, _hit.StaticOnly);
         var shellMotion = !drawOverlay && useShell && CanAnimateShell?.Invoke(snapshot) == true;
 
         // Keep one trajectory in monitor DIPs. Crossing a popup boundary must
         // not discard the reversals that happened just before entering it.
-        var target = new Vector2(
-            (float)snapshot.ScreenX,
-            (float)snapshot.ScreenY);
-        var (dpiScaleX, dpiScaleY) = ResolveMonitorDpiScale((int)target.X, (int)target.Y);
         bool down = snapshot.IsLeftButtonDown || snapshot.IsRightButtonDown || snapshot.IsMiddleButtonDown ||
             (_settings.FinderEnabled && (NativeMethods.GetAsyncKeyState(NativeMethods.VkXButton1) < 0 ||
                 NativeMethods.GetAsyncKeyState(NativeMethods.VkXButton2) < 0));
@@ -581,16 +595,19 @@ public partial class OverlayWindow : Window
         _hasLastSnapshot = true;
         if (_feedback.Active)
         {
-            if (!drawOverlay && _feedback.Keycap.HasPrintable)
-                _feedback.ClearKeycap();
+            // A menu can briefly have no foreground HWND, no visible cursor,
+            // or a static slot. Keep aging effects that were already emitted.
+            // Pausing and switching to a secure desktop still reset them.
             _feedback.Step(deltaSeconds, _feedbackAllowed && _settings.WheelPullEnabled,
-                _feedbackAllowed && _settings.KeyPulseEnabled);
+                _settings.KeyPulseEnabled && !_fullscreenYieldActive && !finding.Active && !_hit.StaticOnly);
             var cap = _feedback.Keycap;
             if (cap.Visible && !_keyboardLayerUnavailable)
             {
                 try
                 {
-                    _keyboardLayers.Present(cap, !drawOverlay, _windowHandle, _settings, Surface.BurstColor);
+                    var viewport = shellMotion
+                        ? ShellCursorAnimator.KeyViewport(snapshot, _settings, _hit.Dpi) : default;
+                    _keyboardLayers.Present(cap, viewport, _windowHandle, _settings, Surface.BurstColor);
                 }
                 catch (Exception error) when (error is System.ComponentModel.Win32Exception or
                     System.Runtime.InteropServices.COMException or InvalidOperationException)
@@ -601,8 +618,7 @@ public partial class OverlayWindow : Window
                 }
             }
             else _keyboardLayers.Clear();
-            // Only send effects born on a shell surface to the native path.
-            if (drawOverlay || !cap.HasNative) cap = default;
+            if (!shellMotion) cap = default;
             snapshot = snapshot with { WheelPull = _feedback.WheelPull, Keycap = cap };
         }
         if (wasFinding && !finding.Active)
@@ -787,14 +803,7 @@ public partial class OverlayWindow : Window
             NativeMethods.MonitorDefaultToNearest);
         if (monitor == _dpiMonitor && _clock.ElapsedTicks < _dpiExpires)
             return _monitorScale;
-        if (monitor != nint.Zero &&
-            NativeMethods.GetDpiForMonitor(
-                monitor,
-                NativeMethods.MdtEffectiveDpi,
-                out var dpiX,
-                out var dpiY) == 0 &&
-            dpiX > 0 &&
-            dpiY > 0)
+        if (NativeMethods.TryGetMonitorDpi(monitor, out var dpiX, out var dpiY))
         {
             _dpiMonitor = monitor;
             _dpiExpires = _clock.ElapsedTicks + Stopwatch.Frequency / 4;
@@ -855,7 +864,7 @@ public partial class OverlayWindow : Window
         var size = _settings.SizeFor(state);
         var dpi = _hit.Dpi == 0 ? 96u : _hit.Dpi;
         var scale = SystemCursorScale.ResolveCanvasSize(size, dpi) / (32 * size);
-        var tip = NativeMethods.GetPhysicalCursorPos(out var pos) ? new Vector2(pos.X, pos.Y) :
+        var tip = !_settings.CompatibilityMode && NativeMethods.GetPhysicalCursorPos(out var pos) ? new Vector2(pos.X, pos.Y) :
             new Vector2((float)_lastSnapshot.ScreenX, (float)_lastSnapshot.ScreenY);
         var effectScale = Math.Min(scale,
             ShellCursorAnimator.FrameSize(_settings, dpi, state) / KeyboardLayout.ShellSide(_settings));
@@ -873,7 +882,7 @@ public partial class OverlayWindow : Window
         if (message == FinderInterrupt.WmInput && !_isPaused && !_isClosing &&
             _interrupt.Read(lParam, out var pressed, out var wheelDelta, out var key,
                 _feedbackAllowed && _settings.KeyPulseEnabled,
-                _settings.ShowKeyLetters && !_hit.IsProtected && !_hit.IsElevated && !HoldNativeShell,
+                _settings.ShowKeyLetters,
                 symbolsOnly: !_settings.ShowKeyLetters))
         {
             if (pressed && _finder.Frame.Active && !_finder.Frame.Retracting && !_interruptPending)
@@ -890,7 +899,7 @@ public partial class OverlayWindow : Window
                 if (wheelDelta != 0 && _settings.WheelPullEnabled) _feedback.Roll(wheelDelta);
                 if (key != 0 && _settings.KeyPulseEnabled)
                 {
-                    if (KeycapFrame.IsPrintable(key) && !KeycapPrivacy.CanShowLetters(_foreground))
+                    if (KeycapFrame.IsPrintable(key) && !KeycapPrivacy.CanShowLetters(NativeMethods.GetForegroundWindow()))
                         key = KeycapFrame.Mask;
                     TapKey(key);
                 }
@@ -898,8 +907,15 @@ public partial class OverlayWindow : Window
             }
         }
 
-        if (message == 0x007e) // WM_DISPLAYCHANGE
-            _statistics?.ForgetPointer();
+        if (message is 0x001a or 0x007e or 0x031a) // WM_SETTINGCHANGE, WM_DISPLAYCHANGE, WM_THEMECHANGED
+        {
+            if (message == 0x007e) _statistics?.ForgetPointer();
+            // Only mark the next render. Never replace cursors inside a
+            // broadcast, which can arrive during a change of our own.
+            _lastCursorCheckTicks = 0;
+            _dpiExpires = 0;
+            _lastProtectedShellCheckTicks = -Stopwatch.Frequency;
+        }
         if (message == NativeMethods.WmHotKey &&
             wParam.ToInt32() == EmergencyHotkeyId)
         {

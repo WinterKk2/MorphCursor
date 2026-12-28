@@ -27,7 +27,7 @@ internal static class ProtectedShellDetector
     private static nint _lastWindow;
     private static ProtectedShellHit _lastHit;
     private static nint _lastForeground;
-    internal enum ForegroundKind { Normal, SystemOverlay, Match }
+    internal enum ForegroundKind { Normal, SystemOverlay, Match, StartOrSearch }
     private static ForegroundKind _foregroundKind;
     private static long _refreshForegroundAfter;
 
@@ -50,6 +50,8 @@ internal static class ProtectedShellDetector
                 var process = pid == 0 ? null : GetProcessMetadata(pid).ProcessName;
                 if (CursorVisibilityPolicy.IsMatchWindow(process, windowClass))
                     _foregroundKind = ForegroundKind.Match;
+                else if (ProtectedShellClassifier.IsStartOrSearch(process))
+                    _foregroundKind = ForegroundKind.StartOrSearch;
                 else if (ProtectedShellClassifier.IsSystemOverlay(process, windowClass,
                     windowClass == ProtectedShellClassifier.ExplorerIsland && NativeMethods.CoversMonitor(foreground)))
                     _foregroundKind = ForegroundKind.SystemOverlay;
@@ -186,7 +188,9 @@ internal static class ProtectedShellDetector
         }
 
         _lastWindow = window;
-        return _lastHit = new ProtectedShellHit(isProtectedSurface, elevated, dpi, staticOnly, obscured);
+        return _lastHit = new ProtectedShellHit(isProtectedSurface, elevated, dpi, staticOnly, obscured,
+            MenuSurface: ProtectedShellClassifier.IsStartOrSearch(metadata.ProcessName) ||
+                ProtectedShellClassifier.IsStartOrSearch(rootProcessName));
     }
 
     private static ProtectedShellHit MissingHit(long now)
@@ -580,15 +584,25 @@ internal static class ProtectedShellDetector
         uint Dpi,
         bool StaticOnly = false,
         bool Obscured = false,
-        bool UseOriginalCursor = false)
+        bool UseOriginalCursor = false,
+        bool MenuSurface = false)
     {
         public bool CanSendFrames => !StaticOnly && (IsProtected || IsElevated);
 
-        public ProtectedShellHit ForDisplay(ForegroundKind foreground, bool switching, bool fallback) =>
-            this with
+        public ProtectedShellHit ForDisplay(ForegroundKind foreground, bool switching, bool fallback,
+            bool insideForeground = false)
+        {
+            // Start's XAML children can briefly hit the window behind the
+            // menu. Scope foreground protection to the menu's real bounds.
+            var menu = MenuSurface || (foreground == ForegroundKind.StartOrSearch && insideForeground);
+            return this with
             {
-                IsProtected = IsProtected || switching || foreground == ForegroundKind.SystemOverlay,
-                StaticOnly = StaticOnly || foreground == ForegroundKind.Match || (Obscured && fallback)
+                IsProtected = IsProtected || menu || switching || foreground == ForegroundKind.SystemOverlay,
+                StaticOnly = StaticOnly || foreground == ForegroundKind.Match || (Obscured && fallback && !menu) ||
+                    (menu && !fallback),
+                UseOriginalCursor = UseOriginalCursor || (menu && !fallback),
+                MenuSurface = menu
             };
+        }
     }
 }

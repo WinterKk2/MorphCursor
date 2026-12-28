@@ -22,6 +22,7 @@ internal static class SurfaceFeedbackTests
         SizeTransitions();
         KeycapBounds();
         StationaryKeycap();
+        CrossSurfaceLabels();
         StationaryBurst();
         KeyboardFrames();
         foreach (var state in Enum.GetValues<CursorState>())
@@ -46,6 +47,59 @@ internal static class SurfaceFeedbackTests
             Feedback(state);
         foreach (var helper in new[] { false, true }) ShellFeedback(helper);
         Console.WriteLine("PASS per-shape sizes, interrupted transitions, finder, wheel, key and final resting frames");
+    }
+
+    private static void CrossSurfaceLabels()
+    {
+        var settings = Settings with { KeyPulseEnabled = true, KeycapSize = .75, ShowKeyLetters = true };
+        var input = new InputFeedback();
+        var source = new KeyOrigin(new Vector2(400, 500), 1);
+        input.Tap((byte)'A', source: source, size: settings.KeycapSize);
+        input.Step(.16);
+        var first = input.Keycap;
+        input.Tap(0x5b, source: source, size: settings.KeycapSize);
+        input.Step(.04);
+        var frame = input.Keycap;
+        var sample = new CursorSnapshot(400, 500, CursorState.Arrow, true, false, false, 0);
+        var region = ShellCursorAnimator.KeyViewport(sample, settings, 96);
+        var far = ShellCursorAnimator.KeyViewport(sample with { ScreenX = -1400 }, settings, 144);
+        Check(frame.Caps!.Items.Length == 2 && frame.Caps.Items[0].Age > first.Age &&
+            frame.Caps.Items[0].Label == "A" && frame.Label == "Win" &&
+            region.Owns(first, settings.KeycapSize) && !far.Owns(first, settings.KeycapSize) &&
+            !default(KeyboardViewport).Owns(first, settings.KeycapSize), "menu retains desktop origins once");
+
+        int[] Render(KeycapFrame key, bool helper, bool show)
+        {
+            int[]? pixels = null;
+            var renderer = new ShellCursorAnimator();
+            renderer.Step(sample with { Keycap = key }, settings with { ShowKeyLetters = show }, 96,
+                1, 1f / 60, (_, image, _) =>
+                {
+                    pixels = new int[image.PixelWidth * image.PixelHeight];
+                    image.CopyPixels(pixels, image.PixelWidth * 4, 0);
+                }, viaHelper: helper);
+            return pixels ?? throw new InvalidOperationException("no frame");
+        }
+
+        foreach (bool helper in new[] { false, true })
+        {
+            var plain = Render(default, helper, true);
+            var onlyA = first.Caps!.Items[0];
+            var blank = onlyA with { Code = KeycapFrame.Mask };
+            Check(!Render(onlyA, helper, true).SequenceEqual(Render(blank, helper, true)) &&
+                !Render(frame, helper, true).SequenceEqual(plain) &&
+                Render(frame, helper, false).SequenceEqual(plain), "letter pixels survive native/assistant handoff");
+            var burst = new InputFeedback();
+            burst.Tap((byte)'M', KeyboardEffect.KeyGlyph, source);
+            burst.Step(.12);
+            Check(!Render(burst.Keycap, helper, true).SequenceEqual(plain) &&
+                Render(burst.Keycap, helper, false).SequenceEqual(plain), "scatter survives handoff");
+        }
+        input.Step(.30);
+        Check(input.Keycap.Label == "Win" && input.Keycap.Caps?.Items.Length == 1, "independent expiry");
+        input.Step(.15);
+        Check(!input.Active, "Win key expires once");
+        Console.WriteLine("PASS desktop to Start, native and UIAccess keycap/glyph pixels, masking and expiry");
     }
 
     private static void StationaryKeycap()

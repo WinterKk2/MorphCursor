@@ -56,7 +56,7 @@ internal sealed class TrayIconService : IDisposable
             toggleCursorMode();
         };
 
-        var presetItem = new ToolStripMenuItem("预设");
+        var presetItem = new ToolStripMenuItem("切换预设");
         var minimalItem = CreatePresetItem(
             "V 形指针",
             CursorPreset.VibeMinimal);
@@ -163,15 +163,19 @@ internal sealed class TrayIconService : IDisposable
 
         var exitItem = new ToolStripMenuItem("退出");
         exitItem.Click += (_, _) => exitApplication();
+        var moreItem = new ToolStripMenuItem("更多选项");
+        moreItem.DropDownItems.Add(linkStyleItem);
+        moreItem.DropDownItems.Add(_fullscreenPauseItem);
+        moreItem.DropDownItems.Add(_shellFallbackItem);
+        moreItem.DropDownItems.Add(_diagnosticsItem);
+        moreItem.DropDownItems.Add(new ToolStripSeparator());
+        moreItem.DropDownItems.Add("检查更新…", null, (_, _) => checkUpdates());
+
         menu.Items.Add(settingsItem);
-        menu.Items.Add("检查更新…", null, (_, _) => checkUpdates());
-        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_toggleItem);
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(presetItem);
-        menu.Items.Add(linkStyleItem);
-        menu.Items.Add(_shellFallbackItem);
-        menu.Items.Add(_fullscreenPauseItem);
-        menu.Items.Add(_diagnosticsItem);
+        menu.Items.Add(moreItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(exitItem);
 

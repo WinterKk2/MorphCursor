@@ -21,7 +21,8 @@ public partial class App
     private ShellCursorAnimator? _accessAnimator;
     private DispatcherTimer? _accessTimer;
     private long _launchTime;
-    private bool _hostReady, _usingUiAccess, _blockedHere;
+    private bool _hostReady, _usingUiAccess;
+    private readonly FrameRetry _accessRetry = new();
     private const string AccessReady = "UIAccess 已就绪。遇到遮挡时自动使用备用指针。";
     private string _accessStatus = "已关闭。系统界面沿用原有备用指针设置。";
 
@@ -52,13 +53,14 @@ public partial class App
         bool local = LocalPointerSetup.HasReceipt;
         bool enabled = File.Exists(UiAccessPreference);
         bool offerInstall = !installed && !local && PointerSigning.Available;
+        window.ShellDetails.Tag = enabled ? "已选择 UIAccess · 查看状态" : "备用指针、UIAccess 辅助显示";
         window.UiAccessBox.IsChecked = enabled;
         window.UiAccessBox.IsEnabled = !_setupBusy;
         window.UiAccessBox.Content = offerInstall ? "安装并启用 UIAccess" : "优先使用 UIAccess 辅助显示";
         window.UiAccessHint.Text = offerInstall
             ? "首次需管理员确认。将安装指针组件，并在本机受信任的根证书库添加自签名代码签名证书，影响所有用户。"
             : local ? "关闭开关仅停用辅助显示。卸载会同时移除本机签名证书。"
-                    : "需开启上方两项。仅显示指针，不接管输入。";
+                    : "需隐藏原生指针并启用备用指针。仅显示指针，不接管输入。";
         window.UiAccessStatus.Text = enabled && !_setupBusy &&
             _settings is not { HideNativeCursor: true, ShellCursorFallback: true }
             ? "辅助显示尚未生效。请开启「隐藏 Windows 原生指针」和「系统界面使用备用指针」。"
@@ -204,7 +206,17 @@ public partial class App
             }
             if (!_channel.Pulse())
             {
-                if (_hostReady || PointerChannel.Now - _launchTime > 4000)
+                if (_hostReady)
+                {
+                    // A delayed heartbeat is not a permanent failure. Keep
+                    // the fallback visible while revalidating this same host.
+                    _hostReady = false;
+                    _launchTime = PointerChannel.Now;
+                    EndAccessFrame();
+                    UpdateNativeCursorMode();
+                    _overlayWindow?.RefreshShell();
+                }
+                else if (PointerChannel.Now - _launchTime > 4000)
                     StopUiAccess("组件未响应或未获得 UIAccess，已恢复原有设置。");
                 return;
             }
@@ -221,6 +233,11 @@ public partial class App
                 SetAccessStatus(AccessReady);
                 _overlayWindow?.RefreshShell();
             }
+            // Start can briefly obscure the first frame and then keep the
+            // very same HWND and focus for the entire lifetime of the menu.
+            // Wake the renderer; only a new acknowledgement may hide fallback.
+            if (_accessRetry.Waiting && AccessEligible && _accessRetry.TryResume(PointerChannel.Now))
+                _overlayWindow?.RefreshShell();
             if (_channel.ReadFrameState(_usingUiAccess) == PointerFrameState.Rejected)
             {
                 BlockCurrentSurface();
@@ -235,9 +252,9 @@ public partial class App
 
     private void BlockCurrentSurface()
     {
-        _blockedHere = true;
+        _accessRetry.Block(PointerChannel.Now);
         EndAccessFrame();
-        SetAccessStatus("此界面无法使用辅助显示，已切回备用指针。");
+        SetAccessStatus("辅助显示暂时受阻，已启用备用指针，将自动重试。");
         _overlayWindow?.RefreshShell();
     }
 
@@ -253,7 +270,8 @@ public partial class App
         _accessTimer?.Stop();
         _accessTimer = null;
         ProtectedShellDetector.PointerHostWindow = 0;
-        _usingUiAccess = _hostReady = _blockedHere = false;
+        _usingUiAccess = _hostReady = false;
+        _accessRetry.Reset();
         _accessAnimator = null;
         _channel?.Dispose();
         _channel = null;
@@ -267,7 +285,9 @@ public partial class App
         }
     }
 
-    private bool CanUseUiAccess => _hostReady && !_blockedHere && !_pointerYielded &&
+    private bool CanUseUiAccess => !_accessRetry.Waiting && AccessEligible;
+
+    private bool AccessEligible => _hostReady && !_pointerYielded &&
         AllowsUiAccess(_settings, _cursorModeEnabled, _secureDesktopActive,
             _hit.IsProtected, _hit.IsElevated, _fullscreenYieldActive, _hit.StaticOnly);
 
@@ -300,6 +320,7 @@ public partial class App
                 break;
             case PointerFrameState.Presented:
                 _usingUiAccess = true;
+                _accessRetry.Reset();
                 if (_accessStatus != AccessReady) SetAccessStatus(AccessReady);
                 break;
         }
@@ -336,10 +357,12 @@ public partial class App
             }
             else if (CanUseUiAccess && (!snapshot.IsVisible || snapshot.State == CursorState.Unknown))
             {
-                // A hidden or app-drawn cursor can occur for a single sample
-                // while the menu is opening. No standard slot needs replacing.
+                // An opening flyout can briefly report no standard shape.
+                // A confirmed next frame cancels the pending fallback. Never
+                // keep restarting the timer or leave all slots transparent.
                 EndAccessFrame();
-                CancelShellModeUpdate();
+                if (!_systemCursorMode.ShowingShellTheme && !_shellModeUpdatePending)
+                    QueueNativeCursorModeUpdate();
                 return false;
             }
             else if (_channel?.Active == true || (CanUseUiAccess &&

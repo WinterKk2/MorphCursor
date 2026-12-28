@@ -34,11 +34,11 @@ internal static class RawFeedbackTests
         {
             var signal = input.Decode(in sample, read ?? sample.Size, out var pressed, out var delta, out var code, keycaps: true);
             Check(signal == (down || wheel != 0) && pressed == down && delta == wheel && (code != 0) == key,
-                "raw feedback decoding");
+                $"raw feedback decoding type={sample.Type} flags={sample.KeyboardFlags} vk={sample.VirtualKey:X} signal={signal}");
         }
 
         var mouse = new Packet { Type = 0, Size = mouseSize, MouseButtonFlags = 0x400 };
-        var keyboard = new Packet { Type = 1, Size = keyboardSize };
+        var keyboard = new Packet { Type = 1, Size = keyboardSize, MouseButtonData = 0x20 };
         input.Listen(12);
         Check(requests.Count == 0 && !input.Read(1, out var p, out var d, out var k) &&
             !p && k == 0 && d == 0, "no input subscriptions by default");
@@ -85,7 +85,19 @@ internal static class RawFeedbackTests
             Expect(keyboard with { KeyboardFlags = flags }, down: true, key: true);
             Expect(keyboard with { KeyboardFlags = (ushort)(flags | 1) });
         }
-        Expect(keyboard with { MouseButtonFlags = 0x401, MouseButtonData = -120 }, down: true, key: true);
+        var win = keyboard with { MouseButtonData = 0x5b, KeyboardFlags = 2 };
+        Expect(win, down: true, key: true);
+        Expect(win);
+        foreach (short mask in new short[] { 0, 7, 0xe8, 0xff, -120 })
+            Expect(keyboard with { MouseButtonData = mask });
+        Expect(win with { Reserved = 0xff });
+        Expect(a, down: true, key: true);
+        Expect(a, down: true, key: true);
+        Expect(win with { MouseButtonData = 0x5c }, down: true, key: true);
+        Expect(win with { KeyboardFlags = 3 });
+        Expect(win, down: true, key: true);
+        Expect(win with { KeyboardFlags = 3 });
+        Expect(win with { MouseButtonData = 0x5c, KeyboardFlags = 3 });
         Expect(keyboard with { Size = keyboardSize - 1 });
         Expect(keyboard, read: uint.MaxValue);
         Expect(keyboard, read: 0);

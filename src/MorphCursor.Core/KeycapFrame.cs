@@ -34,6 +34,9 @@ public readonly record struct KeycapFrame(byte Code, float Age = 0, bool Left = 
             return false;
         }
     }
+    // Empty/overrun and reserved menu-mask VKs do not represent physical keys.
+    public static bool IsKey(int vk) => vk is > 0 and < 0xff and not (0x07 or 0xe8);
+
     public static bool IsPrintable(int vk) => vk is >= 0x30 and <= 0x39 or >= 0x41 and <= 0x5a
         or >= 0x60 and <= 0x69;
 

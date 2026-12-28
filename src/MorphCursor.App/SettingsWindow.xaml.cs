@@ -54,20 +54,18 @@ public partial class SettingsWindow : Window
         PreviewKeyDown += (_, e) =>
         {
             FinderPreview.Interrupt();
-            if (MotionTab.IsChecked == true && _settings.KeyPulseEnabled)
+            if (ButtonTab.IsChecked == true && _settings.KeyPulseEnabled)
             {
-                if (!_settings.ShowKeyLetters)
-                    LivePointer.DemoInput(0, KeycapFrame.Mask);
-                else
-                {
-                    var key = e.Key == Key.System ? e.SystemKey : e.Key;
-                    LivePointer.DemoInput(0, KeycapFrame.Select(KeyInterop.VirtualKeyFromKey(key), _settings.ShowKeyLetters));
-                }
+                var key = e.Key == Key.System ? e.SystemKey : e.Key;
+                if (e.IsRepeat && key is Key.LWin or Key.RWin) return;
+                var vk = KeyInterop.VirtualKeyFromKey(key);
+                if (!KeycapFrame.IsKey(vk)) return;
+                LivePointer.DemoInput(0, _settings.ShowKeyLetters ? KeycapFrame.Select(vk, true) : KeycapFrame.Mask);
             }
         };
         PreviewCanvas.PreviewMouseWheel += (_, e) =>
         {
-            if (MotionTab.IsChecked == true && _settings.WheelPullEnabled) LivePointer.DemoInput(e.Delta);
+            if (ButtonTab.IsChecked == true && _settings.WheelPullEnabled) LivePointer.DemoInput(e.Delta);
         };
         PreviewMouseDown += (_, _) => FinderPreview.Interrupt();
         PopulatePalette(AccentPalette, AccentColorBox);
@@ -156,9 +154,9 @@ public partial class SettingsWindow : Window
     {
         if (ShapeSizePane.Visibility != Visibility.Visible)
             LivePointer.Configure(_settings, large: true);
-        FinderPreview.Configure(_settings);
-        FinderOptions.IsEnabled = PlayFinder.IsEnabled = _settings.FinderEnabled;
-        FinderOptions.Opacity = PlayFinder.Opacity = _settings.FinderEnabled ? 1 : .48;
+        // A preview can be tried without turning the feature on for the desktop.
+        FinderPreview.Configure(_settings with { FinderEnabled = true });
+        ClickDetails.Tag = $"{GetPresetDisplayName(_settings.Preset)} · 左键、中键、右键";
         ElasticityHint.Text = _settings.FinderElasticity switch
         {
             1 => "轻微拉伸，停手后快速收住。",
@@ -185,6 +183,28 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private void SamplePane_OnSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        PlaygroundTitle.Visibility = PlaygroundFeedbackText.Visibility =
+            e.NewSize.Height < 455 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void Details_OnExpanded(object sender, RoutedEventArgs e)
+    {
+        if (e.OriginalSource == sender) RevealSection((Expander)sender);
+    }
+
+    private void RevealSection(FrameworkElement section)
+    {
+        // Scroll just enough to reveal the controls and keep their switch within reach.
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (section.IsVisible && section is not Expander { IsExpanded: false } && PageScroll.ViewportHeight > 0)
+                section.BringIntoView(new Rect(0, 0, section.ActualWidth,
+                    Math.Min(section.ActualHeight, PageScroll.ViewportHeight)));
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
     private void Page_OnChecked(object sender, RoutedEventArgs e)
     {
         if (ShapeSizePane.Visibility == Visibility.Visible)
@@ -192,20 +212,20 @@ public partial class SettingsWindow : Window
             ShapeSizePane.Visibility = Visibility.Collapsed;
             UpdateSamples();
         }
-        PresetHeader.Visibility = sender == AppearanceTab || sender == ButtonTab
-            ? Visibility.Visible : Visibility.Collapsed;
-        ResetPreset.Visibility = AppearancePane.Visibility =
+        PresetHeader.Visibility = AppearancePane.Visibility =
             sender == AppearanceTab ? Visibility.Visible : Visibility.Collapsed;
-        ResetAnimations.Visibility = ButtonPane.Visibility =
+        ButtonPane.Visibility =
             sender == ButtonTab ? Visibility.Visible : Visibility.Collapsed;
         MotionPane.Visibility = sender == MotionTab ? Visibility.Visible : Visibility.Collapsed;
         SystemPane.Visibility = sender == SystemTab ? Visibility.Visible : Visibility.Collapsed;
         ShowStatistics(sender == StatsTab);
+        ThemeActions.Visibility = sender == AppearanceTab ? Visibility.Visible : Visibility.Collapsed;
+        if (sender == StatsTab) StatsScroll.ScrollToTop();
         bool finder = sender == FinderTab;
         FinderPane.Visibility = FinderPreview.Visibility = PlayFinder.Visibility =
             finder ? Visibility.Visible : Visibility.Collapsed;
         LivePointer.Visibility = PressDemos.Visibility = finder ? Visibility.Collapsed : Visibility.Visible;
-        if (!_isLoading && finder) FinderPreview.Play();
+        if (!_isLoading && finder && _settings.FinderEnabled) FinderPreview.Play();
         else if (!_isLoading) FinderPreview.Stop();
         PageScroll.ScrollToTop();
     }
@@ -230,7 +250,11 @@ public partial class SettingsWindow : Window
             return;
         }
         ApplyCurrentControls("寻找指针设置已保存 · 所有预设通用");
-        FinderPreview.Play();
+        if (_settings.FinderEnabled)
+        {
+            if (sender == FinderEnabledBox) RevealSection(FinderGroup);
+            FinderPreview.Play();
+        }
     }
 
     private void Demo_OnClick(object sender, RoutedEventArgs e) =>
@@ -305,7 +329,7 @@ public partial class SettingsWindow : Window
         KeyPulseBox.IsChecked = settings.KeyPulseEnabled;
         KeyEffectBox.SelectedIndex = settings.KeyEffect == KeyboardEffect.Keycap ? 0 : 1;
         LoadKeyEffect(settings.KeyEffect);
-        ShowKeyLettersBox.IsChecked = settings.KeyPulseEnabled && settings.ShowKeyLetters;
+        ShowKeyLettersBox.IsChecked = settings.ShowKeyLetters;
         StretchSlider.Value = settings.VelocityStretchStrength;
         InertiaSpeedSlider.Value = settings.InertiaSpeed;
         TransitionSlider.Value = settings.TransitionSpeed;
@@ -456,9 +480,6 @@ public partial class SettingsWindow : Window
         bool keycap = mode == KeyboardEffect.Keycap;
         KeySizeLabel.Text = keycap ? "键帽大小" : "字符大小";
         KeySizeSlider.Value = keycap ? _settings.KeycapSize : _settings.KeyGlyphSize;
-        KeyEffectHint.Text = keycap
-            ? "键帽向四周弹出，各自淡出。默认显示空白键帽。"
-            : "默认飞出随机符号，开启「显示真实按键」后飞出对应键名。";
     }
 
     private void KeyEffect_OnChanged(object sender, SelectionChangedEventArgs e)
@@ -467,8 +488,6 @@ public partial class SettingsWindow : Window
         _isLoading = true;
         if (KeyEffectBox.SelectedIndex < 0)
             KeyEffectBox.SelectedIndex = _settings.KeyEffect == KeyboardEffect.Keycap ? 0 : 1;
-        else
-            ShowKeyLettersBox.IsChecked = false;
         LoadKeyEffect((KeyboardEffect)KeyEffectBox.SelectedIndex);
         _isLoading = false;
         ApplyCurrentControls("键盘动效已保存");
@@ -496,16 +515,11 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        if (sender == KeyPulseBox && KeyPulseBox.IsChecked != true)
-        {
-            _isLoading = true;
-            ShowKeyLettersBox.IsChecked = false;
-            _isLoading = false;
-        }
         ApplyCurrentControls(sender == ShowKeyLettersBox
-            ? ShowKeyLettersBox.IsChecked == true ? "本次运行显示按键，输入敏感信息前请关闭"
+            ? ShowKeyLettersBox.IsChecked == true ? "已保存真实按键显示，输入敏感信息前请关闭"
                 : _settings.KeyEffect == KeyboardEffect.Keycap ? "已切换为空白键帽" : "已切换为随机符号"
             : "修改已应用 · 自动保存");
+        if (sender == KeyPulseBox && _settings.KeyPulseEnabled) RevealSection(KeyboardGroup);
         if (sender == BounceSlider)
             LivePointer.ReplayLastPress();
         if (sender == KeySizeSlider || sender == ShowKeyLettersBox) LivePointer.DemoInput(0);
@@ -523,7 +537,7 @@ public partial class SettingsWindow : Window
         {
             CursorColorMode.Inverted => "显示反色后的色值，透明度不变",
             CursorColorMode.Swapped => "主色与描边已交换",
-            CursorColorMode.BlackOnWhite or CursorColorMode.WhiteOnBlack => "黑白反转 · 选原色可继续调色",
+            CursorColorMode.BlackOnWhite or CursorColorMode.WhiteOnBlack => "展开「配色与描边」选原色可继续调色",
             _ => "每套预设单独保存"
         };
     }
@@ -689,7 +703,7 @@ public partial class SettingsWindow : Window
             KeyEffect = KeyEffectBox.SelectedIndex == 0 ? KeyboardEffect.Keycap : KeyboardEffect.Symbols,
             KeycapSize = KeyEffectBox.SelectedIndex == 0 ? KeySizeSlider.Value : _settings.KeycapSize,
             KeyGlyphSize = KeyEffectBox.SelectedIndex == 0 ? _settings.KeyGlyphSize : KeySizeSlider.Value,
-            ShowKeyLetters = KeyPulseBox.IsChecked == true && ShowKeyLettersBox.IsChecked == true,
+            ShowKeyLetters = ShowKeyLettersBox.IsChecked == true,
             VelocityStretchStrength = StretchSlider.Value,
             InertiaSpeed = InertiaSpeedSlider.Value,
             TransitionSpeed = TransitionSlider.Value,
@@ -721,12 +735,19 @@ public partial class SettingsWindow : Window
     {
         var compatible = CompatibilityBox.IsChecked == true;
         var lowPower = LowPowerModeBox.IsChecked == true || compatible;
+        var keyStyle = KeyEffectBox.SelectedIndex == 0 ? "弹出键帽" : "飞散字符";
+        var keyLabel = ShowKeyLettersBox.IsChecked == true ? "显示真实按键"
+            : KeyEffectBox.SelectedIndex == 0 ? "使用空白键帽" : "使用随机符号";
+        KeyEffectHint.Text = KeyPulseBox.IsChecked == true
+            ? $"{keyStyle} · {keyLabel}" : $"开启后会在指针旁{keyLabel}。";
         KeySizeValue.Text = $"{KeySizeSlider.Value:0.00}×";
         PauseInFullscreenBox.IsEnabled = !compatible;
         PauseInFullscreenBox.Content = compatible ? "全屏自动避让（兼容模式下暂不生效）" : "全屏游戏与视频时自动避让";
         var effectiveRate = lowPower ? Math.Min(60, RefreshRateSlider.Value) : RefreshRateSlider.Value;
         RefreshRateValue.Text = $"{effectiveRate:0} Hz";
         RefreshRateSlider.IsEnabled = !lowPower;
+        RefreshDetails.Tag = (compatible ? "兼容模式" : lowPower ? "轻量模式已开" : "轻量模式与刷新率")
+            + $" · {effectiveRate:0} Hz";
         LowPowerHint.Text = compatible ? "Winlator 兼容模式已限帧，备用指针最高 30 帧。" : lowPower
             ? $"备用指针最高 30 帧。关闭后恢复到 {RefreshRateSlider.Value:0} Hz。"
             : "桌面和辅助显示最高 60 帧，备用指针最高 30 帧。所有预设通用。";

@@ -25,7 +25,7 @@ if (Test-Path -LiteralPath $notes -PathType Leaf) {
     throw "Missing release notes at $notes."
 }
 
-Copy-Item README.md,README.zh-CN.md,LICENSE,CHANGELOG.md,Install.cmd,Uninstall.cmd -Destination $dir
+Copy-Item README.md,README.zh-CN.md,LICENSE,CHANGELOG.md,Install.cmd,Uninstall.cmd,StartupCheck.cmd -Destination $dir
 Copy-Item SUPPORT.md,SUPPORT.zh-CN.md,SECURITY.md,SECURITY.zh-CN.md -Destination $dir
 Copy-Item assets -Destination $dir -Recurse -Force
 New-Item -ItemType Directory -Path "$dir/tools" -Force | Out-Null

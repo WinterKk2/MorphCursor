@@ -77,10 +77,16 @@ Set-ItemProperty -Path $uninstallKey -Name UninstallString `
     -Value $uninstallCommand
 
 if ($EnableAutoStart) {
-    $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-    New-Item -Path $runKey -Force | Out-Null
-    Set-ItemProperty -Path $runKey -Name MorphCursor `
-        -Value "`"$executable`" --start-minimized"
+    # The Run key is shared. New-Item -Force would erase other apps' entries.
+    $runKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey(
+        'Software\Microsoft\Windows\CurrentVersion\Run')
+    try {
+        $runKey.SetValue('MorphCursor', ('"{0}" --start-minimized' -f $executable),
+            [Microsoft.Win32.RegistryValueKind]::String)
+    }
+    finally {
+        $runKey.Dispose()
+    }
 }
 
 if (-not $Quiet) {

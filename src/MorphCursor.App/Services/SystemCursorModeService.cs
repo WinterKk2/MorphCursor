@@ -223,7 +223,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
                 RestoreShellSlot(NativeMethods.IdcArrow, settings, key);
                 Install(NativeMethods.IdcUpArrow, CreateThemeCursor(colors, Size(CursorState.UpArrow), tip, tip, Base));
                 Install(NativeMethods.IdcWait, CreateThemeCursor(colors, Size(CursorState.Wait), 16, 16,
-                    (g, c) => DrawBusyRing(g, c, settings.StrokeWidth, 16, 16, 9)));
+                    (g, c) => DrawBusyLine(g, c, settings.StrokeWidth, 16, 16, 4.5f, 0)));
                 RestoreShellSlot(NativeMethods.IdcAppStarting, settings, key);
                 RestoreShellSlot(NativeMethods.IdcHand, settings, key);
                 Install(
@@ -451,7 +451,7 @@ internal sealed partial class SystemCursorModeService : IDisposable
                 (g, c) =>
                 {
                     DrawBase(g, c, settings.BaseStyle, settings.StrokeWidth);
-                    DrawBusyRing(g, c, settings.StrokeWidth, 24, 7, 4);
+                    DrawBusyLine(g, c, settings.StrokeWidth, 24, 7, 2.75f, 35);
                 }));
             return;
         }
@@ -1207,14 +1207,17 @@ internal sealed partial class SystemCursorModeService : IDisposable
         throw error;
     }
 
-    private static void DrawBusyRing(
-        Graphics graphics, NativeColors colors, double width, float x, float y, float radius)
+    // Resting pose of CursorSurface.DrawSpinningLine, on the 32-unit .cur canvas.
+    private static void DrawBusyLine(
+        Graphics graphics, NativeColors colors, double width, float x, float y, float halfLength, float phase)
     {
         using var outline = CreateRoundedPen(colors.Outline, (float)width + 2.4f);
         using var line = CreateRoundedPen(colors.Fill, (float)width);
-        var bounds = new RectangleF(x - radius, y - radius, 2 * radius, 2 * radius);
-        graphics.DrawArc(outline, bounds, -55, 275);
-        graphics.DrawArc(line, bounds, -55, 275);
+        var (sin, cos) = MathF.SinCos(phase * MathF.PI / 180);
+        var a = new PointF(x + sin * halfLength, y - cos * halfLength);
+        var b = new PointF(x - sin * halfLength, y + cos * halfLength);
+        graphics.DrawLine(outline, a, b);
+        graphics.DrawLine(line, a, b);
     }
 
     private static void DrawBase(

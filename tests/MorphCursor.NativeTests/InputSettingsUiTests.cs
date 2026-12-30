@@ -47,6 +47,28 @@ internal static class InputSettingsUiTests
         static void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         try
         {
+            w.LanguageBox.SelectedIndex = 1;
+            Check(s.Language == UiLanguage.English &&
+                (string)w.AppearanceTab.Content == "Appearance" &&
+                (string)w.MotionTab.Content == "Motion" &&
+                (string)w.ButtonTab.Content == "Effects" &&
+                (string)w.FinderTab.Content == "Finder" &&
+                (string)w.StatsTab.Content == "Stats" &&
+                (string)w.SystemTab.Content == "System" &&
+                w.LanguageBox.Items.Count == 2 &&
+                (string)((System.Windows.Controls.ListBoxItem)w.LanguageBox.Items[0]).Content == "中文" &&
+                (string)((System.Windows.Controls.ListBoxItem)w.LanguageBox.Items[1]).Content == "EN" &&
+                w.KeySizeLabel.Text == "Keycap size" &&
+                (string)w.ColorDetails.Header == "Colors & outline" &&
+                (string)w.AutoUpdateBox.Content == "Auto-update stable releases",
+                "English UI localization and persistence");
+            VerifyResponsiveHeaderAndEnglishCoverage(w);
+            w.LanguageBox.SelectedIndex = 0;
+            Check(s.Language == UiLanguage.Chinese &&
+                (string)w.AppearanceTab.Content == "指针外观" &&
+                w.KeySizeLabel.Text == "键帽大小", "switch back to Chinese UI");
+            VerifyHeaderAtWidths(w);
+            changes = 0;
             w.AppearanceTab.IsChecked = true;
             Click(w.EditShapeSizes);
             Check(w.SizeRoles.Items.Count == Enum.GetValues<CursorState>().Length &&
@@ -85,6 +107,14 @@ internal static class InputSettingsUiTests
             w.KeyPulseBox.IsChecked = true;
             Check(!s.ShowKeyLetters && w.ShowKeyLettersBox.IsChecked == false, "keep opt-out after toggling effects");
             w.KeySizeSlider.Value = 1.75;
+            w.KeyHoldModeBox.SelectedIndex = 1;
+            Check(s.KeyHoldMode == KeyboardHoldMode.Repeat && w.KeyRepeatRow.Visibility == Visibility.Visible,
+                "repeat hold mode reveals repeat rate control");
+            w.KeyRepeatSlider.Value = 16;
+            Check(s.KeyRepeatRate == 16, "repeat rate persisted");
+            w.KeyHoldModeBox.SelectedIndex = 0;
+            Check(s.KeyHoldMode == KeyboardHoldMode.Charge && w.KeyRepeatRow.Visibility == Visibility.Collapsed,
+                "charge hold mode hides repeat rate control");
             w.KeyEffectBox.SelectedIndex = 1;
             Check(s.KeyEffect == KeyboardEffect.Symbols && !s.ShowKeyLetters && w.KeySizeSlider.Value == 1 &&
                 w.KeyEffectBox.Items.Count == 2 && w.ShowKeyLettersBox.Visibility == Visibility.Visible &&
@@ -102,6 +132,19 @@ internal static class InputSettingsUiTests
             Check(s.ShowKeyLetters && s.KeyEffect == KeyboardEffect.Keycap, "keep preference on style change");
             Check(w.KeySizeSlider.Value == 1.75 && s.CursorSize == 2, "restore cap size without changing cursor");
             w.SystemTab.IsChecked = true;
+            Check(w.ExcludeFromCaptureBox.IsChecked == true && s.ExcludeFromCapture, "exclude from capture defaults on");
+            w.ExcludeFromCaptureBox.IsChecked = false;
+            Check(!s.ExcludeFromCapture, "exclude from capture toggles off");
+            w.ExcludeFromCaptureBox.IsChecked = true;
+            Check(s.ExcludeFromCapture, "exclude from capture toggles on");
+            w.FinderTab.IsChecked = true;
+            w.FinderEnabledBox.IsChecked = true;
+            w.FinderHoldBox.SelectedIndex = 5;
+            Check(s.FinderHoldSeconds == CursorSettings.FinderHoldUntilMoved, "finder hold until moved selected");
+            w.FinderHoldBox.SelectedIndex = 2;
+            Check(Math.Abs(s.FinderHoldSeconds - 2) < 0.001, "finder hold 2s selected");
+            w.FinderHoldBox.SelectedIndex = 0;
+            w.SystemTab.IsChecked = true;
             w.AppDetails.IsExpanded = true;
             w.CompatibilityBox.IsChecked = true;
             Check(!w.PauseInFullscreenBox.IsEnabled && !s.EffectivePauseInFullscreen, "compatibility mode");
@@ -116,7 +159,26 @@ internal static class InputSettingsUiTests
         }
         finally { w.Close(); }
         VerifyAlphaConversion();
+        VerifyCaptureAffinity();
         Console.WriteLine("PASS individual size controls, linked defaults, input switches and exact native pixel conversion");
+    }
+
+    private static void VerifyCaptureAffinity()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)) return;
+        var overlay = new OverlayWindow(new CursorSettings { ExcludeFromCapture = true, HideNativeCursor = false });
+        try
+        {
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(overlay).EnsureHandle();
+            Check(MorphCursor.App.Interop.NativeMethods.GetWindowDisplayAffinity(hwnd, out var affinity) &&
+                affinity == MorphCursor.App.Interop.NativeMethods.WdaExcludeFromCapture,
+                "overlay excludes capture when enabled");
+            overlay.ApplySettings(new CursorSettings { ExcludeFromCapture = false, HideNativeCursor = false });
+            Check(MorphCursor.App.Interop.NativeMethods.GetWindowDisplayAffinity(hwnd, out affinity) &&
+                affinity == MorphCursor.App.Interop.NativeMethods.WdaNone,
+                "overlay allows capture when disabled");
+        }
+        finally { overlay.Close(); }
     }
 
     private static void CheckDisclosure()
@@ -196,6 +258,102 @@ internal static class InputSettingsUiTests
         }
         finally { w.Close(); }
         Console.WriteLine("PASS progressive disclosure, minimal window layout, preview and opt-in controls");
+    }
+
+    private static void VerifyHeaderAtWidths(SettingsWindow w)
+    {
+        var root = (FrameworkElement)w.Content;
+        System.Windows.Controls.RadioButton[] tabs =
+            [w.AppearanceTab, w.MotionTab, w.ButtonTab, w.FinderTab, w.StatsTab, w.SystemTab];
+        foreach (double width in new[] { w.MinWidth, 900d, 1016d })
+        {
+            w.Width = width;
+            var size = new System.Windows.Size(width, 698);
+            root.Measure(size);
+            root.Arrange(new Rect(size));
+            root.UpdateLayout();
+            var headerBounds = new Rect(0, 0, w.HeaderGrid.ActualWidth + 1, w.HeaderGrid.ActualHeight + 1);
+            var brandRect = w.BrandPanel.TransformToAncestor(w.HeaderGrid)
+                .TransformBounds(new Rect(0, 0, w.BrandPanel.ActualWidth, w.BrandPanel.ActualHeight));
+            var rightRect = w.RightHeaderPanel.TransformToAncestor(w.HeaderGrid)
+                .TransformBounds(new Rect(0, 0, w.RightHeaderPanel.ActualWidth, w.RightHeaderPanel.ActualHeight));
+            var navRect = w.NavTabs.TransformToAncestor(w.HeaderGrid)
+                .TransformBounds(new Rect(0, 0, w.NavTabs.ActualWidth, w.NavTabs.ActualHeight));
+            Check(rightRect.Right <= headerBounds.Right + 1, $"right header clipped at width {width}");
+            Check(!brandRect.IntersectsWith(rightRect), $"brand overlaps right header at width {width}");
+            Check(!navRect.IntersectsWith(brandRect) && !navRect.IntersectsWith(rightRect),
+                $"nav tabs overlap header controls at width {width}");
+            foreach (var tab in tabs)
+            {
+                var r = tab.TransformToAncestor(w.HeaderGrid)
+                    .TransformBounds(new Rect(0, 0, tab.ActualWidth, tab.ActualHeight));
+                Check(tab.ActualWidth > 30 && r.Left >= -1 && r.Right <= headerBounds.Right + 1,
+                    $"tab '{tab.Content}' clipped at width {width}");
+            }
+            foreach (System.Windows.Controls.ListBoxItem item in w.LanguageBox.Items)
+            {
+                Check(item.ActualWidth >= 36, $"language item '{item.Content}' too narrow at width {width}");
+            }
+        }
+        w.Width = 1016;
+    }
+
+    private static void VerifyResponsiveHeaderAndEnglishCoverage(SettingsWindow w)
+    {
+        VerifyHeaderAtWidths(w);
+        var root = (FrameworkElement)w.Content;
+        System.Windows.Controls.RadioButton[] pages =
+            [w.AppearanceTab, w.MotionTab, w.ButtonTab, w.FinderTab, w.StatsTab, w.SystemTab];
+        foreach (var page in pages)
+        {
+            page.IsChecked = true;
+            var size = new System.Windows.Size(w.MinWidth, 698);
+            root.Measure(size);
+            root.Arrange(new Rect(size));
+            root.UpdateLayout();
+        }
+        w.AppearanceTab.IsChecked = true;
+        w.ColorDetails.IsExpanded = true;
+        w.ButtonTab.IsChecked = true;
+        w.ClickDetails.IsExpanded = true;
+        w.KeyPulseBox.IsChecked = true;
+        w.MotionTab.IsChecked = true;
+        w.SpeedDetails.IsExpanded = true;
+        w.RefreshDetails.IsExpanded = true;
+        w.SystemTab.IsChecked = true;
+        w.ThemeDetails.IsExpanded = true;
+        w.ShellDetails.IsExpanded = true;
+        w.AppDetails.IsExpanded = true;
+        w.AdvancedDetails.IsExpanded = true;
+        var fullSize = new System.Windows.Size(w.MinWidth, 698);
+        root.Measure(fullSize);
+        root.Arrange(new Rect(fullSize));
+        root.UpdateLayout();
+
+        var leaks = new List<string>();
+        void Scan(DependencyObject node, HashSet<DependencyObject> seen)
+        {
+            if (!seen.Add(node) || MorphCursor.App.Localization.GetIgnore(node)) return;
+            static bool HasCjk(string? s) => !string.IsNullOrEmpty(s) && s.Any(c => c >= '\u4e00' && c <= '\u9fff');
+            if (node is System.Windows.Controls.TextBlock tb && HasCjk(tb.Text)) leaks.Add($"TextBlock:{tb.Text}");
+            if (node is System.Windows.Controls.ContentControl cc && cc.Content is string cs && HasCjk(cs)) leaks.Add($"Content:{cs}");
+            if (node is System.Windows.Controls.HeaderedContentControl hc && hc.Header is string hs && HasCjk(hs)) leaks.Add($"Header:{hs}");
+            if (node is System.Windows.Controls.Expander ex && ex.Tag is string tags && HasCjk(tags)) leaks.Add($"Expander.Tag:{tags}");
+            if (node is FrameworkElement fe && fe.ToolTip is string ts && HasCjk(ts)) leaks.Add($"ToolTip:{ts}");
+            if (node is System.Windows.Media.Visual)
+                for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(node); i++)
+                    Scan(System.Windows.Media.VisualTreeHelper.GetChild(node, i), seen);
+            foreach (var child in LogicalTreeHelper.GetChildren(node).OfType<DependencyObject>())
+                Scan(child, seen);
+        }
+        Scan(w, new HashSet<DependencyObject>());
+        if (w.PlaygroundTextBox.Text.Any(c => c >= '\u4e00' && c <= '\u9fff'))
+            leaks.Add($"PlaygroundTextBox:{w.PlaygroundTextBox.Text}");
+        Check(leaks.Count == 0, "Untranslated CJK strings in English UI: " + string.Join(" | ", leaks.Take(10)));
+        w.ColorDetails.IsExpanded = w.ClickDetails.IsExpanded = w.SpeedDetails.IsExpanded =
+            w.RefreshDetails.IsExpanded = w.ThemeDetails.IsExpanded = w.ShellDetails.IsExpanded =
+            w.AppDetails.IsExpanded = w.AdvancedDetails.IsExpanded = false;
+        w.AppearanceTab.IsChecked = true;
     }
 
     private static void VerifyAlphaConversion()

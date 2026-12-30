@@ -15,12 +15,14 @@ public readonly record struct FinderFrame(double Scale, JellyPose Jelly, bool Ac
 public sealed class PointerFinder
 {
     private const double Window = .56;
+    private const double HoldMoveThreshold = 14;
+    public const double DizzyAfterglowSeconds = .85;
     private readonly Queue<(Vector2 Point, double Time)> _path = new(128);
     private readonly JellyMotion _jelly = new();
-    private Vector2 _previous, _sample;
+    private Vector2 _previous, _sample, _holdOrigin;
     private double _time, _lastMotion, _dpi, _speed;
-    private double _age, _stopAge, _initialScale, _drive, _releaseDrive;
-    private bool _tracking, _running, _stopped;
+    private double _age, _stopAge, _shrinkAge, _initialScale, _holdScale, _drive, _releaseDrive;
+    private bool _tracking, _running, _stopped, _shrinking, _dizzyTriggered;
     private double _speedMean, _zoomSpeed, _movingSpeed, _lastShake, _shakeSince;
     private FinderFrame _beforePress;
     private double _retractTime;
@@ -35,9 +37,10 @@ public sealed class PointerFinder
     public void Reset()
     {
         _path.Clear();
-        _tracking = _running = _stopped = false;
+        _tracking = _running = _stopped = _shrinking = _dizzyTriggered = false;
         _jelly.Reset();
-        _time = _speed = _age = _stopAge = _drive = _releaseDrive = 0;
+        _holdOrigin = default;
+        _time = _speed = _age = _stopAge = _shrinkAge = _holdScale = _drive = _releaseDrive = 0;
         _speedMean = _zoomSpeed = _movingSpeed = _lastShake = _shakeSince = _retractTime = 0;
         _beforePress = default;
         Frame = FinderFrame.Rest;
@@ -108,7 +111,9 @@ public sealed class PointerFinder
         var mix = 1 - Math.Exp(-dt * 17);
         _speedMean += (Math.Min(speed, 12000) - _speedMean) * mix;
         _zoomSpeed += (_speedMean - _zoomSpeed) * mix;
-        if (speed >= 145) _movingSpeed = _zoomSpeed;
+        // Once stopped for hold/shrink, never let ordinary post-hold motion
+        // overwrite the enlarged size before the spring animation runs.
+        if (speed >= 145 && !_stopped) _movingSpeed = _zoomSpeed;
         _speed += (Math.Min(speed, 5000) - _speed) * (1 - Math.Exp(-dt * 24));
         // Sample motion before the follow spring. Keep an envelope of the flick
         // through reversals and the short stationary period used to confirm landing.
@@ -133,16 +138,24 @@ public sealed class PointerFinder
             if (!_running) _jelly.Reset();
             _running = true;
             _stopped = false;
-            _age = _stopAge = 0;
+            _shrinking = false;
+            _dizzyTriggered = false;
+            _age = _stopAge = _shrinkAge = _holdScale = 0;
             _lastMotion = _time;
             _initialScale = Frame.Scale;
+            if (speed >= 145) _movingSpeed = Math.Max(_movingSpeed, _zoomSpeed);
         }
         if (!_running) return Frame;
 
         _age += dt;
+        var limit = Math.Clamp(settings.FinderZoom, 2, 7);
         if (!_stopped && _time - _lastMotion >= .070)
         {
             _stopped = true;
+            _shrinking = false;
+            _stopAge = _shrinkAge = 0;
+            _holdOrigin = point;
+            _holdScale = Math.Max(Frame.Scale, ZoomAtSpeed(_movingSpeed, limit));
             _sample = point;
             _path.Clear();
             _path.Enqueue((point, _time));
@@ -150,16 +163,45 @@ public sealed class PointerFinder
         }
         if (_stopped) _stopAge += dt;
         var drive = _stopped ? _releaseDrive : _drive;
-        var shrink = _stopped ? Math.Max(0, _stopAge - .30) : 0;
+        double shrink = 0;
+        if (_stopped)
+        {
+            if (settings.FinderHoldSeconds < 0)
+            {
+                if (!_shrinking)
+                {
+                    if (_stopAge < .06) _holdOrigin = point;
+                    else if (_stopAge >= .12 &&
+                        Vector2.DistanceSquared(point, _holdOrigin) >= HoldMoveThreshold * HoldMoveThreshold)
+                    {
+                        _shrinking = true;
+                        _shrinkAge = 0;
+                    }
+                }
+                else
+                {
+                    _shrinkAge += dt;
+                }
+                shrink = _shrinking ? _shrinkAge : 0;
+            }
+            else
+            {
+                var hold = double.IsFinite(settings.FinderHoldSeconds)
+                    ? Math.Clamp(settings.FinderHoldSeconds, .30, 10) : .30;
+                shrink = Math.Max(0, _stopAge - hold);
+                _shrinking = shrink > 0;
+                _shrinkAge = shrink;
+            }
+        }
         if (shrink >= .50 - .1 * drive)
         {
-            _running = _stopped = false;
+            _running = _stopped = _shrinking = _dizzyTriggered = false;
+            _holdScale = 0;
             _jelly.Reset();
             return Frame = FinderFrame.Rest;
         }
 
-        var limit = Math.Clamp(settings.FinderZoom, 2, 7);
-        var size = ZoomAtSpeed(_movingSpeed, limit);
+        var size = _stopped && _holdScale > 0 ? Math.Min(_holdScale, limit) : ZoomAtSpeed(_movingSpeed, limit);
         var ramp = Math.Min(1, _age / .115);
         var scale = _initialScale + (size - _initialScale) * ramp * ramp * (3 - 2 * ramp);
         if (shrink > 0)
@@ -169,10 +211,13 @@ public sealed class PointerFinder
         }
         var velocity = _stopped ? Vector2.Zero : motion / (float)Math.Max(dt, .0001);
         var jelly = _jelly.Step(velocity, dt, drive, settings.FinderElasticity);
+        var activeDizzy = settings.FinderStars && !_stopped && speed >= 145 &&
+            _time - _shakeSince >= .80 && _time - _lastShake < .14 && _movingSpeed > 640;
+        if (activeDizzy) _dizzyTriggered = true;
+        var dizzyAfterglow = settings.FinderStars && _stopped && _dizzyTriggered && _stopAge < DizzyAfterglowSeconds;
         return Frame = new FinderFrame(Math.Clamp(scale, .80, limit), jelly, true)
         {
-            EmitStars = settings.FinderStars && !_stopped && speed >= 145 &&
-                _time - _shakeSince >= .80 && _time - _lastShake < .14 && _movingSpeed > 640,
+            EmitStars = activeDizzy || dizzyAfterglow,
             StarOpacity = settings.FinderStars ? 1 : 0,
             Travel = motion
         };

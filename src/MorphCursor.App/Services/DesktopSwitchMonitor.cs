@@ -15,7 +15,7 @@ internal sealed class DesktopSwitchMonitor : IDisposable
     internal DesktopSwitchMonitor()
     {
         _eventCallback = OnDesktopSwitch;
-        _secureDesktopActive = DetectSecureDesktop();
+        _secureDesktopActive = DetectSecureDesktop(initial: true);
         _eventHook = NativeMethods.SetWinEventHook(
             NativeMethods.EventSystemDesktopSwitch,
             NativeMethods.EventSystemDesktopSwitch,
@@ -79,7 +79,7 @@ internal sealed class DesktopSwitchMonitor : IDisposable
         SecureDesktopChanged?.Invoke(secureDesktopActive);
     }
 
-    private static bool DetectSecureDesktop()
+    private static bool DetectSecureDesktop(bool initial = false)
     {
         var inputDesktop = NativeMethods.OpenInputDesktop(
             0,
@@ -90,6 +90,10 @@ internal sealed class DesktopSwitchMonitor : IDisposable
             // Access to Winlogon and other protected desktops can be denied to
             // an ordinary user process. During a desktop-switch event, that
             // denial itself is a safe indication that Default is not active.
+            // On compatibility layers (e.g. Wine/Winlator), OpenInputDesktop can
+            // fail at startup with non-access errors; avoid locking the cursor out.
+            if (initial && System.Runtime.InteropServices.Marshal.GetLastWin32Error() != 5)
+                return false;
             return true;
         }
 
@@ -103,10 +107,10 @@ internal sealed class DesktopSwitchMonitor : IDisposable
                     (uint)(name.Capacity * sizeof(char)),
                     out _))
             {
-                return true;
+                return !initial;
             }
 
-            return !name.ToString().Equals(
+            return name.Length > 0 && !name.ToString().Equals(
                 "Default",
                 StringComparison.OrdinalIgnoreCase);
         }

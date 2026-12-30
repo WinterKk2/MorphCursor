@@ -58,9 +58,15 @@ internal sealed class FinderInterrupt
         return target != 0 && target == registered;
     }
 
-    internal bool Read(nint handle, out bool pressed, out int wheelDelta, out byte key,
-        bool keycaps = false, bool showLetters = false, bool symbolsOnly = false)
+    internal bool Read(nint handle, out bool pressed, out int wheelDelta, out byte key, out int holdId,
+        bool keycaps = false, bool showLetters = false, bool symbolsOnly = false) =>
+        Read(handle, out pressed, out wheelDelta, out key, out holdId, out _, keycaps, showLetters, symbolsOnly);
+
+    internal bool Read(nint handle, out bool pressed, out int wheelDelta, out byte key, out int holdId,
+        out ushort virtualKey, bool keycaps = false, bool showLetters = false, bool symbolsOnly = false)
     {
+        holdId = 0;
+        virtualKey = 0;
         if (handle == 0 || (!_mouse && !_keyboard))
         {
             pressed = false;
@@ -71,7 +77,28 @@ internal sealed class FinderInterrupt
 
         uint size = PacketSize;
         var read = GetRawInputData(handle, Input, out var packet, ref size, HeaderSize);
-        return Decode(in packet, read, out pressed, out wheelDelta, out key, keycaps, showLetters, symbolsOnly);
+        if (packet.Type == 1 && read >= HeaderSize + 16 && read <= PacketSize && packet.Size == read)
+            virtualKey = packet.VirtualKey;
+        return DecodeFeedback(in packet, read, out pressed, out wheelDelta, out key, out holdId,
+            keycaps, showLetters, symbolsOnly);
+    }
+
+    internal bool DecodeFeedback(in Packet packet, uint read, out bool pressed, out int wheelDelta,
+        out byte key, out int holdId, bool keycaps, bool showLetters, bool symbolsOnly)
+    {
+        var signal = Decode(in packet, read, out pressed, out wheelDelta, out key, keycaps, showLetters, symbolsOnly);
+        holdId = 0;
+        if (!_keyboard || !keycaps || packet.Type != 1 || read < HeaderSize + 16 || read > PacketSize ||
+            packet.Size != read || !KeycapFrame.IsKey(packet.VirtualKey) || packet.Reserved == 0xff)
+            return signal;
+        bool up = (packet.KeyboardFlags & 1) != 0;
+        // Pause can arrive with no break code. Keep its one-shot behavior.
+        if (packet.VirtualKey == 0x13 || (!up && !signal)) return signal;
+        // MakeCode + extended flag distinguishes keypad Enter, left/right
+        // modifiers and keys whose display labels are identical or masked.
+        holdId = (packet.Reserved == 0 ? 0x10000 + packet.VirtualKey : packet.Reserved) |
+            ((packet.KeyboardFlags & 6) << 17);
+        return signal || up;
     }
 
     // Only signal the caller for visual changes. Movement and releases are

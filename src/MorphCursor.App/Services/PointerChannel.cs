@@ -55,6 +55,12 @@ internal sealed class PointerChannel : IDisposable
         _view.Write(0, Magic);
     }
 
+    internal void SetExcludeFromCapture(bool exclude)
+    {
+        _view.Write(56, exclude ? 1 : 0);
+        _wake.Set();
+    }
+
     internal bool Pulse()
     {
         var now = Now;

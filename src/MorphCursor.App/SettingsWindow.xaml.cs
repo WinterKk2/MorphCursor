@@ -28,6 +28,8 @@ public partial class SettingsWindow : Window
     private readonly Action<CursorSettings> _settingsChanged;
     private readonly Func<bool, bool> _autoStartChanged;
     private readonly Func<CursorPreset, CursorSettings> _getPresetSettings;
+    private readonly string _settingsPath;
+    private readonly bool _hotkeyRegistered;
     private CursorSettings _settings;
     private bool _isLoading = true;
     private int _playgroundClicks;
@@ -44,7 +46,10 @@ public partial class SettingsWindow : Window
         _autoStartChanged = autoStartChanged;
         _getPresetSettings = getPresetSettings;
         _settingsChanged = settingsChanged;
+        _settingsPath = settingsPath;
+        _hotkeyRegistered = hotkeyRegistered;
         InitializeComponent();
+        LanguageBox.SelectedIndex = (int)_settings.Language;
         PopulateSizeChoices();
         FinderPreview.ZoomChanged += zoom =>
         {
@@ -56,13 +61,22 @@ public partial class SettingsWindow : Window
             FinderPreview.Interrupt();
             if (ButtonTab.IsChecked == true && _settings.KeyPulseEnabled)
             {
+                if (e.IsRepeat) return;
                 var key = e.Key == Key.System ? e.SystemKey : e.Key;
-                if (e.IsRepeat && key is Key.LWin or Key.RWin) return;
                 var vk = KeyInterop.VirtualKeyFromKey(key);
                 if (!KeycapFrame.IsKey(vk)) return;
-                LivePointer.DemoInput(0, _settings.ShowKeyLetters ? KeycapFrame.Select(vk, true) : KeycapFrame.Mask);
+                LivePointer.DemoKeyDown(
+                    _settings.ShowKeyLetters ? KeycapFrame.Select(vk, true) : KeycapFrame.Mask,
+                    vk, (ushort)vk);
             }
         };
+        PreviewKeyUp += (_, e) =>
+        {
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            var vk = KeyInterop.VirtualKeyFromKey(key);
+            if (vk != 0) LivePointer.DemoKeyUp(vk);
+        };
+        Deactivated += (_, _) => LivePointer.ReleaseDemoKeys();
         PreviewCanvas.PreviewMouseWheel += (_, e) =>
         {
             if (ButtonTab.IsChecked == true && _settings.WheelPullEnabled) LivePointer.DemoInput(e.Delta);
@@ -77,26 +91,124 @@ public partial class SettingsWindow : Window
         Width = Math.Min(Width, workArea.Width);
 #if MORPHCURSOR_PREVIEW
         Title = $"MorphCursor {Services.GitHubUpdates.Current} 试用版";
-        EditionText.Text = "本地试用";
+        EditionText.Text = "试用";
+        EditionBadge.Visibility = Visibility.Visible;
 #endif
         if (App.UsesTrialProfile)
         {
             AutoStartBox.IsEnabled = false;
             AutoStartBox.Content = "试用版保留原有开机启动设置";
         }
-        VersionText.Text = $"MorphCursor  v{Services.GitHubUpdates.Current}";
-        UpdateStatusText.Text = "检查 GitHub 上的最新正式版";
-        SettingsPathText.Text =
-            $"当前配置：{settingsPath}\n" +
-            $"预设记忆：{Path.Combine(
-                Path.GetDirectoryName(settingsPath) ?? string.Empty,
-                "preset-profiles.json")}";
-        HotkeyText.Text = hotkeyRegistered
-            ? "Ctrl + Alt + M    暂停或继续动画"
-            : "快捷键不可用，请从托盘切换";
+        UpdateWindowMeta();
         LoadControls(_settings);
         _isLoading = false;
+        ApplyLanguage();
     }
+
+    private void HeaderGrid_OnSizeChanged(object sender, SizeChangedEventArgs e) =>
+        UpdateHeaderLayout(e.NewSize.Width);
+
+    private void UpdateHeaderLayout(double? headerWidth = null)
+    {
+        var innerWidth = headerWidth ?? (HeaderGrid.ActualWidth > 0
+            ? HeaderGrid.ActualWidth
+            : Math.Max(0, (ActualWidth > 0 ? ActualWidth : Width) - 32));
+        var compact = innerWidth < 900;
+        var showBadge = App.UsesTrialProfile && !compact;
+        EditionBadge.Visibility = showBadge ? Visibility.Visible : Visibility.Collapsed;
+        HeaderGrid.Margin = compact ? new Thickness(16, 0, 10, 0) : new Thickness(20, 0, 12, 0);
+
+        var tabPadding = compact ? new Thickness(7, 7, 7, 7) : new Thickness(10, 7, 10, 7);
+        var tabFont = compact ? 12.5 : 13.0;
+        foreach (var tab in NavTabs.Children.OfType<System.Windows.Controls.RadioButton>())
+        {
+            tab.Padding = tabPadding;
+            tab.FontSize = tabFont;
+        }
+
+        var infinite = new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity);
+        BrandPanel.Measure(infinite);
+        NavTabs.Measure(infinite);
+        RightHeaderPanel.Measure(infinite);
+
+        var singleRowNeed = BrandPanel.DesiredSize.Width + NavTabs.DesiredSize.Width + RightHeaderPanel.DesiredSize.Width + 16;
+        var wrapNav = innerWidth > 0 && singleRowNeed > innerWidth;
+
+        if (wrapNav)
+        {
+            Grid.SetRow(NavTabs, 1);
+            Grid.SetColumn(NavTabs, 0);
+            Grid.SetColumnSpan(NavTabs, 3);
+            SecondNavRow.Height = new GridLength(42);
+            Chrome.CaptionHeight = 56;
+        }
+        else
+        {
+            Grid.SetRow(NavTabs, 0);
+            Grid.SetColumn(NavTabs, 1);
+            Grid.SetColumnSpan(NavTabs, 1);
+            SecondNavRow.Height = new GridLength(0);
+            Chrome.CaptionHeight = 57;
+        }
+    }
+
+    private void LanguageBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoading || LanguageBox.SelectedIndex < 0) return;
+        _settings = (_settings with
+        {
+            Language = LanguageBox.SelectedIndex == 1 ? UiLanguage.English : UiLanguage.Chinese
+        }).Normalize();
+        ApplyLanguage();
+        _settingsChanged(_settings);
+        StatusText.Text = Localization.Text("界面语言已保存", _settings.Language);
+    }
+
+    private void ApplyLanguage()
+    {
+        Localization.Current = _settings.Language;
+        UpdateValueLabels();
+        LoadButtonAnimations(_settings);
+        LoadPointerColors();
+        UpdatePaletteTooltips();
+        UpdateWindowMeta();
+        const string defaultPlaygroundText = "拖选这行文字，试试指针变化";
+        if (PlaygroundTextBox.Text == defaultPlaygroundText ||
+            PlaygroundTextBox.Text == Localization.Text(defaultPlaygroundText, UiLanguage.English))
+            PlaygroundTextBox.Text = L(defaultPlaygroundText);
+        Localization.Apply(this, _settings.Language);
+        UpdateSamples();
+        RefreshStatisticsLanguage();
+        Title = _settings.Language == UiLanguage.English
+#if MORPHCURSOR_PREVIEW
+            ? $"MorphCursor {Services.GitHubUpdates.Current} Preview"
+            : $"MorphCursor {Services.GitHubUpdates.Current} 试用版";
+#else
+            ? "MorphCursor"
+            : "MorphCursor";
+#endif
+        UpdateHeaderLayout();
+    }
+
+    private void UpdateWindowMeta()
+    {
+        EditionText.Text = App.UsesTrialProfile ? L("试用") : string.Empty;
+        if (App.UsesTrialProfile) AutoStartBox.Content = L("试用版保留原有开机启动设置");
+        VersionText.Text = $"MorphCursor  v{Services.GitHubUpdates.Current}";
+        var profilePath = Path.Combine(
+            Path.GetDirectoryName(_settingsPath) ?? string.Empty,
+            "preset-profiles.json");
+        SettingsPathText.Text = _settings.Language == UiLanguage.English
+            ? $"Configuration: {_settingsPath}\nPreset memory: {profilePath}"
+            : $"当前配置：{_settingsPath}\n预设记忆：{profilePath}";
+        HotkeyText.Text = _hotkeyRegistered
+            ? _settings.Language == UiLanguage.English
+                ? "Ctrl + Alt + M    Pause or resume animation"
+                : "Ctrl + Alt + M    暂停或继续动画"
+            : L("快捷键不可用，请从托盘切换");
+    }
+
+    private string L(string value) => Localization.Text(value, _settings.Language);
 
     internal void ShowUpdatePage()
     {
@@ -110,6 +222,7 @@ public partial class SettingsWindow : Window
         _isLoading = true;
         LoadControls(_settings);
         _isLoading = false;
+        ApplyLanguage();
     }
 
     private static readonly (string Name, string Color)[] Palette =
@@ -134,11 +247,8 @@ public partial class SettingsWindow : Window
             {
                 Background = CreateFrozenBrush((Color)WpfColorConverter.ConvertFromString(hex)),
                 Style = (Style)FindResource("DotButton"),
-                ToolTip = $"{name}  {hex}",
                 Tag = hex
             };
-            System.Windows.Automation.AutomationProperties.SetName(swatch,
-                (target == AccentColorBox ? "主色" : target == OutlineColorBox ? "描边色" : "按键动效色") + name);
             swatch.Click += (_, _) =>
             {
                 target.Text = hex;
@@ -150,18 +260,67 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private void UpdatePaletteTooltips()
+    {
+        void Update(System.Windows.Controls.Primitives.UniformGrid panel, (string Name, string Color)[] swatches, string prefix)
+        {
+            var translatedPrefix = L(prefix);
+            for (int i = 0; i < panel.Children.Count && i < swatches.Length; i++)
+            {
+                if (panel.Children[i] is not System.Windows.Controls.Button swatch) continue;
+                var (name, hex) = swatches[i];
+                var translatedName = L(name);
+                swatch.ToolTip = $"{translatedName}  {hex}";
+                System.Windows.Automation.AutomationProperties.SetName(swatch,
+                    _settings.Language == UiLanguage.English
+                        ? $"{translatedPrefix}: {translatedName}"
+                        : translatedPrefix + translatedName);
+            }
+        }
+        Update(AccentPalette, Palette, "主色");
+        Update(OutlinePalette, OutlineSwatches, "描边色");
+        Update(RightClickPalette, Palette, "按键动效色");
+    }
+
+    private static readonly double[] FinderHoldChoices =
+        [0.3, 1, 2, 3, 5, CursorSettings.FinderHoldUntilMoved];
+
+    private static int FinderHoldIndex(double seconds)
+    {
+        if (seconds < 0) return FinderHoldChoices.Length - 1;
+        int best = 0;
+        double bestDiff = double.MaxValue;
+        for (int i = 0; i < FinderHoldChoices.Length - 1; i++)
+        {
+            var diff = Math.Abs(FinderHoldChoices[i] - seconds);
+            if (diff < bestDiff)
+            {
+                bestDiff = diff;
+                best = i;
+            }
+        }
+        return best;
+    }
+
     private void UpdateSamples()
     {
         if (ShapeSizePane.Visibility != Visibility.Visible)
             LivePointer.Configure(_settings, large: true);
         // A preview can be tried without turning the feature on for the desktop.
         FinderPreview.Configure(_settings with { FinderEnabled = true });
-        ClickDetails.Tag = $"{GetPresetDisplayName(_settings.Preset)} · 左键、中键、右键";
+        ClickDetails.Tag = $"{GetPresetDisplayName(_settings.Preset)} · {L("左键、中键、右键")}";
+        FinderHoldHint.Text = _settings.FinderHoldSeconds < 0
+            ? L("停手后持续保持放大，直到再次移动指针、点击或按键才缩回。")
+            : _settings.FinderHoldSeconds <= 0.35
+                ? L("停手后短暂保持约 0.3 秒，随即自然弹回原大小。")
+                : _settings.Language == UiLanguage.English
+                    ? $"Stays enlarged for {_settings.FinderHoldSeconds:0.#}s after stopping. Click or press a key to shrink early."
+                    : $"停手后保持放大约 {_settings.FinderHoldSeconds:0.#} 秒，点击或按键可提前缩回。";
         ElasticityHint.Text = _settings.FinderElasticity switch
         {
-            1 => "轻微拉伸，停手后快速收住。",
-            3 => "尾部拉得更长，停手后多晃两下。",
-            _ => "拉伸和回弹都很明显，适合日常使用。"
+            1 => L("轻微拉伸，停手后快速收住。"),
+            3 => L("尾部拉得更长，停手后多晃两下。"),
+            _ => L("拉伸和回弹都很明显，适合日常使用。")
         };
         PreviewLabel.Text = GetPresetDisplayName(_settings.Preset);
         RefreshShapeSizes();
@@ -244,6 +403,11 @@ public partial class SettingsWindow : Window
             FinderZoomBox.SelectedIndex = _settings.FinderZoom - 2;
             return;
         }
+        if (FinderHoldBox.SelectedIndex < 0)
+        {
+            FinderHoldBox.SelectedIndex = FinderHoldIndex(_settings.FinderHoldSeconds);
+            return;
+        }
         if (FinderElasticityBox.SelectedIndex < 0)
         {
             FinderElasticityBox.SelectedIndex = _settings.FinderElasticity - 1;
@@ -323,11 +487,14 @@ public partial class SettingsWindow : Window
         FinderEnabledBox.IsChecked = settings.FinderEnabled;
         FinderStarsBox.IsChecked = settings.FinderStars;
         FinderZoomBox.SelectedIndex = settings.FinderZoom - 2;
+        FinderHoldBox.SelectedIndex = FinderHoldIndex(settings.FinderHoldSeconds);
         FinderElasticityBox.SelectedIndex = settings.FinderElasticity - 1;
         CursorSizeSlider.Value = settings.CursorSize;
         WheelPullBox.IsChecked = settings.WheelPullEnabled;
         KeyPulseBox.IsChecked = settings.KeyPulseEnabled;
         KeyEffectBox.SelectedIndex = settings.KeyEffect == KeyboardEffect.Keycap ? 0 : 1;
+        KeyHoldModeBox.SelectedIndex = settings.KeyHoldMode == KeyboardHoldMode.Repeat ? 1 : 0;
+        KeyRepeatSlider.Value = settings.KeyRepeatRate;
         LoadKeyEffect(settings.KeyEffect);
         ShowKeyLettersBox.IsChecked = settings.ShowKeyLetters;
         StretchSlider.Value = settings.VelocityStretchStrength;
@@ -340,6 +507,7 @@ public partial class SettingsWindow : Window
         RightClickColorBox.Text = settings.RightClickColor;
         RightClickColorBox.BorderBrush = NormalBorderBrush;
         HideNativeCursorBox.IsChecked = settings.HideNativeCursor;
+        ExcludeFromCaptureBox.IsChecked = settings.ExcludeFromCapture;
         ShellFallbackBox.IsChecked = settings.ShellCursorFallback;
         ShellAnimationBox.IsChecked = settings.ShellCursorAnimation;
         PauseInFullscreenBox.IsChecked = settings.PauseInFullscreen;
@@ -360,18 +528,18 @@ public partial class SettingsWindow : Window
     {
         var (primary, secondary) = settings.BaseStyle switch
         {
-            CursorBaseStyle.Chevron => ("左臂收短", "右臂收短"),
-            CursorBaseStyle.CutArrow => ("左角收拢", "右角收拢"),
-            CursorBaseStyle.WindowsArrow => ("两翼合拢", "顺时针偏转"),
-            CursorBaseStyle.Dot => ("原色缩小", "放大变色"),
-            _ => ("箭头压缩", "顺时针偏转")
+            CursorBaseStyle.Chevron => (L("左臂收短"), L("右臂收短")),
+            CursorBaseStyle.CutArrow => (L("左角收拢"), L("右角收拢")),
+            CursorBaseStyle.WindowsArrow => (L("两翼合拢"), L("顺时针偏转")),
+            CursorBaseStyle.Dot => (L("原色缩小"), L("放大变色")),
+            _ => (L("箭头压缩"), L("顺时针偏转"))
         };
         AnimationChoice[] choices =
         [
             new(ButtonAnimation.Primary, primary),
-            new(ButtonAnimation.Squeeze, settings.BaseStyle == CursorBaseStyle.Dot ? "缩小变色" : "整体收缩"),
+            new(ButtonAnimation.Squeeze, settings.BaseStyle == CursorBaseStyle.Dot ? L("缩小变色") : L("整体收缩")),
             new(ButtonAnimation.Secondary, secondary),
-            new(ButtonAnimation.None, "无动效")
+            new(ButtonAnimation.None, L("无动效"))
         ];
 
         void Select(System.Windows.Controls.ListBox box, ButtonAnimation animation)
@@ -422,7 +590,7 @@ public partial class SettingsWindow : Window
         UpdateSamples();
         _settingsChanged(_settings);
         LivePointer.Press(button);
-        StatusText.Text = $"{System.Windows.Automation.AutomationProperties.GetName(box)} · {choice.Label} · 已保存";
+        StatusText.Text = $"{System.Windows.Automation.AutomationProperties.GetName(box)} · {choice.Label} · {L("已保存")}";
     }
 
     private void ResetAnimations_OnClick(object sender, RoutedEventArgs e)
@@ -435,7 +603,7 @@ public partial class SettingsWindow : Window
             RightButtonAnimation = defaults.RightButtonAnimation
         });
         _settingsChanged(_settings);
-        StatusText.Text = "已恢复当前指针的默认按键动效。";
+        StatusText.Text = L("已恢复当前指针的默认按键动效。");
     }
 
     private void PresetBox_OnSelectionChanged(
@@ -478,7 +646,7 @@ public partial class SettingsWindow : Window
     private void LoadKeyEffect(KeyboardEffect mode)
     {
         bool keycap = mode == KeyboardEffect.Keycap;
-        KeySizeLabel.Text = keycap ? "键帽大小" : "字符大小";
+        KeySizeLabel.Text = keycap ? L("键帽大小") : L("字符大小");
         KeySizeSlider.Value = keycap ? _settings.KeycapSize : _settings.KeyGlyphSize;
     }
 
@@ -492,6 +660,17 @@ public partial class SettingsWindow : Window
         _isLoading = false;
         ApplyCurrentControls("键盘动效已保存");
         LivePointer.DemoInput(0);
+    }
+
+    private void KeyHoldMode_OnChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoading) return;
+        if (KeyHoldModeBox.SelectedIndex < 0)
+        {
+            KeyHoldModeBox.SelectedIndex = _settings.KeyHoldMode == KeyboardHoldMode.Repeat ? 1 : 0;
+            return;
+        }
+        ApplyCurrentControls("键盘动效已保存");
     }
 
     private void FollowBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -516,9 +695,9 @@ public partial class SettingsWindow : Window
         }
 
         ApplyCurrentControls(sender == ShowKeyLettersBox
-            ? ShowKeyLettersBox.IsChecked == true ? "已保存真实按键显示，输入敏感信息前请关闭"
-                : _settings.KeyEffect == KeyboardEffect.Keycap ? "已切换为空白键帽" : "已切换为随机符号"
-            : "修改已应用 · 自动保存");
+            ? ShowKeyLettersBox.IsChecked == true ? L("已保存真实按键显示，输入敏感信息前请关闭")
+                : _settings.KeyEffect == KeyboardEffect.Keycap ? L("已切换为空白键帽") : L("已切换为随机符号")
+            : L("修改已应用 · 自动保存"));
         if (sender == KeyPulseBox && _settings.KeyPulseEnabled) RevealSection(KeyboardGroup);
         if (sender == BounceSlider)
             LivePointer.ReplayLastPress();
@@ -535,10 +714,10 @@ public partial class SettingsWindow : Window
         EditableColors.Opacity = EditableColors.IsEnabled ? 1 : .62;
         ColorModeHint.Text = _settings.ColorMode switch
         {
-            CursorColorMode.Inverted => "显示反色后的色值，透明度不变",
-            CursorColorMode.Swapped => "主色与描边已交换",
-            CursorColorMode.BlackOnWhite or CursorColorMode.WhiteOnBlack => "展开「配色与描边」选原色可继续调色",
-            _ => "每套预设单独保存"
+            CursorColorMode.Inverted => L("显示反色后的色值，透明度不变"),
+            CursorColorMode.Swapped => L("主色与描边已交换"),
+            CursorColorMode.BlackOnWhite or CursorColorMode.WhiteOnBlack => L("展开「配色与描边」选原色可继续调色"),
+            _ => L("每套预设单独保存")
         };
     }
 
@@ -595,7 +774,7 @@ public partial class SettingsWindow : Window
 
         if (!accentValid || !outlineValid || !rightValid)
         {
-            StatusText.Text = "颜色格式应为 #RRGGBB 或 #AARRGGBB。";
+            StatusText.Text = L("颜色格式应为 #RRGGBB 或 #AARRGGBB。");
             return;
         }
 
@@ -606,7 +785,7 @@ public partial class SettingsWindow : Window
             if (CursorColors.BothTransparent(display.Fill, display.Outline))
             {
                 AccentColorBox.BorderBrush = OutlineColorBox.BorderBrush = ErrorBorderBrush;
-                StatusText.Text = "主色和描边不能同时完全透明。";
+                StatusText.Text = L("主色和描边不能同时完全透明。");
                 return;
             }
             var original = display.Transform(_settings.ColorMode);
@@ -667,7 +846,7 @@ public partial class SettingsWindow : Window
             _isLoading = true;
             AutoStartBox.IsChecked = _settings.AutoStart;
             _isLoading = false;
-            StatusText.Text = "开机启动设置未更改。";
+            StatusText.Text = L("开机启动设置未更改。");
             return;
         }
 
@@ -701,6 +880,8 @@ public partial class SettingsWindow : Window
             WheelPullEnabled = WheelPullBox.IsChecked == true,
             KeyPulseEnabled = KeyPulseBox.IsChecked == true,
             KeyEffect = KeyEffectBox.SelectedIndex == 0 ? KeyboardEffect.Keycap : KeyboardEffect.Symbols,
+            KeyHoldMode = KeyHoldModeBox.SelectedIndex == 1 ? KeyboardHoldMode.Repeat : KeyboardHoldMode.Charge,
+            KeyRepeatRate = (int)Math.Round(KeyRepeatSlider.Value),
             KeycapSize = KeyEffectBox.SelectedIndex == 0 ? KeySizeSlider.Value : _settings.KeycapSize,
             KeyGlyphSize = KeyEffectBox.SelectedIndex == 0 ? _settings.KeyGlyphSize : KeySizeSlider.Value,
             ShowKeyLetters = ShowKeyLettersBox.IsChecked == true,
@@ -713,6 +894,7 @@ public partial class SettingsWindow : Window
                 ? RightClickColorBox.Text.ToUpperInvariant()
                 : _settings.RightClickColor,
             HideNativeCursor = HideNativeCursorBox.IsChecked == true,
+            ExcludeFromCapture = ExcludeFromCaptureBox.IsChecked == true,
             ShellCursorFallback = ShellFallbackBox.IsChecked == true,
             ShellCursorAnimation = ShellAnimationBox.IsChecked == true,
             PauseInFullscreen = PauseInFullscreenBox.IsChecked == true,
@@ -720,6 +902,9 @@ public partial class SettingsWindow : Window
             FinderEnabled = FinderEnabledBox.IsChecked == true,
             FinderStars = FinderStarsBox.IsChecked == true,
             FinderZoom = FinderZoomBox.SelectedIndex + 2,
+            FinderHoldSeconds = FinderHoldBox.SelectedIndex >= 0 && FinderHoldBox.SelectedIndex < FinderHoldChoices.Length
+                ? FinderHoldChoices[FinderHoldBox.SelectedIndex]
+                : _settings.FinderHoldSeconds,
             FinderElasticity = FinderElasticityBox.SelectedIndex + 1,
             AutoStart = AutoStartBox.IsChecked == true,
             ShowTrayIcon = TrayIconBox.IsChecked == true,
@@ -728,34 +913,50 @@ public partial class SettingsWindow : Window
 
         UpdateSamples();
         _settingsChanged(_settings);
-        StatusText.Text = status;
+        ApplyLanguage();
+        StatusText.Text = Localization.Text(status, _settings.Language);
     }
 
     private void UpdateValueLabels()
     {
         var compatible = CompatibilityBox.IsChecked == true;
         var lowPower = LowPowerModeBox.IsChecked == true || compatible;
-        var keyStyle = KeyEffectBox.SelectedIndex == 0 ? "弹出键帽" : "飞散字符";
-        var keyLabel = ShowKeyLettersBox.IsChecked == true ? "显示真实按键"
-            : KeyEffectBox.SelectedIndex == 0 ? "使用空白键帽" : "使用随机符号";
+        var repeatMode = KeyHoldModeBox.SelectedIndex == 1;
+        var repeatRate = (int)Math.Round(KeyRepeatSlider.Value);
+        KeyRepeatRow.Visibility = repeatMode ? Visibility.Visible : Visibility.Collapsed;
+        KeyRepeatValue.Text = _settings.Language == UiLanguage.English ? $"{repeatRate} /s" : $"{repeatRate} 次/秒";
+        var keyStyle = repeatMode
+            ? _settings.Language == UiLanguage.English
+                ? $"Repeats at {repeatRate} /s while held"
+                : $"按住时以 {repeatRate} 次/秒连续冒出"
+            : KeyEffectBox.SelectedIndex == 0 ? L("按住越久，键帽弹得越高") : L("一次一枚，按住越久飞得越远");
+        var keyLabel = ShowKeyLettersBox.IsChecked == true ? L("显示真实按键")
+            : KeyEffectBox.SelectedIndex == 0 ? L("使用空白键帽") : L("使用随机符号");
         KeyEffectHint.Text = KeyPulseBox.IsChecked == true
-            ? $"{keyStyle} · {keyLabel}" : $"开启后会在指针旁{keyLabel}。";
+            ? $"{keyStyle} · {(ShowKeyLettersBox.IsChecked == true ? keyLabel : _settings.Language == UiLanguage.English ? char.ToUpperInvariant(keyLabel[0]) + keyLabel[1..] : keyLabel)}"
+            : _settings.Language == UiLanguage.English
+                ? ShowKeyLettersBox.IsChecked == true
+                    ? "When enabled, actual key labels appear beside the cursor."
+                    : $"When enabled, {keyLabel} appear beside the cursor."
+                : $"开启后会在指针旁{keyLabel}。";
         KeySizeValue.Text = $"{KeySizeSlider.Value:0.00}×";
         PauseInFullscreenBox.IsEnabled = !compatible;
-        PauseInFullscreenBox.Content = compatible ? "全屏自动避让（兼容模式下暂不生效）" : "全屏游戏与视频时自动避让";
+        PauseInFullscreenBox.Content = compatible ? L("全屏自动避让（兼容模式下暂不生效）") : L("全屏游戏与视频时自动避让");
         var effectiveRate = lowPower ? Math.Min(60, RefreshRateSlider.Value) : RefreshRateSlider.Value;
         RefreshRateValue.Text = $"{effectiveRate:0} Hz";
         RefreshRateSlider.IsEnabled = !lowPower;
-        RefreshDetails.Tag = (compatible ? "兼容模式" : lowPower ? "轻量模式已开" : "轻量模式与刷新率")
+        RefreshDetails.Tag = (compatible ? L("兼容模式") : lowPower ? L("轻量模式已开") : L("轻量模式与刷新率"))
             + $" · {effectiveRate:0} Hz";
-        LowPowerHint.Text = compatible ? "Winlator 兼容模式已限帧，备用指针最高 30 帧。" : lowPower
-            ? $"备用指针最高 30 帧。关闭后恢复到 {RefreshRateSlider.Value:0} Hz。"
-            : "桌面和辅助显示最高 60 帧，备用指针最高 30 帧。所有预设通用。";
+        LowPowerHint.Text = compatible ? L("Winlator 兼容模式已限帧，备用指针最高 30 帧。") : lowPower
+            ? _settings.Language == UiLanguage.English
+                ? $"Fallback cursor is capped at 30 FPS. Disabling this restores {RefreshRateSlider.Value:0} Hz."
+                : $"备用指针最高 30 帧。关闭后恢复到 {RefreshRateSlider.Value:0} Hz。"
+            : L("桌面和辅助显示最高 60 帧，备用指针最高 30 帧。所有预设通用。");
         CursorSizeValue.Text = $"{CursorSizeSlider.Value:0.00}×";
         StretchValue.Text = $"{StretchSlider.Value:0.00}×";
         InertiaSpeedValue.Text = $"{InertiaSpeedSlider.Value:0.0}";
         TransitionValue.Text = $"{TransitionSlider.Value:0.0}";
-        BounceValue.Text = BounceSlider.Value == 0 ? "关闭" : $"{BounceSlider.Value:0.00}×";
+        BounceValue.Text = BounceSlider.Value == 0 ? L("关闭") : $"{BounceSlider.Value:0.00}×";
         StrokeWidthValue.Text = $"{StrokeWidthSlider.Value:0.0} px";
         UpdateColorSwatches();
     }
@@ -764,8 +965,10 @@ public partial class SettingsWindow : Window
     {
         var dialog = new OpenFileDialog
         {
-            Title = "导入 MorphCursor 主题",
-            Filter = "MorphCursor 主题 (*.json)|*.json|所有文件 (*.*)|*.*",
+            Title = L("导入 MorphCursor 主题"),
+            Filter = _settings.Language == UiLanguage.English
+                ? "MorphCursor theme (*.json)|*.json|All files (*.*)|*.*"
+                : "MorphCursor 主题 (*.json)|*.json|所有文件 (*.*)|*.*",
             CheckFileExists = true,
             Multiselect = false
         };
@@ -780,9 +983,13 @@ public partial class SettingsWindow : Window
                 File.ReadAllText(dialog.FileName));
             UpdateSettings(document.Settings with
             {
+                Language = _settings.Language,
                 AutoStart = _settings.AutoStart,
+                ExcludeFromCapture = _settings.ExcludeFromCapture,
                 KeyPulseEnabled = _settings.KeyPulseEnabled,
                 KeyEffect = _settings.KeyEffect,
+                KeyHoldMode = _settings.KeyHoldMode,
+                KeyRepeatRate = _settings.KeyRepeatRate,
                 KeycapSize = _settings.KeycapSize,
                 KeyGlyphSize = _settings.KeyGlyphSize,
                 CompatibilityMode = _settings.CompatibilityMode,
@@ -793,7 +1000,9 @@ public partial class SettingsWindow : Window
                 ShowTrayIcon = _settings.ShowTrayIcon
             });
             _settingsChanged(_settings);
-            StatusText.Text = $"已导入主题：{document.Name}";
+            StatusText.Text = _settings.Language == UiLanguage.English
+                ? $"Theme imported: {document.Name}"
+                : $"已导入主题：{document.Name}";
         }
         catch (Exception exception) when (
             exception is IOException
@@ -803,8 +1012,10 @@ public partial class SettingsWindow : Window
         {
             MessageBox.Show(
                 this,
-                $"无法导入这个主题文件。\n\n{exception.Message}",
-                "导入失败",
+                _settings.Language == UiLanguage.English
+                    ? $"Could not import this theme file.\n\n{exception.Message}"
+                    : $"无法导入这个主题文件。\n\n{exception.Message}",
+                L("导入失败"),
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
         }
@@ -814,8 +1025,10 @@ public partial class SettingsWindow : Window
     {
         var dialog = new SaveFileDialog
         {
-            Title = "导出 MorphCursor 主题",
-            Filter = "MorphCursor 主题 (*.json)|*.json",
+            Title = L("导出 MorphCursor 主题"),
+            Filter = _settings.Language == UiLanguage.English
+                ? "MorphCursor theme (*.json)|*.json"
+                : "MorphCursor 主题 (*.json)|*.json",
             DefaultExt = ".json",
             AddExtension = true,
             FileName = $"MorphCursor-{_settings.Preset}.json"
@@ -832,15 +1045,19 @@ public partial class SettingsWindow : Window
                 CursorThemeCodec.Serialize(
                     _settings,
                     $"{_settings.Preset} Custom"));
-            StatusText.Text = $"主题已导出：{dialog.FileName}";
+            StatusText.Text = _settings.Language == UiLanguage.English
+                ? $"Theme exported: {dialog.FileName}"
+                : $"主题已导出：{dialog.FileName}";
         }
         catch (Exception exception) when (
             exception is IOException or UnauthorizedAccessException)
         {
             MessageBox.Show(
                 this,
-                $"无法保存主题文件。\n\n{exception.Message}",
-                "导出失败",
+                _settings.Language == UiLanguage.English
+                    ? $"Could not save the theme file.\n\n{exception.Message}"
+                    : $"无法保存主题文件。\n\n{exception.Message}",
+                L("导出失败"),
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
         }
@@ -850,8 +1067,10 @@ public partial class SettingsWindow : Window
     {
         var result = MessageBox.Show(
             this,
-            $"要恢复“{GetPresetDisplayName(_settings.Preset)}”的出厂参数吗？",
-            "恢复当前预设",
+            _settings.Language == UiLanguage.English
+                ? $"Reset {GetPresetDisplayName(_settings.Preset)} to its factory settings?"
+                : $"要恢复“{GetPresetDisplayName(_settings.Preset)}”的出厂参数吗？",
+            L("恢复当前预设"),
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
         if (result != MessageBoxResult.Yes)
@@ -863,7 +1082,7 @@ public partial class SettingsWindow : Window
             PresetCatalog.Create(_settings.Preset),
             _settings));
         _settingsChanged(_settings);
-        StatusText.Text = "当前预设已恢复出厂参数并自动保存。";
+        StatusText.Text = L("当前预设已恢复出厂参数并自动保存。");
     }
 
     private void CloseButton_OnClick(object sender, RoutedEventArgs e) =>
@@ -876,13 +1095,14 @@ public partial class SettingsWindow : Window
         _playgroundClicks++;
         var buttonName = e.ChangedButton switch
         {
-            MouseButton.Left => "左键",
-            MouseButton.Right => "右键",
-            MouseButton.Middle => "中键",
-            _ => "按键"
+            MouseButton.Left => L("左键"),
+            MouseButton.Right => L("右键"),
+            MouseButton.Middle => L("中键"),
+            _ => L("按键")
         };
-        PlaygroundFeedbackText.Text =
-            $"链接已响应{buttonName}点击 · 第 {_playgroundClicks} 次";
+        PlaygroundFeedbackText.Text = _settings.Language == UiLanguage.English
+            ? $"Link clicked ({buttonName}) · #{_playgroundClicks}"
+            : $"链接已响应{buttonName}点击 · 第 {_playgroundClicks} 次";
     }
 
     private void PlaygroundForbidden_OnMouseLeftButtonDown(
@@ -890,8 +1110,8 @@ public partial class SettingsWindow : Window
         MouseButtonEventArgs e)
     {
         PlaygroundFeedbackText.Text = _settings.LeftButtonAnimation == ButtonAnimation.None
-            ? "左键动效已关闭。"
-            : "已触发禁止指针的轻微震动。";
+            ? L("左键动效已关闭。")
+            : L("已触发禁止指针的轻微震动。");
     }
 
     private void PlaygroundTextBox_OnPreviewMouseLeftButtonDown(
@@ -931,13 +1151,13 @@ public partial class SettingsWindow : Window
 
     private static bool IsHexColor(string value) => CursorSettings.IsHexColor(value);
 
-    private static string GetPresetDisplayName(CursorPreset preset) =>
+    private string GetPresetDisplayName(CursorPreset preset) =>
         preset switch
         {
-            CursorPreset.NeonTrail => "切角箭头",
-            CursorPreset.SoftDot => "柔和圆点",
-            CursorPreset.WindowsClassic => "Windows 经典动态",
-            _ => "V 形指针"
+            CursorPreset.NeonTrail => L("切角箭头"),
+            CursorPreset.SoftDot => L("柔和圆点"),
+            CursorPreset.WindowsClassic => L("Windows 经典动态"),
+            _ => L("V 形指针")
         };
 
     private void UpdateColorSwatches()

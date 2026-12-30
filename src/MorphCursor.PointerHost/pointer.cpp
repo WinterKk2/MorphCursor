@@ -43,6 +43,7 @@ class PointerWindow {
     int side = 0, hotspot = 0;
     POINT previous{};
     bool visible = false;
+    bool excludeCapture = false;
     ULONGLONG nextCheck = 0;
 
     // Only report success for a visible, unobstructed cursor. If another
@@ -70,6 +71,14 @@ public:
     }
 
     HWND handle() const { return window; }
+
+    void setExcludeFromCapture(bool exclude) {
+        if (exclude == excludeCapture || !window) return;
+        excludeCapture = exclude;
+        constexpr DWORD wdaNone = 0x00000000;
+        constexpr DWORD wdaExcludeFromCapture = 0x00000011;
+        SetWindowDisplayAffinity(window, exclude ? wdaExcludeFromCapture : wdaNone);
+    }
 
     bool create() {
         WNDCLASSW cls{};
@@ -162,6 +171,7 @@ int serve(Channel* data, HANDLE parent, HANDLE wake, bool (*position)(POINT&)) {
     int epoch = 0;
     LONG read = 0;
     static DWORD pixels[maxSide * maxSide];
+    pointer.setExcludeFromCapture(data->reserved[0] != 0);
     InterlockedExchange64(&data->window, reinterpret_cast<LONG64>(pointer.handle()));
     InterlockedExchange64(&data->hostBeat, GetTickCount64());
     InterlockedExchange(&data->ready, 1);
@@ -175,6 +185,7 @@ int serve(Channel* data, HANDLE parent, HANDLE wake, bool (*position)(POINT&)) {
         }
         auto now = GetTickCount64();
         if (data->version != magic || static_cast<LONG64>(now) - data->clientBeat > 1200) break;
+        pointer.setExcludeFromCapture(data->reserved[0] != 0);
         bool changed = false;
         LONG seq = InterlockedCompareExchange(&data->sequence, 0, 0);
         if (read != seq && !(seq & 1)) {

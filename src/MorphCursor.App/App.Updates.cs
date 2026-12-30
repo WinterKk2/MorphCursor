@@ -167,14 +167,64 @@ public partial class App
     private void RefreshUpdateControls()
     {
         if (_settingsWindow is not { } window) return;
-        window.UpdateStatusText.Text = _updateStatus;
+        window.UpdateStatusText.Text = LocalizeUpdateStatus(_updateStatus);
         window.UpdateProgress.Visibility = _updatePercent.HasValue ? Visibility.Visible : Visibility.Collapsed;
         window.UpdateProgress.Value = _updatePercent ?? 0;
         window.AutoUpdateBox.IsEnabled = _updateCancellation is null;
         window.UpdateButton.IsEnabled = !_switchingUpdate;
-        window.UpdateButton.Content = _switchingUpdate ? "切换中" :
-            _updateCancellation is not null ? "取消" :
-            _availableRelease is null ? "检查更新" : "立即更新";
+        window.UpdateButton.Content = _switchingUpdate ? L("切换中") :
+            _updateCancellation is not null ? L("取消") :
+            _availableRelease is null ? L("检查更新") : L("立即更新");
+    }
+
+    private static string LocalizeUpdateStatus(string message)
+    {
+        if (Localization.Current == MorphCursor.Core.UiLanguage.Chinese)
+            return message;
+        if (message.StartsWith("已更新至 v", StringComparison.Ordinal))
+            return message.Replace("已更新至 v", "Updated to v", StringComparison.Ordinal);
+        if (message.StartsWith("当前版本 v", StringComparison.Ordinal))
+            return message.Replace("当前版本 v", "Current version v", StringComparison.Ordinal)
+                .Replace("，可在 GitHub 查看更新说明。", ". View release notes on GitHub.", StringComparison.Ordinal);
+        if (message.StartsWith("准备下载 v", StringComparison.Ordinal))
+            return message.Replace("准备下载 v", "Preparing to download v", StringComparison.Ordinal).Replace("…", "…", StringComparison.Ordinal);
+        if (message.StartsWith("仓库正式版 v", StringComparison.Ordinal))
+            return message.Replace("仓库正式版 v", "Stable release v", StringComparison.Ordinal)
+                .Replace("，当前无需更新。", ". You are up to date.", StringComparison.Ordinal);
+        if (message.StartsWith("发现新版本 v", StringComparison.Ordinal))
+            return message.Replace("发现新版本 v", "New version v", StringComparison.Ordinal).Replace("·", "·", StringComparison.Ordinal);
+        if (message.StartsWith("正在下载 v", StringComparison.Ordinal))
+            return message.Replace("正在下载 v", "Downloading v", StringComparison.Ordinal);
+        if (message.StartsWith("已推迟更新，可手动切换至 v", StringComparison.Ordinal))
+            return message.Replace("已推迟更新，可手动切换至 v", "Update postponed. Switch to v", StringComparison.Ordinal).Replace("。", " manually.", StringComparison.Ordinal);
+        if (message.StartsWith("正在切换至 v", StringComparison.Ordinal))
+            return message.Replace("正在切换至 v", "Switching to v", StringComparison.Ordinal)
+                .Replace("，保留当前配置…", " while keeping your settings…", StringComparison.Ordinal);
+        if (message.StartsWith("GitHub 暂时限制了请求频率", StringComparison.Ordinal))
+            return message.Replace("GitHub 暂时限制了请求频率", "GitHub is rate-limiting requests", StringComparison.Ordinal)
+                .Replace("，请在", ". Retry in ", StringComparison.Ordinal)
+                .Replace("后重试。", ".", StringComparison.Ordinal);
+        if (message.StartsWith("刚刚已经检查过更新", StringComparison.Ordinal))
+            return message.Replace("刚刚已经检查过更新", "An update check just ran", StringComparison.Ordinal)
+                .Replace("，请在", ". Retry in ", StringComparison.Ordinal)
+                .Replace("后重试。", ".", StringComparison.Ordinal);
+        return message switch
+        {
+            "检查 GitHub 上的最新正式版" => "Check GitHub for the latest stable release",
+            "稍后检查更新，此后每 24 小时检查一次。" => "Updates will be checked later and every 24 hours after that.",
+            "已关闭自动更新，可随时手动检查。" => "Automatic updates are off. You can check manually at any time.",
+            "无法保存自动更新设置，请检查目录权限。" => "Could not save automatic update settings. Check folder permissions.",
+            "正在检查 GitHub 正式版…" => "Checking the stable release on GitHub…",
+            "正在校验并准备新版…" => "Verifying and preparing the new version…",
+            "已取消更新或请求超时。" => "Update cancelled or request timed out.",
+            "连接超时，请重试。" => "The connection timed out. Try again.",
+            "无法连接 GitHub，请检查网络后重试。" => "Could not connect to GitHub. Check your network and try again.",
+            "当前目录不可写，请将程序移到有写入权限的目录。" => "This folder is not writable. Move the program to a writable folder.",
+            "更新未完成，请稍后重试。" => "The update did not finish. Try again later.",
+            "无法写入更新，请检查可用空间和目录权限。" => "Could not write the update. Check free space and folder permissions.",
+            "未能切换新版，请检查目录权限和备份文件。" => "Could not switch to the new version. Check folder permissions and the backup file.",
+            _ => L(message)
+        };
     }
 
     private async Task RunUpdateAsync(bool automatic = false, bool install = false)

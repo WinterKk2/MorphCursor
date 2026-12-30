@@ -26,8 +26,8 @@ public partial class SettingsWindow
         {
             var name = SizeChoices[i].Name;
             var stack = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
-            stack.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center });
-            _roleValues[i] = new TextBlock { Style = (Style)FindResource("Small"), Margin = new Thickness(8,0,0,0) };
+            stack.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            _roleValues[i] = new TextBlock { Style = (Style)FindResource("Small"), Margin = new Thickness(6,0,0,0) };
             stack.Children.Add(_roleValues[i]);
             var item = new ListBoxItem { Content = stack, Margin = new Thickness(4,3,4,3), ToolTip = name };
             AutomationProperties.SetName(item, name);
@@ -46,16 +46,21 @@ public partial class SettingsWindow
             var state = SizeChoices[i].State;
             var custom = sizes[state].HasValue;
             if (custom) count++;
-            _roleValues[i].Text = custom || i == 0 ? $"{_settings.SizeFor(state):0.00}×" : "跟随";
+            _roleValues[i].Text = custom || i == 0 ? $"{_settings.SizeFor(state):0.00}×" : L("跟随");
             _roleValues[i].FontWeight = custom ? FontWeights.SemiBold : FontWeights.Normal;
         }
-        ShapeSizeCount.Text = count == 0 ? "文字、链接、窗口缩放等" : $"{count} 项单独设置";
+        ShapeSizeCount.Text = count == 0 ? L("文字、链接、窗口缩放等")
+            : _settings.Language == UiLanguage.English
+                ? count == 1 ? "1 custom size" : $"{count} custom sizes"
+                : $"{count} 项单独设置";
         if (ShapeSizePane.Visibility != Visibility.Visible) return;
-        var (role, label) = SizeChoices[SizeRoles.SelectedIndex];
+        var (role, sourceLabel) = SizeChoices[SizeRoles.SelectedIndex];
+        var label = L(sourceLabel);
         _settingSize = true;
         ShapeSizeSlider.Value = _settings.SizeFor(role);
         _settingSize = false;
-        AutomationProperties.SetName(ShapeSizeSlider, role == CursorState.Unknown ? label : $"{label}大小");
+        AutomationProperties.SetName(ShapeSizeSlider, role == CursorState.Unknown ? label
+            : _settings.Language == UiLanguage.English ? $"{label} size" : $"{label}大小");
         SizeRoleName.Text = label;
         ShapeSizeValue.Text = $"{ShapeSizeSlider.Value:0.00}×";
         ResetAllSizes.IsEnabled = count > 0;
@@ -90,21 +95,27 @@ public partial class SettingsWindow
     private void ShapeSizeSlider_OnValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_isLoading || _settingSize || SizeRoles.SelectedIndex < 0) return;
-        var (state, label) = SizeChoices[SizeRoles.SelectedIndex];
+        var (state, sourceLabel) = SizeChoices[SizeRoles.SelectedIndex];
+        var label = L(sourceLabel);
         var value = Math.Round(e.NewValue, 2);
         if (state == CursorState.Unknown)
         {
             CursorSizeSlider.Value = value;
             return;
         }
-        ApplySizes(_settings.ShapeSizes.Set(state, value), $"{label}已单独设置为 {value:0.00}×");
+        ApplySizes(_settings.ShapeSizes.Set(state, value), _settings.Language == UiLanguage.English
+            ? $"{label} set to {value:0.00}×"
+            : $"{label}已单独设置为 {value:0.00}×");
     }
 
     private void ResetSize_OnClick(object sender, RoutedEventArgs e)
     {
-        var (state, label) = SizeChoices[SizeRoles.SelectedIndex];
-        if (sender == ResetAllSizes) ApplySizes(CursorSizes.Empty, "当前预设的所有形态已跟随默认大小");
-        else ApplySizes(_settings.ShapeSizes.Set(state, null), $"{label}已跟随默认大小");
+        var (state, sourceLabel) = SizeChoices[SizeRoles.SelectedIndex];
+        var label = L(sourceLabel);
+        if (sender == ResetAllSizes) ApplySizes(CursorSizes.Empty, L("当前预设的所有形态已跟随默认大小"));
+        else ApplySizes(_settings.ShapeSizes.Set(state, null), _settings.Language == UiLanguage.English
+            ? $"{label} now follows the default size"
+            : $"{label}已跟随默认大小");
     }
 
     private void ApplySizes(CursorSizes sizes, string message)

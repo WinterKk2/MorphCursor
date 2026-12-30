@@ -279,6 +279,19 @@ internal static class PersistentThemeTests
             // and height (XOR pixels plus AND mask) must agree at system DPI.
             var data = files[i].Bytes.AsSpan();
             var side = Math.Max(size, SystemCursorModeService.CreateSecureThemeKey(settings, dpi).MinimumSide);
+            if (role is "Wait" or "AppStarting")
+            {
+                // The old open ring had a transparent centre. Check the
+                // rendered pixels, not just the .cur directory entry.
+                int cx = (int)Math.Round((role == "Wait" ? 16 : 24) * size / 32d);
+                int cy = (int)Math.Round((role == "Wait" ? 16 : 7) * size / 32d);
+                Check(data[62 + ((side - 1 - cy) * side + cx) * 4 + 3] > 64, $"{role} line through centre");
+                if (role == "Wait")
+                {
+                    int edge = (int)Math.Round(25 * size / 32d);
+                    Check(data[62 + ((side - 1 - cy) * side + edge) * 4 + 3] == 0, "Wait has no ring");
+                }
+            }
             Check(BinaryPrimitives.ReadInt32LittleEndian(data[26..]) == side &&
                 BinaryPrimitives.ReadInt32LittleEndian(data[30..]) == side * 2, $"{role} bitmap size");
             Check(BinaryPrimitives.ReadUInt16LittleEndian(data[10..]) == Math.Round(x * size / 32d) &&

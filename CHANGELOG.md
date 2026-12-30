@@ -1,5 +1,18 @@
 # Changelog
 
+## 7.3.9
+
+[Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.9)
+
+- 新增完整中英文界面一键切换（覆盖设置页、托盘、统计与更新说明），修复窄窗口导航与控件裁切。
+- 键盘动效新增「蓄力」与「连续冒出」（2–24 次/秒）两种按住模式；键帽支持加速蓄力高弹，飞散字符新增随机初速、脱落闪亮碎片、两段式蓄力（速度封顶 4000 DIP/s、存在时间最高 3 秒）与屏幕边缘反弹。
+- 新增「截图与录屏时隐藏指针」开关（默认开启，适配 PixPin 等截图软件）；寻找指针支持放大后保持时长（定时或移动后平滑缩小）与眩晕星星余韵。
+- 改进 Win+Tab 任务视图指针显示、静态主题后台/忙碌短线样式、Magpie Experimental 超分识别及兼容层桌面检测。
+- Added full Simplified Chinese / English UI switching and responsive narrow-window layouts.
+- Added Charge and Auto-repeat (2–24 /s) keyboard hold modes, charged keycap jumps, randomized scattered glyphs with shed sparkling debris, two-stage charging (up to 4000 DIP/s and 3s lifetime), and monitor-edge bouncing.
+- Added toggleable screenshot/capture exclusion (on by default for tools like PixPin), configurable shake-to-find hold duration (timed or until moved with smooth shrink), and dizzy star afterglow.
+- Improved Win+Tab cursor continuity, static theme busy/background start frames, Magpie Experimental detection, and compatibility-layer desktop checks.
+
 ## 7.3.8
 
 [Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.8)

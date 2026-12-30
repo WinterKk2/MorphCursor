@@ -247,10 +247,13 @@ internal static class FinderTests
     {
         foreach(int fps in new[]{30,60,120,144,240})
         {
-            var frames=Sample(new(),t=>Shake(Math.Min(2,t)),fps,1,3);
+            var cfg = new CursorSettings { FinderHoldSeconds = 2 };
+            var frames=Sample(cfg,t=>Shake(Math.Min(2,t)),fps,1,4.5);
             var start=Array.FindIndex(frames,f=>f.EmitStars);
             Require(start>=fps*1.10 && start<fps*1.45,$"star delay {fps} Hz frame {start}");
-            Require(!frames.Skip(2*fps+1).Any(f=>f.EmitStars),"new stars while still");
+            // Dizzy afterglow keeps emitting stars briefly after stopping, then ceases.
+            Require(frames[(int)(2.35*fps)].EmitStars,$"missing dizzy afterglow at {fps} Hz");
+            Require(!frames[(int)(3.15*fps)].EmitStars,$"dizzy afterglow did not end at {fps} Hz");
             Require(!Sample(new(){FinderStars=false},Shake,fps).Any(f=>f.EmitStars),"switch off");
             Require(!Sample(new(),t=>t<.7 ? Shake(t) : Shake(.7)+new Vector2((float)(t-.7)*1500,0),fps)
                 .Any(f=>f.EmitStars),"continued straight movement earned stars");
@@ -280,19 +283,77 @@ internal static class FinderTests
         Require(stars.Visible.Length==0,"stale particles");
     }
 
+    public static void HoldDurationAndUntilMoved()
+    {
+        const int fps = 120;
+        const double dt = 1d / fps;
+        // Timed hold: 2s stays enlarged after stopping, then springs back.
+        var timed = new CursorSettings { FinderZoom = 7, FinderHoldSeconds = 2 };
+        var frames = Sample(timed, t => Shake(Math.Min(1.2, t)), fps, 1, 4.2);
+        Require(frames[(int)(2.8 * fps)].Active && frames[(int)(2.8 * fps)].Scale > 3,
+            "timed hold ended before 2s elapsed");
+        Require(!frames[^1].Active, "timed hold did not settle after duration");
+
+        // Until-moved hold: stays enlarged across long idle + tiny jitter, shrinks after deliberate move.
+        var untilMoved = new CursorSettings { FinderZoom = 7, FinderHoldSeconds = CursorSettings.FinderHoldUntilMoved };
+        var f = new PointerFinder();
+        var stopPos = Shake(1.2);
+        for (int i = 0; i < (int)(1.2 * fps); i++) f.Step(Shake(i * dt), dt, 1, untilMoved);
+        Require(f.Frame.Active && f.Frame.Scale > 3, "need enlarged cursor before hold");
+        for (int i = 0; i < 4 * fps; i++)
+        {
+            var jitter = new Vector2((float)Math.Sin(i * .3) * 3f, 0);
+            f.Step(stopPos + jitter, dt, 1, untilMoved);
+        }
+        Require(f.Frame.Active && f.Frame.Scale > 3, "until-moved should survive idle and minor jitter");
+        // Moving after a long hold must smoothly spring back from the held scale (no instant snap).
+        var heldScale = f.Frame.Scale;
+        var movedPos = stopPos + new Vector2(30, 0);
+        f.Step(movedPos, dt, 1, untilMoved);
+        Require(f.Frame.Active && f.Frame.Scale > heldScale * 0.8,
+            $"until-moved snapped down too abruptly on first move frame: {f.Frame.Scale} vs {heldScale}");
+        for (int i = 0; i < 6; i++) f.Step(movedPos + new Vector2((i + 1) * 4, 0), dt, 1, untilMoved);
+        Require(f.Frame.Active && f.Frame.Scale > 2.0,
+            $"until-moved lost shrink transition during movement: {f.Frame.Scale}");
+        for (int i = 0; i < fps; i++) f.Step(movedPos + new Vector2(24, 0), dt, 1, untilMoved);
+        Require(!f.Frame.Active, "until-moved should shrink after deliberate movement");
+
+        // Click still retracts immediately during until-moved hold.
+        for (int i = 0; i < (int)(1.2 * fps); i++) f.Step(Shake(i * dt), dt, 1, untilMoved);
+        for (int i = 0; i < fps; i++) f.Step(stopPos, dt, 1, untilMoved);
+        Require(f.Frame.Active, "still holding before click");
+        for (int i = 0; i < (int)(.25 * fps); i++) f.Step(stopPos, dt, 1, untilMoved, pressed: i == 0);
+        Require(!f.Frame.Active, "click must still retract during hold");
+    }
+
     public static void Persistence()
     {
         var old=JsonSerializer.Deserialize<CursorSettings>("{}")!;
-        Require(old.FinderZoom==7 && old.FinderStars && old.FinderEnabled && old.FinderElasticity==2,"upgrade defaults");
-        var settings=(old with {FinderZoom=99,FinderElasticity=99,FinderStars=false}).Normalize();
+        Require(old.FinderZoom==7 && old.FinderStars && old.FinderEnabled && old.FinderElasticity==2 &&
+            Math.Abs(old.FinderHoldSeconds - 0.3) < 0.001 && old.ExcludeFromCapture,"upgrade defaults");
+        var settings=(old with {
+            FinderZoom=99, FinderElasticity=99, FinderStars=false,
+            FinderHoldSeconds=CursorSettings.FinderHoldUntilMoved,
+            ExcludeFromCapture=false, Language=UiLanguage.English
+        }).Normalize();
         Require(settings.FinderZoom==7 && settings.FinderElasticity==3 &&
+            settings.FinderHoldSeconds == CursorSettings.FinderHoldUntilMoved &&
+            (settings with { FinderHoldSeconds=99 }).Normalize().FinderHoldSeconds==10 &&
+            (settings with { FinderHoldSeconds=0 }).Normalize().FinderHoldSeconds==0.3 &&
             (settings with { FinderElasticity=-1 }).Normalize().FinderElasticity==1, "range");
         var saved=JsonSerializer.Deserialize<CursorSettings>(JsonSerializer.Serialize(settings))!;
         var profiles=new PresetProfiles(saved);
         foreach(var p in Enum.GetValues<CursorPreset>())
         {
             var restored=profiles.Get(p,saved);
-            Require(restored.FinderZoom==7 && !restored.FinderStars && restored.FinderElasticity==3, "preset lost jelly preference");
+            Require(restored.FinderZoom==7 && !restored.FinderStars && restored.FinderElasticity==3 &&
+                restored.FinderHoldSeconds == CursorSettings.FinderHoldUntilMoved &&
+                !restored.ExcludeFromCapture && restored.Language == UiLanguage.English,
+                "preset lost global finder/capture/language preference");
         }
+        var themeJson = CursorThemeCodec.Serialize(settings);
+        Require(!themeJson.Contains("excludeFromCapture", StringComparison.OrdinalIgnoreCase) &&
+            !themeJson.Contains("\"language\"", StringComparison.OrdinalIgnoreCase),
+            "portable theme should not export local capture or language settings");
     }
 }

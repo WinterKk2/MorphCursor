@@ -39,7 +39,7 @@ public sealed class PointerSample : FrameworkElement
 
         if (_settings?.Preset != settings.Preset || state != _state ||
             _settings.KeyPulseEnabled != settings.KeyPulseEnabled || _settings.ShowKeyLetters != settings.ShowKeyLetters ||
-            _settings.KeyEffect != settings.KeyEffect)
+            _settings.KeyEffect != settings.KeyEffect || _settings.KeyHoldMode != settings.KeyHoldMode)
         {
             _timer.Stop();
             _heldButtons = 0;
@@ -64,6 +64,42 @@ public sealed class PointerSample : FrameworkElement
             _feedback.Tap(key, effect);
         }
         else _feedback.Roll(wheelDelta);
+        EnsureDemoTimer();
+    }
+
+    internal void DemoKeyDown(byte key, int holdId, ushort virtualKey)
+    {
+        var effect = _settings?.EffectiveKeyEffect ?? KeyboardEffect.Keycap;
+        if (_settings?.ShowKeyLetters != true) key = KeycapFrame.Mask;
+        if (holdId != 0 && _feedback.IsHeld(holdId)) return;
+        if (_settings?.KeyHoldMode == KeyboardHoldMode.Repeat && holdId != 0)
+        {
+            _feedback.Tap(key, effect);
+            _feedback.BeginRepeat(holdId, key, virtualKey);
+        }
+        else
+        {
+            _feedback.Tap(key, effect, holdId: holdId);
+        }
+        EnsureDemoTimer();
+    }
+
+    internal void DemoKeyUp(int holdId)
+    {
+        if (holdId == 0 || !_feedback.IsHeld(holdId)) return;
+        _feedback.Release(holdId);
+        EnsureDemoTimer();
+    }
+
+    internal void ReleaseDemoKeys()
+    {
+        if (!_feedback.HasHeld) return;
+        _feedback.ClearKeycap();
+        InvalidateVisual();
+    }
+
+    private void EnsureDemoTimer()
+    {
         if (_timer.IsEnabled) return;
         _releaseAt = 0;
         _previousTime = 0;
@@ -134,6 +170,13 @@ public sealed class PointerSample : FrameworkElement
     {
         // The preview controls use left / middle / right in display order.
         int buttons = IsHolding ? _heldButtons : down ? 1 << button : 0;
+        if (_settings?.KeyHoldMode == KeyboardHoldMode.Repeat)
+        {
+            var effect = _settings.EffectiveKeyEffect;
+            _feedback.StepRepeats(seconds, _settings.KeyRepeatRate,
+                vk => Interop.NativeMethods.GetAsyncKeyState(vk) < 0,
+                code => _feedback.Tap(code, effect));
+        }
         _feedback.Step(seconds);
         _surface.SetFeedback(_feedback.WheelPull, _feedback.Keycap);
         _surface.UpdateCursor(new Point(), _state, (buttons & 1) != 0,

@@ -10,7 +10,7 @@
   &nbsp;·&nbsp; <a href="README.zh-CN.md" lang="zh-CN">简体中文</a>
 </p>
 
-**[v7.3.8](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.8)** groups advanced settings, improves pointer transitions across Windows menus and adds an offline startup check. [Update in place](#update-in-place) from 7.3.1 or later.
+**[v7.3.9](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.9)** adds a full English / Chinese UI switch, charged & bouncing keyboard effects with sparkling debris, screenshot capture exclusion, and shake-to-find hold duration. [Update in place](#update-in-place) from 7.3.1 or later.
 
 ![MorphCursor 7.3.0 compares Chevron, Cut Arrow, Soft Dot and Windows Classic during left, middle and right clicks, text selection, link clicks and resizing](assets/morphcursor-presets.gif)
 
@@ -23,7 +23,7 @@
 **Windows 10 or 11, x64.** The release includes the .NET runtime.
 
 **Upscaling**
-MorphCursor yields to the Windows cursor while a detected Lossless Scaling or Magpie output covers the pointer. If another scaler shows two pointers, enter the player executable (for example `mpv.exe`) in **系统设置 → 应用排除与兼容** to yield whenever that player has focus.
+MorphCursor yields to the Windows cursor while a detected Lossless Scaling or Magpie output covers the pointer. If another scaler shows two pointers, enter the player executable (for example `mpv.exe`) in **System Settings → App exclusions and compatibility** to yield whenever that player has focus.
 
 **Winlator, Wine, VMs and remote desktops (experimental)**
 If animation stops in a fullscreen container or the pointer flickers, try the optional Winlator compatibility mode in System Settings. It uses virtual desktop coordinates and caps desktop and helper rendering at 60 FPS and native fallback at 30 FPS, and suspends ordinary fullscreen pausing. Detected League of Legends matches and application-drawn cursors still take priority. Turning the mode off restores your preferences. Android devices have not been tested. Host-side cursor composition and coordinate mapping can still cause issues. Please include your Winlator and Wine versions, container resolution, scaling and steps in [#6](https://github.com/WinterKk2/MorphCursor/issues/6).
@@ -32,31 +32,31 @@ If animation stops in a fullscreen container or the pointer flickers, try the op
 2. Run `MorphCursor.exe` from the extracted folder to try it. For a Start menu shortcut, run `Install.cmd` instead, then launch MorphCursor from Start.
 3. Pick a preset in Settings and try the controls below the live preview. Drag across the sample text, then hover over the link and move away halfway through the transition.
 
-**Press `Ctrl+Alt+M` to pause animation and keep a static themed pointer.** Press it again to resume. Closing Settings keeps MorphCursor running. Double-click the tray icon to reopen Settings or right-click it and choose **退出** to quit and restore your previous Windows pointers. You can hide the tray icon in Settings and run MorphCursor.exe again to reopen Settings.
+**Press `Ctrl+Alt+M` to pause animation and keep a static themed pointer.** Press it again to resume. Closing Settings keeps MorphCursor running. Double-click the tray icon to reopen Settings or right-click it and choose **Exit** to quit and restore your previous Windows pointers. You can hide the tray icon in Settings and run MorphCursor.exe again to reopen Settings.
 
 ## Input effects and statistics
 
-Set sizes for individual pointer shapes in **指针外观**. Under **键鼠动效**, try wheel stretch, pop-up keycaps or scattered symbols. Keyboard effects are off by default. Once enabled, they show key names by default. Turning **显示真实按键** off gives blank caps or random symbols and persists across restarts. Turn it off before entering sensitive text or sharing your screen. Some password fields cannot be detected.
+Set sizes for individual pointer shapes in **Appearance**. Under **Effects**, try wheel stretch, pop-up keycaps or scattered glyphs. Choose between **Charge** (hold for higher keycap jumps or high-speed bouncing glyphs with sparkling debris) and **Auto-repeat** (2–24 /s). Keyboard effects are off by default. Once enabled, they show key names by default. Turning **Show actual keys** off gives blank caps or random symbols and persists across restarts. Turn it off before entering sensitive text or sharing your screen. Some password fields cannot be detected.
 
-In **使用统计**, keyboard and mouse counters are separately opt-in. See today's totals or lifetime counts, key rankings, five mouse buttons, wheel directions and distance. Screen travel uses sampled pixel positions. Desk travel uses relative motion and the DPI at the time. Moving a wired Logitech G502 HERO triggers periodic DPI checks. For other mice, enter the sensor DPI manually. Intervals without a known DPI only contribute to screen distance.
+In **Statistics**, keyboard and mouse counters are separately opt-in. See today's totals or lifetime counts, key rankings, five mouse buttons, wheel directions and distance. Screen travel uses sampled pixel positions. Desk travel uses relative motion and the DPI at the time. Moving a wired Logitech G502 HERO triggers periodic DPI checks. For other mice, enter the sensor DPI manually. Intervals without a known DPI only contribute to screen distance.
 
 Statistics stay in `%LOCALAPPDATA%\MorphCursor\key-statistics.json` for standard installations. The file stores aggregate counts, travel, date and settings. It contains no input text, key sequence, click locations or movement history. Turning off a counter preserves previous totals. Clear each device on its statistics page.
 
 ## Find the pointer
 
-Shake the mouse quickly from side to side or up and down. Faster movement makes the pointer larger. Keep shaking for about 1.2 seconds to see stars. Stop to let the pointer spring back, or click or press a key for a quick, smooth return. Clicks still land immediately.
+Shake the mouse quickly from side to side or up and down. Faster movement makes the pointer larger. Keep shaking for about 1.2 seconds to see dizzy stars that linger briefly after you stop. Configure how long the enlarged size stays (0.3–5 s or until you move the mouse again) with a smooth spring return, or click or press a key to return immediately. Clicks still land immediately.
 
-Under **寻找指针**, compare the gentle and fast previews. Choose a maximum size from 2× to 7× (default 7×) and one of three elasticity levels. You can turn off the stars separately or disable the entire feature. All four presets share these settings.
+Under **Find the pointer**, compare the gentle and fast previews. Choose a maximum size from 2× to 7× (default 7×) and one of three elasticity levels. You can turn off the stars separately or disable the entire feature. All four presets share these settings.
 
 A straight sweep, a single circle, dragging and fullscreen use do not trigger the effect.
 
 ## Pointer colors
 
-Set the fill under **指针外观** and expand **配色与描边** for outline and click colors. Invert the RGB channels while keeping alpha, swap the fill and outline, or select black with a white outline or the reverse. Switch to **原色** to restore the custom palette for that preset.
+Set the fill under **Appearance** and expand **Colors and outline** for outline and click colors. Invert the RGB channels while keeping alpha, swap the fill and outline, or select black with a white outline or the reverse. Switch to **Original** to restore the custom palette for that preset.
 
 ## Update in place
 
-After a successful automatic or manual in-app update, a non-blocking window shows the release highlights. Fullscreen use delays the popup. Open **系统设置 → 本版更新** to read them again offline.
+After a successful automatic or manual in-app update, a non-blocking window shows the release highlights. Fullscreen use delays the popup. Open **System → What's new** to read them again offline.
 
 Select **检查更新** in System Settings or under **更多选项** in the tray menu and choose **立即更新** when a new stable version is available. Automatic installation is opt-in. When enabled, checks run about 15 seconds after launch and every 24 hours while running.
 
@@ -74,7 +74,7 @@ Hold a button over the preview and release it to see the rebound. When two butto
 
 ## Tune the pointer
 
-The settings window and tray menu are in Simplified Chinese. Changes take effect immediately and save automatically.
+The settings window, tray menu, statistics, and release notes support both Simplified Chinese and English via the header language switcher. Changes take effect immediately and save automatically.
 
 | Setting | What to try |
 | --- | --- |

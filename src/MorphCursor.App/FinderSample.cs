@@ -78,15 +78,21 @@ public sealed class FinderSample : FrameworkElement
     internal void AdvanceTo(double seconds)
     {
         const double dt = 1d / 120;
-        var target = (int)(Math.Min(3, seconds) / dt);
+        var untilMoved = _settings.FinderHoldSeconds < 0;
+        var duration = untilMoved
+            ? 4.4
+            : Math.Min(8.5, 2.0 + Math.Clamp(_settings.FinderHoldSeconds, 0.3, 10) + 0.8);
+        var target = (int)(Math.Min(duration, seconds) / dt);
         while (_sample < target)
         {
             if (_sample == 0) _finder.Step(Vector2.Zero, dt, 1, _settings);
             var t = ++_sample * dt;
-            // Finish with a decisive brake, leaving room to see the overshoot.
+            // Finish with a decisive brake, leaving room to see the hold and overshoot.
             var amplitude = Fast ? 75 + 102 * Math.Clamp((t - .52) / .81, 0, 1) : 72;
             var phase = t * (Fast ? 10 : 9) * Math.PI;
-            var x = t < 2 ? Math.Sin(phase) * amplitude : 0;
+            double x = 0;
+            if (t < 2) x = Math.Sin(phase) * amplitude;
+            else if (untilMoved && t >= 3.4) x = Math.Min(1, (t - 3.4) / 0.25) * 32;
             var point = _pressed ? _previous : new Vector2((float)x, (float)(x * .15));
             var frame = _finder.Step(point, dt, 1, _settings, pressed: _pressed);
             var origin = new Point(point.X * .23 - 26, point.Y * .36 - 22);
@@ -97,7 +103,7 @@ public sealed class FinderSample : FrameworkElement
         }
         ShowZoom(_finder.Frame.Scale);
         InvalidateVisual();
-        if (seconds >= 3 || (_pressed && !_finder.Frame.Active))
+        if (seconds >= duration || (_pressed && !_finder.Frame.Active))
         {
             _clock.Stop();
             _timer.Stop();

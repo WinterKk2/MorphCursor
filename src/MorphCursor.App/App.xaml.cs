@@ -116,7 +116,7 @@ public partial class App : System.Windows.Application
             var trials = Path.Combine(Path.GetDirectoryName(source.UserSettingsPath)!, "Preview");
             var bundled = Path.Combine(AppContext.BaseDirectory, "settings.json");
 #if MORPHCURSOR_PREVIEW
-            var folder = "ShellFeedback";
+            var folder = "KeyHold";
 #else
             var marker = Path.Combine(AppContext.BaseDirectory, "MorphCursor.preview");
             var folder = (File.Exists(marker) ? File.ReadAllText(marker).Trim() : "") switch
@@ -178,10 +178,11 @@ public partial class App : System.Windows.Application
                     break;
                 }
             }
-            else if (folder is not ("ShellMotion" or "ShellAccess" or "LocalAccess" or "ShellFeedback") && File.Exists(formerTrial) && File.GetLastWriteTimeUtc(formerTrial) >= File.GetLastWriteTimeUtc(source.UserSettingsPath))
+            else if (folder is not ("ShellMotion" or "ShellAccess" or "LocalAccess" or "ShellFeedback" or "KeyHold") && File.Exists(formerTrial) && File.GetLastWriteTimeUtc(formerTrial) >= File.GetLastWriteTimeUtc(source.UserSettingsPath))
                 source = new SettingsStore(formerTrial, bundled);
         }
         _settings = ApplyCommandLineOverrides(source.Load(), e.Args);
+        Localization.Current = _settings.Language;
         _presetProfiles = new PresetProfiles(_settings, source.LoadProfiles());
         _startupStage = "检查开机启动";
         _startupRegistration = new StartupRegistrationService();
@@ -212,7 +213,7 @@ public partial class App : System.Windows.Application
             if (_interactiveStartup)
                 _startupFailure = StartupDiagnostics.Describe(_startupStage, ex);
             else if (!_receivingUpdate)
-                System.Windows.MessageBox.Show("无法启动指针恢复保护。请检查权限或重启 MorphCursor。", "MorphCursor");
+                System.Windows.MessageBox.Show(L("无法启动指针恢复保护。请检查权限或重启 MorphCursor。"), "MorphCursor");
             Shutdown(1);
             return;
         }
@@ -392,6 +393,10 @@ public partial class App : System.Windows.Application
         BindUpdateControls(_settingsWindow);
         BindUiAccess(_settingsWindow);
         BindSystemCursorThemeControls(_settingsWindow);
+        // The service bindings populate a few dynamic labels after the WPF
+        // window has applied its initial language. Reapply once so English
+        // users see those labels translated on the first open as well.
+        _settingsWindow.UpdateSettings(_settings);
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.Show();
         _settingsWindow.Activate();
@@ -498,8 +503,10 @@ public partial class App : System.Windows.Application
 
         System.Windows.MessageBox.Show(
             _settingsWindow,
-            $"无法修改开机启动设置。\n\n{error}",
-            "开机启动设置失败",
+            Localization.Current == UiLanguage.English
+                ? $"Could not update the startup setting.\n\n{error}"
+                : $"无法修改开机启动设置。\n\n{error}",
+            L("开机启动设置失败"),
             MessageBoxButton.OK,
             MessageBoxImage.Warning);
         return false;
@@ -510,9 +517,17 @@ public partial class App : System.Windows.Application
         if (_switchingUpdate) return;
         var refreshAccess = _settings?.HideNativeCursor != settings.HideNativeCursor ||
             _settings?.ShellCursorFallback != settings.ShellCursorFallback;
+        var languageChanged = _settings?.Language != settings.Language;
         _settings = settings.Normalize();
-        if (refreshAccess) RefreshAccessControls();
+        Localization.Current = _settings.Language;
+        if (refreshAccess || languageChanged) RefreshAccessControls();
+        if (languageChanged)
+        {
+            RefreshSystemCursorThemeControls();
+            RefreshUpdateControls();
+        }
         _presetProfiles?.Remember(_settings);
+        _channel?.SetExcludeFromCapture(_settings.ExcludeFromCapture);
         _overlayWindow?.ApplySettings(_settings);
         UpdateNativeCursorMode(deferSecureSchemeSync: true);
         ScheduleSecureSchemeSync();
@@ -673,9 +688,8 @@ public partial class App : System.Windows.Application
             _cursorModeErrorShown = true;
             if (_receivingUpdate) return;
             System.Windows.MessageBox.Show(
-                "MorphCursor 无法安全切换指针，已停止动画并尝试恢复 Windows 指针。"
-                + "\n\n你仍可以从托盘打开设置或退出程序。",
-                "MorphCursor 安全恢复",
+                L("MorphCursor 无法安全切换指针，已停止动画并尝试恢复 Windows 指针。\n\n你仍可以从托盘打开设置或退出程序。"),
+                L("MorphCursor 安全恢复"),
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
         }

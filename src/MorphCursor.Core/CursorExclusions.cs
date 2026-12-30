@@ -22,7 +22,7 @@ public sealed class CursorExclusions
     public static bool IsScalingSurface(string processName, string windowClass) => windowClass switch
     {
         LosslessOutput => StripExtension(processName).Equals("LosslessScaling", StringComparison.OrdinalIgnoreCase),
-        MagpieOutput => StripExtension(processName).Equals("Magpie", StringComparison.OrdinalIgnoreCase),
+        MagpieOutput => StripExtension(processName).StartsWith("Magpie", StringComparison.OrdinalIgnoreCase),
         _ => false
     };
 

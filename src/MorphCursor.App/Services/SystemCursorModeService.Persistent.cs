@@ -205,7 +205,7 @@ internal sealed partial class SystemCursorModeService
 
         Save("Arrow", CursorState.Arrow, arrowTip, arrowTip, Base);
         Save("IBeam", CursorState.Text, 16, 16, (g, c) => DrawIBeam(g, c, settings.StrokeWidth));
-        Save("Wait", CursorState.Wait, 16, 16, (g, c) => DrawBusyRing(g, c, settings.StrokeWidth, 16, 16, 9));
+        Save("Wait", CursorState.Wait, 16, 16, (g, c) => DrawBusyLine(g, c, settings.StrokeWidth, 16, 16, 4.5f, 0));
         Save("Crosshair", CursorState.Crosshair, 16, 16, (g, c) => DrawCrosshair(g, c, settings.StrokeWidth));
         Save("UpArrow", CursorState.UpArrow, 16, 3, (g, c) =>
         {
@@ -232,7 +232,7 @@ internal sealed partial class SystemCursorModeService
         Save("AppStarting", CursorState.AppStarting, arrowTip, arrowTip, (g, c) =>
         {
             Base(g, c);
-            DrawBusyRing(g, c, settings.StrokeWidth, 24, 7, 4);
+            DrawBusyLine(g, c, settings.StrokeWidth, 24, 7, 2.75f, 35);
         });
         Save("Help", CursorState.Help, arrowTip, arrowTip,
             (g, c) => DrawHelp(g, c, settings.BaseStyle, settings.StrokeWidth));

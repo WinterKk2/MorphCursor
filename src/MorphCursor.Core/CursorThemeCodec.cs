@@ -20,9 +20,13 @@ public static class CursorThemeCodec
         resolver.Modifiers.Add(info =>
         {
             if (info.Type != typeof(CursorSettings)) return;
-            var field = info.Properties.FirstOrDefault(p =>
-                p.Name.Equals(nameof(CursorSettings.ShowKeyLetters), StringComparison.OrdinalIgnoreCase));
-            if (field != null) info.Properties.Remove(field);
+            for (int i = info.Properties.Count - 1; i >= 0; i--)
+            {
+                if (info.Properties[i].Name.Equals(nameof(CursorSettings.ShowKeyLetters), StringComparison.OrdinalIgnoreCase) ||
+                    info.Properties[i].Name.Equals(nameof(CursorSettings.ExcludeFromCapture), StringComparison.OrdinalIgnoreCase) ||
+                    info.Properties[i].Name.Equals(nameof(CursorSettings.Language), StringComparison.OrdinalIgnoreCase))
+                    info.Properties.RemoveAt(i);
+            }
         });
         return resolver;
     }

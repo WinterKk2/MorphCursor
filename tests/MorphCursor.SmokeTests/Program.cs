@@ -36,6 +36,7 @@ var tests = new (string Name, Action Run)[]
     ("Finder retracts smoothly on taps and held buttons", FinderTests.ClickEase),
     ("Finder emits stars only for sustained shakes", FinderTests.StarTiming),
     ("Finder stars stay bounded and expire", FinderTests.StarLifetime),
+    ("Finder timed hold and hold-until-moved shrink as configured", FinderTests.HoldDurationAndUntilMoved),
     ("Finder settings survive serialization and preset changes", FinderTests.Persistence),
     ("Stable versions upgrade matching previews but never downgrade", UpdateTests.CompareVersions),
     ("Untrusted or incomplete GitHub releases are rejected", UpdateTests.RejectBadReleases),
@@ -357,6 +358,14 @@ static void GameBarRouting()
 static void SwitcherRouting()
 {
     const string island = "XamlExplorerHostIslandWindow";
+    foreach (var hostClass in new[] { island, "Windows.UI.Composition.DesktopWindowContentBridge", "Windows.UI.Core.CoreWindow" })
+    {
+        Assert(ProtectedShellClassifier.IsTaskView("explorer", hostClass, true) &&
+            !ProtectedShellClassifier.IsTaskView("explorer", hostClass, false) &&
+            !ProtectedShellClassifier.IsTaskView("browser", hostClass, true), "fullscreen Shell task view hosts");
+    }
+    Assert(ProtectedShellClassifier.IsTaskView("explorer", "MultitaskingViewFrame", false) &&
+        !ProtectedShellClassifier.IsTaskView("explorer", "TaskSwitcherWnd", true), "separate task view and Alt+Tab");
     Assert(ProtectedShellClassifier.IsSystemOverlay("explorer", island, true), "Windows 11 Alt+Tab island");
     Assert(!ProtectedShellClassifier.IsSystemOverlay("explorer", island, false), "small flyout stays local");
     Assert(!ProtectedShellClassifier.IsSystemOverlay("Game", island, true), "unrelated fullscreen application");

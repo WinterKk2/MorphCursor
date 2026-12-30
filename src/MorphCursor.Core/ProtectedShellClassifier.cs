@@ -42,9 +42,18 @@ public static class ProtectedShellClassifier
     // island should protect the whole desktop during task switching.
     public const string ExplorerIsland = "XamlExplorerHostIslandWindow";
 
+    public static bool IsTaskViewHost(string windowClass) =>
+        windowClass is ExplorerIsland or "Windows.UI.Composition.DesktopWindowContentBridge" or
+            "Windows.UI.Core.CoreWindow";
+
+    public static bool IsTaskView(string? processName, string windowClass, bool coversMonitor) =>
+        windowClass == "MultitaskingViewFrame" ||
+        (coversMonitor && IsTaskViewHost(windowClass) && processName != null &&
+            ShellProcessNames.Contains(processName));
+
     public static bool IsSystemOverlay(string? processName, string windowClass, bool coversMonitor = false) =>
-        IsGameBar(processName) || windowClass is "MultitaskingViewFrame" or "TaskSwitcherWnd" ||
-        (windowClass == ExplorerIsland && coversMonitor && processName != null && ShellProcessNames.Contains(processName));
+        IsGameBar(processName) || windowClass == "TaskSwitcherWnd" ||
+        IsTaskView(processName, windowClass, coversMonitor);
 
     private static bool IsSearchHost(string? processName) =>
         processName is not null && SearchHosts.Contains(processName);

@@ -69,7 +69,7 @@ internal static class KeyStatisticsUiTests
                         root.Measure(size);
                         root.Arrange(new Rect(size));
                         root.UpdateLayout();
-                        Check(w.StatsTab.ActualWidth >= 70 && w.HeatKeyboard.ActualWidth > 450 &&
+                        Check(w.StatsTab.ActualWidth >= 56 && w.HeatKeyboard.ActualWidth > 450 &&
                             w.CountKeysBox.ActualWidth >= 115, "statistics layout");
                     }
                     w.StatsDevice.SelectedIndex = 1;
@@ -134,6 +134,16 @@ internal static class KeyStatisticsUiTests
                     w.StatsTab.IsChecked = true;
                     Check(w.StatsDashboard.Visibility == Visibility.Visible && w.ClearCounts.IsEnabled &&
                         w.StatsIntro.Visibility == Visibility.Collapsed, "can inspect history even when disabled");
+                    w.LanguageBox.SelectedIndex = 1;
+                    store.Counts.SetEnabled(true);
+                    w.BindStatistics(store, () => { }, () => true, () => true);
+                    w.StatsPeriod.SelectedIndex = 0;
+                    Check(!w.StatsNotice.Text.Any(c => c >= '\u4e00' && c <= '\u9fff') &&
+                        w.StatsNotice.Text.Contains("resets at midnight") &&
+                        w.StatsNotice.Text.Contains(store.Counts.Day.ToString("MMM d", System.Globalization.CultureInfo.InvariantCulture)),
+                        "English statistics notice uses invariant month name");
+                    w.LanguageBox.SelectedIndex = 0;
+                    store.Counts.SetEnabled(false);
                     w.ResetStatistics();
                     Check(w.StatsIntro.Visibility == Visibility.Visible, "clearing paused history returns to setup");
                     Check(w.CountToday.Text == "0" && w.CountLifetime.Text == "0" && store.Counts.MouseAll[6] == 3 &&

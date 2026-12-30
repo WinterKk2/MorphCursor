@@ -53,21 +53,21 @@ public partial class App
         bool local = LocalPointerSetup.HasReceipt;
         bool enabled = File.Exists(UiAccessPreference);
         bool offerInstall = !installed && !local && PointerSigning.Available;
-        window.ShellDetails.Tag = enabled ? "已选择 UIAccess · 查看状态" : "备用指针、UIAccess 辅助显示";
+        window.ShellDetails.Tag = enabled ? L("已选择 UIAccess · 查看状态") : L("备用指针、UIAccess 辅助显示");
         window.UiAccessBox.IsChecked = enabled;
         window.UiAccessBox.IsEnabled = !_setupBusy;
-        window.UiAccessBox.Content = offerInstall ? "安装并启用 UIAccess" : "优先使用 UIAccess 辅助显示";
+        window.UiAccessBox.Content = offerInstall ? L("安装并启用 UIAccess") : L("优先使用 UIAccess 辅助显示");
         window.UiAccessHint.Text = offerInstall
-            ? "首次需管理员确认。将安装指针组件，并在本机受信任的根证书库添加自签名代码签名证书，影响所有用户。"
-            : local ? "关闭开关仅停用辅助显示。卸载会同时移除本机签名证书。"
-                    : "需隐藏原生指针并启用备用指针。仅显示指针，不接管输入。";
+            ? L("首次需管理员确认。将安装指针组件，并在本机受信任的根证书库添加自签名代码签名证书，影响所有用户。")
+            : local ? L("关闭开关仅停用辅助显示。卸载会同时移除本机签名证书。")
+                    : L("需隐藏原生指针并启用备用指针。仅显示指针，不接管输入。");
         window.UiAccessStatus.Text = enabled && !_setupBusy &&
             _settings is not { HideNativeCursor: true, ShellCursorFallback: true }
-            ? "辅助显示尚未生效。请开启「隐藏 Windows 原生指针」和「系统界面使用备用指针」。"
-            : _accessStatus;
+            ? L("辅助显示尚未生效。请开启「隐藏 Windows 原生指针」和「系统界面使用备用指针」。")
+            : L(_accessStatus);
         window.RetryUiAccess.Visibility = enabled && !_setupBusy
             ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
-        window.RetryUiAccess.Content = offerInstall ? "开始安装" : "重新检测";
+        window.RetryUiAccess.Content = offerInstall ? L("开始安装") : L("重新检测");
         window.RemoveUiAccess.Visibility = local
             ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
         window.RemoveUiAccess.IsEnabled = !_setupBusy;
@@ -170,6 +170,7 @@ public partial class App
         try
         {
             _channel = new PointerChannel();
+            _channel.SetExcludeFromCapture(_settings?.ExcludeFromCapture ?? true);
             _launchTime = PointerChannel.Now;
             _pointerHost = PointerHost.Start(_channel);
             _accessTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
@@ -289,11 +290,11 @@ public partial class App
 
     private bool AccessEligible => _hostReady && !_pointerYielded &&
         AllowsUiAccess(_settings, _cursorModeEnabled, _secureDesktopActive,
-            _hit.IsProtected, _hit.IsElevated, _fullscreenYieldActive, _hit.StaticOnly);
+            _hit.IsProtected, _hit.IsElevated, _fullscreenYieldActive, _hit.StaticOnly, _hit.TaskView);
 
     internal static bool AllowsUiAccess(CursorSettings? settings, bool running, bool secure,
-        bool shell, bool elevated, bool fullscreen, bool staticOnly = false) =>
-        running && !secure && !staticOnly && shell && !elevated &&
+        bool shell, bool elevated, bool fullscreen, bool staticOnly = false, bool taskView = false) =>
+        running && !secure && !staticOnly && !taskView && shell && !elevated &&
         settings is { HideNativeCursor: true, ShellCursorFallback: true } &&
         !(settings.PauseInFullscreen && fullscreen);
 

@@ -30,6 +30,21 @@ internal static class UiAccessTransitionTests
             !CursorApp.ShouldHoldNativeShell(settings, lobby, false, true, false), "native hold tracks actual display route");
         Check(lobby.CanSendFrames && !(lobby with { StaticOnly = true }).CanSendFrames &&
             !(lobby with { IsElevated = false }).CanSendFrames, "native frame routing");
+        var work = new NativeMethods.Rect { Left = -1920, Top = 0, Right = 0, Bottom = 1040 };
+        Check(NativeMethods.CoversWorkArea(work, work) &&
+            NativeMethods.CoversWorkArea(work with { Right = 1920, Bottom = 1080 }, work) &&
+            !NativeMethods.CoversWorkArea(work with { Bottom = 560 }, work) &&
+            !NativeMethods.CoversWorkArea(work, default), "taskbar inset, spanning view and small flyout");
+        var taskView = desktop.ForDisplay(ProtectedShellDetector.ForegroundKind.TaskView, false, true);
+        Check(taskView.TaskView && taskView.IsProtected && taskView.CanSendFrames &&
+            !CursorApp.AllowsUiAccess(settings, true, false, taskView.IsProtected, false, false, taskView.StaticOnly, taskView.TaskView)
+            && CursorVisibilityPolicy.ShouldUseStaticTheme(settings, true, false, taskView.IsProtected, false, false),
+            "task view uses OS cursor even across empty and transparent regions");
+        var plain = (desktop with { TaskView = true }).ForDisplay(ProtectedShellDetector.ForegroundKind.Normal, false, false);
+        Check(plain.UseOriginalCursor && plain.StaticOnly && !plain.CanSendFrames, "Win+Tab without fallback");
+        Check(!desktop.ForDisplay(ProtectedShellDetector.ForegroundKind.TaskView, true, true).TaskView &&
+            !desktop.ForDisplay(ProtectedShellDetector.ForegroundKind.Normal, false, true).IsProtected,
+            "Alt+Tab and returning to the desktop are unaffected");
         var start = desktop.ForDisplay(ProtectedShellDetector.ForegroundKind.StartOrSearch,
             false, true, insideForeground: true);
         Check(start.MenuSurface && start.CanSendFrames && !start.StaticOnly &&

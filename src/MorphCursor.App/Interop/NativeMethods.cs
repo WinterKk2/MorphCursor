@@ -48,7 +48,7 @@ internal static class NativeMethods
     internal const uint GwHwndPrev = 3;
     internal const uint GwOwner = 4;
     internal const uint DwmwaCloaked = 14;
-    internal static bool CoversMonitor(nint foreground)
+    internal static bool CoversMonitor(nint foreground, bool taskView = false)
     {
         if (!GetWindowRect(foreground, out var windowRect))
         {
@@ -72,12 +72,20 @@ internal static class NativeMethods
             return false;
         }
 
+        // Task View can leave the taskbar uncovered or span multiple
+        // monitors. Keep the exact test for games and scaling windows.
+        if (taskView && CoversWorkArea(windowRect, monitorInfo.WorkBounds)) return true;
         var bounds = monitorInfo.MonitorBounds;
         return Math.Abs(windowRect.Left - bounds.Left) <= 1 &&
                Math.Abs(windowRect.Top - bounds.Top) <= 1 &&
                Math.Abs(windowRect.Right - bounds.Right) <= 1 &&
                Math.Abs(windowRect.Bottom - bounds.Bottom) <= 1;
     }
+
+    internal static bool CoversWorkArea(Rect window, Rect area) =>
+        area.Right > area.Left && area.Bottom > area.Top &&
+        window.Left <= area.Left + 1 && window.Top <= area.Top + 1 &&
+        window.Right >= area.Right - 1 && window.Bottom >= area.Bottom - 1;
 
     internal const uint MonitorDefaultToNearest = 0x00000002;
     internal const int MdtEffectiveDpi = 0;
@@ -490,4 +498,24 @@ internal static class NativeMethods
 
     [DllImport("shell32.dll")]
     internal static extern int SHQueryUserNotificationState(out int state);
+
+    internal const uint WdaNone = 0x00000000;
+    internal const uint WdaExcludeFromCapture = 0x00000011;
+    // WDA_EXCLUDEFROMCAPTURE was added in Windows 10 2004 (Build 19041).
+    // Never fall back to WDA_MONITOR (0x1), which turns the overlay into a black box in captures.
+    private static readonly bool SupportsExcludeFromCapture = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool SetWindowDisplayAffinity(nint window, uint affinity);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetWindowDisplayAffinity(nint window, out uint affinity);
+
+    internal static bool TrySetExcludeFromCapture(nint window, bool exclude)
+    {
+        if (window == nint.Zero || !SupportsExcludeFromCapture) return false;
+        return SetWindowDisplayAffinity(window, exclude ? WdaExcludeFromCapture : WdaNone);
+    }
 }

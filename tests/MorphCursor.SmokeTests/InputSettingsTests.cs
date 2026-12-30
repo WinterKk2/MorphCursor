@@ -98,8 +98,161 @@ internal static class InputSettingsTests
             SystemCursorScale.MinimumNativeSide(256, 480) == 256, "native side bounds");
     }
 
+    private static void HoldAndRelease()
+    {
+        var f = new InputFeedback();
+        var source = new KeyOrigin(new(300, 150), 1.25f);
+        f.Tap(source: source, holdId: 1);
+        var caps = f.Keycap.Caps!;
+        var target = f.Keycap.Target;
+        for (int i = 0; i < 180; ++i)
+        {
+            f.Step(1d / 60);
+            f.Tap(source: new(new(-500, -40), 1), holdId: 1);
+        }
+        Check(caps.Items.Length == 1 && caps.Items[0].Source == source && caps.Items[0].Target == target &&
+            caps.Items[0].Depression == 1 && f.Animating && f.HasHeld && caps.Items[0].Charge > 2.5f,
+            "repeat stays pressed at the same position while charge keeps growing");
+        f.Tap(holdId: 2);
+        f.Step(.23);
+        f.Release(1);
+        f.Step(.04);
+        Check(caps.Items.Length == 2 && caps.Items[0].Depression is > 0 and < 1 &&
+            !caps.Items[0].Held && caps.Items[1].Held, "release one masked key without losing another");
+        f.Step(.29);
+        Check(caps.Items[0].Lift > 140 && caps.Items[1].Lift == 0, "unbounded charged key rises higher independently");
+        f.Step(.45);
+        Check(caps.Items.Length == 1 && f.IsHeld(2), "held key survives other exits");
+        f.Release(2);
+        f.Tap(holdId: 2);
+        f.Release(2);
+        Check(caps.Items.Length == 2 && !f.HasHeld, "real re-tap between frames creates a new keycap");
+        f.Step(.6);
+        Check(!f.Active, "released caps finish");
+        float Height(double duration, float top)
+        {
+            f.Tap(source: source, bounds: new(0, top, 1000, 700), holdId: 3);
+            for (int i = 0; i < 20; i++) f.Step(duration / 20);
+            var held = f.Keycap;
+            Check(held.Lift == 0, "no lift until release");
+            f.Release(3);
+            f.Step(.13 * (1 + .92 * Math.Sqrt(held.Charge)));
+            float lift = f.Keycap.Lift;
+            Check(source.Center.Y + (held.Target.Y - lift - 26) * source.Scale >= top - .01,
+                "cap stays within top edge");
+            f.ClearKeycap();
+            return lift;
+        }
+        var low = Height(.45, -2500);
+        var mid = Height(1.4, -2500);
+        var high = Height(2.2, -2500);
+        Check(Height(.08, -2500) == 0 && low > 0 && low < mid && mid < high && high > 1000 &&
+            Height(1.4, 149) < 78, "unbounded keycap charge and monitor headroom");
+
+        float Fire(int frames, int rate)
+        {
+            f.Tap(65, KeyboardEffect.KeyGlyph, source, holdId: 1);
+            var sparks = f.Keycap.Burst!;
+            for (int i = 0; i < frames; ++i)
+            {
+                f.Step(1d / rate);
+                f.Tap(65, KeyboardEffect.KeyGlyph, source, holdId: 1);
+            }
+            Check(sparks.Items.Length == 1 && sparks.Items[0].Held, "no repeated explosions");
+            if (frames >= 2 * rate) Check(f.Animating, "unbounded charge stays active while held");
+            f.Release(1);
+            var seed = sparks.Items[^1];
+            Check(sparks.Items.Length == 1 && seed.Code == 65 && !seed.Held &&
+                sparks.Items.ToArray().All(s => s.Source == source), "one launch from the saved origin");
+            var early = (seed with { Age = .1f }).Offset;
+            var late = (seed with { Age = .2f }).Offset;
+            Check((early - seed.Offset).Length() > (late - early).Length(), "decelerating flight");
+            for (int i = 0; i < 14; i++) f.Step(.25);
+            Check(!f.Active, "no residual burst");
+            return (late - seed.Offset).Length();
+        }
+        var tap = Fire(0, 60);
+        var middle = Fire(30, 60);
+        var strong = Fire(90, 60);
+        var speedCapped = Fire(130, 60);
+        Check(tap < middle && middle < strong && strong < speedCapped &&
+            Math.Abs(middle - Fire(72, 144)) < .001,
+            "charged burst ramps up smoothly and is frame-rate independent");
+        // Verify speed caps at 4000 DIP/s around ~2s hold, while holding longer only extends
+        // flight lifetime up to 3s without raising launch speed further.
+        KeyBurst.Sprite LaunchAfter(double seconds, KeycapBounds b = default)
+        {
+            var origin = b.Right > b.Left ? new KeyOrigin(new(500, 400), 1f) : source;
+            f.Tap(65, KeyboardEffect.KeyGlyph, origin, b, 1, holdId: 19);
+            int steps = Math.Max(1, (int)Math.Round(seconds * 60));
+            for (int i = 0; i < steps; ++i) f.Step(seconds / steps);
+            f.Release(19);
+            var launched = f.Keycap.Burst!.Items[0];
+            f.ClearKeycap();
+            return launched;
+        }
+        var at2s = LaunchAfter(2.1);
+        var at3_5s = LaunchAfter(3.5);
+        var at6s = LaunchAfter(6.0);
+        Check(Math.Abs(at2s.Velocity.Length() - KeyBurst.MaxLaunchSpeed) < 1f &&
+            Math.Abs(at3_5s.Velocity.Length() - KeyBurst.MaxLaunchSpeed) < 1f &&
+            Math.Abs(at6s.Velocity.Length() - KeyBurst.MaxLaunchSpeed) < 1f &&
+            at2s.FlightLifetime < at3_5s.FlightLifetime &&
+            at3_5s.FlightLifetime < at6s.FlightLifetime &&
+            Math.Abs(at6s.FlightLifetime - KeyBurst.MaxFlightLifetime) < .001f,
+            "speed caps at 4000 DIP/s and further holding only extends lifetime up to 3s");
+        // Verify full-charge glyph reflects cleanly inside monitor bounds when hitting screen edges.
+        var monitor = new KeycapBounds(0, 0, 1000, 800);
+        var centerOrigin = new KeyOrigin(new(500, 400), 1f);
+        var bounced = LaunchAfter(5.0, monitor);
+        Check(bounced.HasBounds && bounced.RawOffsetAt(bounced.FlightLifetime).Length() > 3000 &&
+            Math.Abs(bounced.Velocity.Length() - KeyBurst.MaxLaunchSpeed) < 1f &&
+            Math.Abs(bounced.FlightLifetime - KeyBurst.MaxFlightLifetime) < .001f,
+            "max-duration bounced sprite travels multiple screen widths at capped 4000 DIP/s");
+        var initialDir = System.Numerics.Vector2.Normalize(bounced.Velocity);
+        bool sawReflection = false;
+        for (int i = 1; i <= 60; i++)
+        {
+            var t = bounced.FlightLifetime * i / 60f;
+            var pos = centerOrigin.Center + bounced.OffsetAt(t);
+            Check(pos.X >= monitor.Left + 13.5f && pos.X <= monitor.Right - 13.5f &&
+                pos.Y >= monitor.Top + 13.5f && pos.Y <= monitor.Bottom - 13.5f,
+                $"bounced sprite escaped monitor bounds at {pos}");
+            var curDir = System.Numerics.Vector2.Normalize(bounced.VelocityAt(t));
+            if (System.Numerics.Vector2.Dot(curDir, initialDir) < 0.99f) sawReflection = true;
+        }
+        Check(sawReflection, "high-speed burst sprite reflects off monitor edge");
+        bounced.GetFlightBounds(out var bMin, out var bMax);
+        Check(bMin.X <= bounced.FlightEndOffset.X + .01f && bMax.X >= bounced.FlightEndOffset.X - .01f &&
+            bMin.Y <= bounced.FlightEndOffset.Y + .01f && bMax.Y >= bounced.FlightEndOffset.Y - .01f,
+            "flight bounds enclose bounced trajectory");
+        foreach (var effect in new[] { KeyboardEffect.Symbols, KeyboardEffect.KeyGlyph })
+        {
+            foreach (var duration in new[] { 0, .08, .5, 1.6 })
+            {
+                f.Tap(65, effect, source, holdId: 31);
+                for (int i = 0; i < 4; i++) f.Step(duration / 4);
+                var b = f.Keycap.Burst!;
+                var before = b.Items[0];
+                f.Release(31);
+                f.Release(31);
+                Check(b.Items.Length == 1 && !b.Items[0].Held && b.Items[0].Code == before.Code &&
+                    b.Items[0].ScreenPosition == before.ScreenPosition && b.Items[0].Tint == before.Tint,
+                    "press and release keep exactly one glyph without recoloring or teleporting");
+                f.ClearKeycap();
+            }
+        }
+        f.Tap(KeycapFrame.Mask, KeyboardEffect.Symbols, source, holdId: 31);
+        for (int i = 0; i < 40; ++i) f.Tap(KeycapFrame.Mask, KeyboardEffect.Symbols, source);
+        Check(f.IsHeld(31) && !f.Keycap.HasPrintable, "overload never evicts the held anonymous seed");
+        f.Reset();
+        f.Release(31);
+        Check(!f.Active && !f.HasHeld, "late release after reset cannot re-emit a key");
+    }
+
     internal static void BurstOrigins()
     {
+        HoldAndRelease();
         var a = new KeyOrigin(new(-2100, 378), 1.5f);
         var b = new KeyOrigin(new(720, -230), 1, Native: true);
         foreach (var effect in new[] { KeyboardEffect.Symbols, KeyboardEffect.KeyGlyph })
@@ -181,7 +334,7 @@ internal static class InputSettingsTests
         f.ClearKeycap();
         for (int i = 0; i < 12; ++i) f.Tap((byte)'K', KeyboardEffect.Symbols);
         var burst = f.Keycap.Burst!;
-        Check(burst.Items.Length == 14 && !f.Keycap.HasPrintable, "opening spray plus every press before next frame");
+        Check(burst.Items.Length == 12 && !f.Keycap.HasPrintable, "twelve taps create exactly twelve independent symbols");
         int quadrants = 0;
         foreach (var sprite in burst.Items)
         {
@@ -195,9 +348,22 @@ internal static class InputSettingsTests
         f.Step(.32);
         f.Step(.3);
         Check(!f.Active && burst.Items.IsEmpty, "particle expiry");
-        for (int i = 0; i < 100; i++) f.Tap((byte)'K', KeyboardEffect.KeyGlyph);
+        for (int i = 0; i < KeyBurst.Capacity + 32; i++) f.Tap((byte)'K', KeyboardEffect.KeyGlyph);
         Check(f.Keycap.HasPrintable && burst.Items.Length == KeyBurst.Capacity &&
             burst.Items[^1].Code == 'K', "bounded active glyphs");
+        f.ClearKeycap();
+        // High-rate multi-key bursts (e.g. 64 concurrent particles) survive full flight without premature eviction,
+        // have organic speed variation, and only fast particles exceed the trail threshold.
+        for (int i = 0; i < 64; i++) f.Tap((byte)('A' + (i % 26)), KeyboardEffect.KeyGlyph);
+        Check(burst.Items.Length == 64, "high-rate burst keeps all 64 in-flight glyphs");
+        var speeds = burst.Items.ToArray().Select(s => s.CurrentVelocity.Length()).ToArray();
+        Check(speeds.Max() - speeds.Min() > 45 && speeds.Any(v => v > KeyBurst.TrailSpeedThreshold) &&
+            speeds.Any(v => v < KeyBurst.TrailSpeedThreshold),
+            $"expected varied launch speeds spanning trail threshold, got min={speeds.Min():0.0}, max={speeds.Max():0.0}");
+        f.Step(.30);
+        Check(burst.Items.Length == 64, "in-flight glyphs do not vanish mid-flight");
+        Check(burst.Items.ToArray().All(s => s.CurrentVelocity.Length() < KeyBurst.TrailSpeedThreshold),
+            "trails naturally fade as particles decelerate");
         f.Step(.01, keyboard: false);
         Check(!f.Active && burst.Items.IsEmpty, "clear on disable");
         var s = new CursorSettings { KeyPulseEnabled = true, KeyEffect = KeyboardEffect.KeyGlyph,
@@ -211,9 +377,45 @@ internal static class InputSettingsTests
         Check(other.KeyEffect == KeyboardEffect.Symbols && other.EffectiveKeyEffect == KeyboardEffect.KeyGlyph &&
             other.KeycapSize == s.KeycapSize && other.KeyGlyphSize == s.KeyGlyphSize &&
             other.CompatibilityMode, "global motion settings");
-        var malformed = (s with { KeycapSize = 99, KeyGlyphSize = double.NaN, KeyEffect = (KeyboardEffect)77 }).Normalize();
-        Check(malformed.KeyEffect == KeyboardEffect.Keycap && malformed.KeycapSize == 2 && malformed.KeyGlyphSize == 1,
-            "clamp sizes and mode");
+        var malformed = (s with { KeycapSize = 99, KeyGlyphSize = double.NaN, KeyEffect = (KeyboardEffect)77,
+            KeyHoldMode = (KeyboardHoldMode)99, KeyRepeatRate = 999 }).Normalize();
+        Check(malformed.KeyEffect == KeyboardEffect.Keycap && malformed.KeycapSize == 2 && malformed.KeyGlyphSize == 1 &&
+            malformed.KeyHoldMode == KeyboardHoldMode.Charge && malformed.KeyRepeatRate == 24 &&
+            (s with { KeyRepeatRate = 0 }).Normalize().KeyRepeatRate == 2,
+            "clamp sizes, hold mode and repeat rate");
+        Check(CursorExclusions.IsScalingSurface("MagpieExperimental.exe", CursorExclusions.MagpieOutput),
+            "Magpie Experimental scaling surface recognized");
+
+        // Quick tap in charge mode stays on the seamless flight trajectory with zero charge pause.
+        var burstTap = new InputFeedback();
+        burstTap.Tap((byte)'A', KeyboardEffect.KeyGlyph, holdId: 7);
+        burstTap.Step(.08);
+        var beforeRelease = burstTap.Keycap.Burst!.Items[0];
+        Check(beforeRelease.Held && !beforeRelease.Charging && beforeRelease.Offset.Length() > 12,
+            "quick tap flies smoothly without pausing during ChargeDelay");
+        burstTap.Release(7);
+        var afterRelease = burstTap.Keycap.Burst!.Items[0];
+        Check(!afterRelease.Held && Math.Abs(afterRelease.Age - .08f) < .001f &&
+            (afterRelease.Offset - beforeRelease.Offset).Length() < .001f,
+            "releasing within ChargeDelay continues seamless flight without reset");
+
+        // Repeat hold mode distinguishes short taps from holds via RepeatInitialDelay.
+        var rep = new InputFeedback();
+        int emitted = 0;
+        rep.BeginRepeat(42, (byte)'A', 0x41);
+        Check(rep.IsHeld(42) && rep.HasHeld && rep.Animating, "repeat hold tracked");
+        for (int i = 0; i < 15; i++)
+            rep.StepRepeats(0.01, 24, _ => true, _ => emitted++);
+        Check(emitted == 0, $"short 150ms tap at 24 Hz must not auto-repeat, got {emitted}");
+        for (int i = 0; i < 120; i++)
+            rep.StepRepeats(0.01, 10, _ => true, _ => emitted++);
+        Check(emitted is >= 10 and <= 12, $"expected ~11 repeats after initial delay at 10 Hz, got {emitted}");
+        emitted = 0;
+        rep.StepRepeats(0.1, 10, _ => false, _ => emitted++);
+        Check(!rep.IsHeld(42) && !rep.HasHeld && emitted == 0, "stale repeat auto-released when key is up");
+        rep.BeginRepeat(43, (byte)'B', 0x42);
+        rep.Release(43);
+        Check(!rep.IsHeld(43) && !rep.HasHeld, "explicit release stops repeat");
     }
 
     internal static void Feedback()

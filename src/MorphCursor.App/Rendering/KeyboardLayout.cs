@@ -8,7 +8,7 @@ internal static class KeyboardLayout
 {
     internal static double Radius(CursorSettings s) => !s.KeyPulseEnabled ? 0 :
         s.KeyEffect == KeyboardEffect.Keycap ? Math.Ceiling(102 * s.KeycapSize) + 2 :
-        Math.Ceiling(68 + 18 * s.KeyGlyphSize);
+        Math.Ceiling(KeyBurst.MaxRadius + 21 * s.KeyGlyphSize);
 
     // Cursor shapes have different optical centres and click hotspots.
     internal static (double X, double Y) Center(CursorSettings s, CursorState state) => state switch

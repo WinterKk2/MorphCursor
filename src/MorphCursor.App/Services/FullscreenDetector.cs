@@ -24,7 +24,7 @@ internal static class FullscreenDetector
     {
         var foreground = NativeMethods.GetForegroundWindow();
         var kind = ProtectedShellDetector.ClassifyForeground(foreground);
-        if (kind is ProtectedShellDetector.ForegroundKind.SystemOverlay or
+        if (kind is ProtectedShellDetector.ForegroundKind.SystemOverlay or ProtectedShellDetector.ForegroundKind.TaskView or
             ProtectedShellDetector.ForegroundKind.StartOrSearch) return false;
         if (kind == ProtectedShellDetector.ForegroundKind.Match) return true;
         return IsFullscreen(foreground, ownOverlayWindow, ownSettingsWindow);

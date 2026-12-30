@@ -27,7 +27,7 @@ internal static class ProtectedShellDetector
     private static nint _lastWindow;
     private static ProtectedShellHit _lastHit;
     private static nint _lastForeground;
-    internal enum ForegroundKind { Normal, SystemOverlay, Match, StartOrSearch }
+    internal enum ForegroundKind { Normal, SystemOverlay, Match, StartOrSearch, TaskView }
     private static ForegroundKind _foregroundKind;
     private static long _refreshForegroundAfter;
 
@@ -52,8 +52,10 @@ internal static class ProtectedShellDetector
                     _foregroundKind = ForegroundKind.Match;
                 else if (ProtectedShellClassifier.IsStartOrSearch(process))
                     _foregroundKind = ForegroundKind.StartOrSearch;
-                else if (ProtectedShellClassifier.IsSystemOverlay(process, windowClass,
-                    windowClass == ProtectedShellClassifier.ExplorerIsland && NativeMethods.CoversMonitor(foreground)))
+                else if (ProtectedShellClassifier.IsTaskView(process, windowClass,
+                    ProtectedShellClassifier.IsTaskViewHost(windowClass) && NativeMethods.CoversMonitor(foreground, taskView: true)))
+                    _foregroundKind = ForegroundKind.TaskView;
+                else if (ProtectedShellClassifier.IsSystemOverlay(process, windowClass))
                     _foregroundKind = ForegroundKind.SystemOverlay;
             }
         }
@@ -187,8 +189,12 @@ internal static class ProtectedShellDetector
             obscured = IsAboveOverlay(rootWindow, overlay);
         }
 
+        var taskView = ProtectedShellClassifier.IsTaskView(rootProcessName ?? metadata.ProcessName, rootClassText,
+            ProtectedShellClassifier.IsTaskViewHost(rootClassText) && NativeMethods.CoversMonitor(rootWindow, taskView: true));
+        if (taskView) _refreshAfter = now + PopupRefreshMilliseconds;
         _lastWindow = window;
         return _lastHit = new ProtectedShellHit(isProtectedSurface, elevated, dpi, staticOnly, obscured,
+            TaskView: taskView,
             MenuSurface: ProtectedShellClassifier.IsStartOrSearch(metadata.ProcessName) ||
                 ProtectedShellClassifier.IsStartOrSearch(rootProcessName));
     }
@@ -198,7 +204,7 @@ internal static class ProtectedShellDetector
         _lastWindow = nint.Zero;
         // Start may disappear one frame before the tray menu becomes
         // hittable. Bridge only that gap, never a positive desktop hit.
-        if ((_lastHit.IsProtected || _lastHit.IsElevated || _lastHit.StaticOnly || _lastHit.Obscured) &&
+        if ((_lastHit.IsProtected || _lastHit.TaskView || _lastHit.IsElevated || _lastHit.StaticOnly || _lastHit.Obscured) &&
             now - _lastHitAt <= 100)
             return _lastHit;
         _taskbarProcessId = 0;
@@ -585,7 +591,8 @@ internal static class ProtectedShellDetector
         bool StaticOnly = false,
         bool Obscured = false,
         bool UseOriginalCursor = false,
-        bool MenuSurface = false)
+        bool MenuSurface = false,
+        bool TaskView = false)
     {
         public bool CanSendFrames => !StaticOnly && (IsProtected || IsElevated);
 
@@ -595,12 +602,18 @@ internal static class ProtectedShellDetector
             // Start's XAML children can briefly hit the window behind the
             // menu. Scope foreground protection to the menu's real bounds.
             var menu = MenuSurface || (foreground == ForegroundKind.StartOrSearch && insideForeground);
+            // The compositor can hide both our windows in Task View, even
+            // when the helper acknowledged its frame. Use a real cursor slot.
+            // Alt+Tab can share the XAML host, but supports the usual overlay.
+            var taskView = !switching && (TaskView || foreground == ForegroundKind.TaskView);
+            var original = (menu || taskView) && !fallback;
             return this with
             {
-                IsProtected = IsProtected || menu || switching || foreground == ForegroundKind.SystemOverlay,
-                StaticOnly = StaticOnly || foreground == ForegroundKind.Match || (Obscured && fallback && !menu) ||
-                    (menu && !fallback),
-                UseOriginalCursor = UseOriginalCursor || (menu && !fallback),
+                TaskView = taskView,
+                IsProtected = IsProtected || taskView || menu || switching || foreground == ForegroundKind.SystemOverlay,
+                StaticOnly = StaticOnly || foreground == ForegroundKind.Match ||
+                    (Obscured && fallback && !menu && !taskView) || original,
+                UseOriginalCursor = UseOriginalCursor || original,
                 MenuSurface = menu
             };
         }

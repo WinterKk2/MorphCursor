@@ -40,13 +40,13 @@ internal static class RawFeedbackTests
         var mouse = new Packet { Type = 0, Size = mouseSize, MouseButtonFlags = 0x400 };
         var keyboard = new Packet { Type = 1, Size = keyboardSize, MouseButtonData = 0x20 };
         input.Listen(12);
-        Check(requests.Count == 0 && !input.Read(1, out var p, out var d, out var k) &&
+        Check(requests.Count == 0 && !input.Read(1, out var p, out var d, out var k, out _) &&
             !p && k == 0 && d == 0, "no input subscriptions by default");
         Expect(keyboard);
         input.Listen(12, mouse: true);
         input.Listen(12, mouse: true);
         Check(requests.Count == 1 && requests[0] == (2, 12), "mouse only, no duplicate registration");
-        Check(!input.Read(0, out p, out d, out k) && !p && k == 0 && d == 0, "invalid handle");
+        Check(!input.Read(0, out p, out d, out k, out _) && !p && k == 0 && d == 0, "invalid handle");
         Expect(keyboard);
         foreach (short value in new short[] { 120, -120, 1, -1, 15, -30, 240, short.MinValue, short.MaxValue })
             Expect(mouse with { MouseButtonData = value }, wheel: value);
@@ -85,6 +85,18 @@ internal static class RawFeedbackTests
             Expect(keyboard with { KeyboardFlags = flags }, down: true, key: true);
             Expect(keyboard with { KeyboardFlags = (ushort)(flags | 1) });
         }
+        int Transition(ushort flags)
+        {
+            var enter = keyboard with { MouseButtonData = 13, Reserved = 28, KeyboardFlags = flags };
+            Check(input.DecodeFeedback(in enter, keyboardSize, out var down, out _, out var glyph, out var id,
+                true, false, true) && down == ((flags & 1) == 0) && glyph == (down ? KeycapFrame.Mask : 0),
+                "anonymous key transitions");
+            return id;
+        }
+        var mainEnter = Transition(0);
+        var padEnter = Transition(2);
+        Check(mainEnter != 0 && mainEnter != padEnter && mainEnter == Transition(1) && padEnter == Transition(3),
+            "extended and regular Enter have independent releases");
         var win = keyboard with { MouseButtonData = 0x5b, KeyboardFlags = 2 };
         Expect(win, down: true, key: true);
         Expect(win);

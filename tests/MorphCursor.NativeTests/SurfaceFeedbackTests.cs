@@ -25,6 +25,7 @@ internal static class SurfaceFeedbackTests
         CrossSurfaceLabels();
         StationaryBurst();
         KeyboardFrames();
+        MiddleClickAtLargeSystemSize();
         foreach (var state in Enum.GetValues<CursorState>())
         {
             var surface = Create(Settings, state);
@@ -211,6 +212,8 @@ internal static class SurfaceFeedbackTests
             for (int frame = 0; frame < 75; ++frame)
             {
                 if (frame is 2 or 4 or 6 or 9 or 14) feedback.Tap(0x20, effect);
+                if (frame == 16) feedback.Tap(65, effect, holdId: 1);
+                if (frame == 41) feedback.Release(1);
                 feedback.Step(1d / 60);
                 var cap = feedback.Keycap;
                 if (cap.Visible)
@@ -339,6 +342,40 @@ internal static class SurfaceFeedbackTests
         Check(surface.FrameChanged && Pixels(surface).SequenceEqual(rest), $"residual distortion {state}");
         Step(surface, state);
         Check(!surface.FrameChanged && !surface.IsAnimating, "repeated resting frame");
+    }
+
+    private static void MiddleClickAtLargeSystemSize()
+    {
+        var settings = PresetCatalog.Create(CursorPreset.WindowsClassic) with
+            { CursorSize = 1.47, LinkStyle = LinkCursorStyle.Hand };
+        foreach (bool helper in new[] { false, true })
+        foreach (var state in new[] { CursorState.Arrow, CursorState.Link })
+        {
+            var animator = new ShellCursorAnimator();
+            var sample = new CursorSnapshot(100, 200, state, true, false, false, 0);
+            int[]? last = null;
+            int tick = 0;
+            void Present(int slot, BitmapSource image, int tip)
+            {
+                var side = image.PixelWidth;
+                Check(tip == (int)Math.Round(side * .375), "middle click changed the hotspot");
+                last = new int[side * side];
+                image.CopyPixels(last, side * 4, 0);
+            }
+            void Step(bool middle, int frames)
+            {
+                for (int i = 0; i < frames; ++i)
+                    animator.Step(sample with { IsMiddleButtonDown = middle }, settings, 120,
+                        tick++ * Stopwatch.Frequency / 120, 1f / 120, Present, viaHelper: helper);
+            }
+            Step(false, 4);
+            var rest = last!;
+            Step(true, 14);
+            Check(!rest.SequenceEqual(last!), $"middle response missing on {state}, helper={helper}");
+            Step(false, 150);
+            Check(rest.SequenceEqual(last!), $"middle release on {state}, helper={helper}");
+        }
+        Console.WriteLine("PASS Windows Classic 147%, 125% DPI middle press and release, native and helper");
     }
 
     private static void ShellFeedback(bool helper)

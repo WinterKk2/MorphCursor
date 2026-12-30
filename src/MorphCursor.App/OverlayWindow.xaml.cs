@@ -110,6 +110,7 @@ public partial class OverlayWindow : Window
         Height = OverlaySize;
 
         Surface.Configure(settings);
+        _keyboardLayers.SetExcludeFromCapture(settings.ExcludeFromCapture);
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
         Closed += OnClosed;
@@ -123,7 +124,7 @@ public partial class OverlayWindow : Window
     public void ApplySettings(CursorSettings settings)
     {
         if (!settings.KeyPulseEnabled || settings.ShowKeyLetters != _settings.ShowKeyLetters ||
-            settings.KeyEffect != _settings.KeyEffect)
+            settings.KeyEffect != _settings.KeyEffect || settings.KeyHoldMode != _settings.KeyHoldMode)
         {
             _feedback.ClearKeycap();
             _keyboardLayers.Dispose();
@@ -135,7 +136,13 @@ public partial class OverlayWindow : Window
             _lastExclusionCheck = 0;
             _excluded = false;
         }
+        var captureChanged = _settings.ExcludeFromCapture != settings.ExcludeFromCapture;
         _settings = settings.Normalize();
+        if (captureChanged)
+        {
+            ApplyCaptureAffinity();
+            _keyboardLayers.SetExcludeFromCapture(_settings.ExcludeFromCapture);
+        }
         Surface.ApplySettings(_settings);
         _lastFullscreenCheckTicks = _lastProtectedShellCheckTicks = -Stopwatch.Frequency;
 
@@ -174,7 +181,7 @@ public partial class OverlayWindow : Window
         var finding = _finder.Frame.Active && !_finder.Frame.Retracting;
         _interrupt.Listen(_windowHandle,
             mouse: finding || (_feedbackAllowed && _settings.WheelPullEnabled),
-            keyboard: finding || (_feedbackAllowed && _settings.KeyPulseEnabled),
+            keyboard: finding || ((_feedbackAllowed || _feedback.HasHeld) && _settings.KeyPulseEnabled),
             statistics: _statisticsAllowed && !_isPaused && !_isClosing ? _statistics : null);
     }
 
@@ -251,6 +258,7 @@ public partial class OverlayWindow : Window
             handle,
             NativeMethods.GwlExStyle,
             extendedStyle);
+        ApplyCaptureAffinity();
 
         IsEmergencyHotkeyRegistered = NativeMethods.RegisterHotKey(
             handle,
@@ -511,7 +519,7 @@ public partial class OverlayWindow : Window
                 now - _lastFullscreenCheckTicks >= Stopwatch.Frequency / 10)
             {
                 _fullscreenDetected = match ||
-                    (kind is not (ProtectedShellDetector.ForegroundKind.SystemOverlay or
+                    (kind is not (ProtectedShellDetector.ForegroundKind.SystemOverlay or ProtectedShellDetector.ForegroundKind.TaskView or
                         ProtectedShellDetector.ForegroundKind.StartOrSearch) &&
                     (_settings.EffectivePauseInFullscreen || _settings.FinderEnabled) &&
                     FullscreenDetector.IsFullscreen(foreground, _windowHandle,
@@ -558,7 +566,7 @@ public partial class OverlayWindow : Window
             if (_isPaused || _isClosing) return;
         }
 
-        if (_isIdle && !inputChanged && !Surface.IsAnimating && !_feedback.Active)
+        if (_isIdle && !inputChanged && !Surface.IsAnimating && !_feedback.Animating)
         {
             return;
         }
@@ -595,11 +603,22 @@ public partial class OverlayWindow : Window
         _hasLastSnapshot = true;
         if (_feedback.Active)
         {
+            var canKeyboard = _settings.KeyPulseEnabled && !_fullscreenYieldActive && !finding.Active && !_hit.StaticOnly;
+            if (canKeyboard && _feedbackAllowed && _settings.KeyHoldMode == KeyboardHoldMode.Repeat)
+            {
+                _feedback.StepRepeats(deltaSeconds, _settings.KeyRepeatRate,
+                    vk => NativeMethods.GetAsyncKeyState(vk) < 0,
+                    code =>
+                    {
+                        var emitKey = KeycapFrame.IsPrintable(code) && !KeycapPrivacy.CanShowLetters(NativeMethods.GetForegroundWindow())
+                            ? KeycapFrame.Mask : code;
+                        TapKey(emitKey, 0);
+                    });
+            }
             // A menu can briefly have no foreground HWND, no visible cursor,
             // or a static slot. Keep aging effects that were already emitted.
             // Pausing and switching to a secure desktop still reset them.
-            _feedback.Step(deltaSeconds, _feedbackAllowed && _settings.WheelPullEnabled,
-                _settings.KeyPulseEnabled && !_fullscreenYieldActive && !finding.Active && !_hit.StaticOnly);
+            _feedback.Step(deltaSeconds, _feedbackAllowed && _settings.WheelPullEnabled, canKeyboard);
             var cap = _feedback.Keycap;
             if (cap.Visible && !_keyboardLayerUnavailable)
             {
@@ -637,7 +656,7 @@ public partial class OverlayWindow : Window
             var animating = useShell &&
                 UpdateShellFrame?.Invoke(snapshot, now, deltaSeconds, finding) == true;
             RecordUpdateTime(frameStart);
-            TryTransitionToIdle(now, inputChanged && shellMotion, !animating && !finding.Active && !_feedback.Active);
+            TryTransitionToIdle(now, inputChanged && shellMotion, !animating && !finding.Active && !_feedback.Animating);
             return;
         }
 
@@ -702,10 +721,14 @@ public partial class OverlayWindow : Window
 
         var canSleep =
             !inputChanged &&
+            !finding.Active &&
             _motion.IsSettled(target) &&
-            !Surface.IsAnimating && !_feedback.Active;
+            !Surface.IsAnimating && !_feedback.Animating;
         TryTransitionToIdle(now, inputChanged, canSleep);
     }
+
+    private void ApplyCaptureAffinity() =>
+        NativeMethods.TrySetExcludeFromCapture(_windowHandle, _settings.ExcludeFromCapture);
 
     private void TryTransitionToIdle(long now, bool inputChanged, bool canSleep)
     {
@@ -814,26 +837,24 @@ public partial class OverlayWindow : Window
         return (dpi.DpiScaleX, dpi.DpiScaleY);
     }
 
-    private void TapKey(byte key)
+    private void TapKey(byte key, int holdId)
     {
         var isCap = _settings.KeyEffect == KeyboardEffect.Keycap;
         var source = CaptureKeyOrigin(isCap);
         KeycapBounds bounds = default;
-        if (isCap)
+        var monitor = NativeMethods.MonitorFromPoint(new NativeMethods.Point
         {
-            var monitor = NativeMethods.MonitorFromPoint(new NativeMethods.Point
-            {
-                X = (int)Math.Round(source.Center.X), Y = (int)Math.Round(source.Center.Y)
-            }, NativeMethods.MonitorDefaultToNearest);
-            var info = new NativeMethods.MonitorInfo
-                { Size = System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.MonitorInfo>() };
-            if (NativeMethods.GetMonitorInfo(monitor, ref info))
-            {
-                var r = info.MonitorBounds;
-                bounds = new(r.Left, r.Top, r.Right, r.Bottom);
-            }
+            X = (int)Math.Round(source.Center.X), Y = (int)Math.Round(source.Center.Y)
+        }, NativeMethods.MonitorDefaultToNearest);
+        var info = new NativeMethods.MonitorInfo
+            { Size = System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.MonitorInfo>() };
+        if (NativeMethods.GetMonitorInfo(monitor, ref info))
+        {
+            var r = info.MonitorBounds;
+            bounds = new(r.Left, r.Top, r.Right, r.Bottom);
         }
-        _feedback.Tap(key, _settings.EffectiveKeyEffect, source, bounds, _settings.KeycapSize);
+        _feedback.Tap(key, _settings.EffectiveKeyEffect, source, bounds,
+            isCap ? _settings.KeycapSize : _settings.KeyGlyphSize, holdId);
     }
 
     private static bool SnapshotsEqual(
@@ -880,12 +901,20 @@ public partial class OverlayWindow : Window
         ref bool handled)
     {
         if (message == FinderInterrupt.WmInput && !_isPaused && !_isClosing &&
-            _interrupt.Read(lParam, out var pressed, out var wheelDelta, out var key,
-                _feedbackAllowed && _settings.KeyPulseEnabled,
+            _interrupt.Read(lParam, out var pressed, out var wheelDelta, out var key, out var holdId, out var virtualKey,
+                (_feedbackAllowed || _feedback.HasHeld) && _settings.KeyPulseEnabled,
                 _settings.ShowKeyLetters,
                 symbolsOnly: !_settings.ShowKeyLetters))
         {
-            if (pressed && _finder.Frame.Active && !_finder.Frame.Retracting && !_interruptPending)
+            if (!pressed && holdId != 0)
+            {
+                if (_feedback.IsHeld(holdId))
+                {
+                    _feedback.Release(holdId);
+                    if (_isIdle) WakeFromIdle();
+                }
+            }
+            else if (pressed && _finder.Frame.Active && !_finder.Frame.Retracting && !_interruptPending)
             {
                 // Interrupt a shake even if the key is released by the next frame.
                 _interruptPending = true;
@@ -897,13 +926,21 @@ public partial class OverlayWindow : Window
             else if (_feedbackAllowed)
             {
                 if (wheelDelta != 0 && _settings.WheelPullEnabled) _feedback.Roll(wheelDelta);
-                if (key != 0 && _settings.KeyPulseEnabled)
+                if (key != 0 && _settings.KeyPulseEnabled && !_feedback.IsHeld(holdId))
                 {
                     if (KeycapFrame.IsPrintable(key) && !KeycapPrivacy.CanShowLetters(NativeMethods.GetForegroundWindow()))
                         key = KeycapFrame.Mask;
-                    TapKey(key);
+                    if (_settings.KeyHoldMode == KeyboardHoldMode.Repeat && holdId != 0)
+                    {
+                        TapKey(key, 0);
+                        _feedback.BeginRepeat(holdId, key, virtualKey);
+                    }
+                    else
+                    {
+                        TapKey(key, holdId);
+                    }
                 }
-                if (_feedback.Active && _isIdle) WakeFromIdle();
+                if (_feedback.Animating && _isIdle) WakeFromIdle();
             }
         }
 

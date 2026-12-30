@@ -2,6 +2,8 @@ namespace MorphCursor.Core;
 
 public sealed record CursorSettings
 {
+    public UiLanguage Language { get; init; } = UiLanguage.Chinese;
+
     public CursorPreset Preset { get; init; } = CursorPreset.VibeMinimal;
 
     public CursorBaseStyle BaseStyle { get; init; } = CursorBaseStyle.Chevron;
@@ -32,6 +34,8 @@ public sealed record CursorSettings
 
     public bool KeyPulseEnabled { get; init; }
     public KeyboardEffect KeyEffect { get; init; }
+    public KeyboardHoldMode KeyHoldMode { get; init; } = KeyboardHoldMode.Charge;
+    public int KeyRepeatRate { get; init; } = 10;
     public double KeycapSize { get; init; } = 1;
     public double KeyGlyphSize { get; init; } = 1;
 
@@ -61,7 +65,11 @@ public sealed record CursorSettings
 
     public ButtonAnimation RightButtonAnimation { get; init; } = ButtonAnimation.Secondary;
 
+    public const double FinderHoldUntilMoved = -1;
+
     public bool HideNativeCursor { get; init; } = true;
+
+    public bool ExcludeFromCapture { get; init; } = true;
 
     public bool ShellCursorFallback { get; init; } = true;
 
@@ -74,6 +82,8 @@ public sealed record CursorSettings
     public bool FinderEnabled { get; init; } = true;
 
     public int FinderZoom { get; init; } = 7;
+
+    public double FinderHoldSeconds { get; init; } = 0.3;
 
     public bool FinderStars { get; init; } = true;
 
@@ -105,9 +115,12 @@ public sealed record CursorSettings
 
     private CursorSettings Normalize(FollowProfile motion) => this with
     {
+        Language = Enum.IsDefined(Language) ? Language : UiLanguage.Chinese,
         ExcludedApps = (ExcludedApps is { Length: > 512 } ? ExcludedApps[..512] : ExcludedApps ?? "").Trim(),
         KeyEffect = KeyEffect is KeyboardEffect.Symbols or KeyboardEffect.KeyGlyph
             ? KeyboardEffect.Symbols : KeyboardEffect.Keycap,
+        KeyHoldMode = Enum.IsDefined(KeyHoldMode) ? KeyHoldMode : KeyboardHoldMode.Charge,
+        KeyRepeatRate = Math.Clamp(KeyRepeatRate, 2, 24),
         KeycapSize = double.IsFinite(KeycapSize) ? Math.Clamp(KeycapSize, .5, 2) : 1,
         KeyGlyphSize = double.IsFinite(KeyGlyphSize) ? Math.Clamp(KeyGlyphSize, .5, 2) : 1,
         LinkStyle = Enum.IsDefined(LinkStyle)
@@ -118,6 +131,9 @@ public sealed record CursorSettings
         RightButtonAnimation = Enum.IsDefined(RightButtonAnimation) ? RightButtonAnimation : ButtonAnimation.Secondary,
         AnimationRevision = Math.Max(AnimationRevision, 3),
         FinderZoom = Math.Clamp(FinderZoom, 2, 7),
+        FinderHoldSeconds = double.IsFinite(FinderHoldSeconds)
+            ? (FinderHoldSeconds < 0 ? FinderHoldUntilMoved : Math.Clamp(FinderHoldSeconds, 0.3, 10))
+            : 0.3,
         FinderElasticity = Math.Clamp(FinderElasticity, 1, 3),
         RefreshRate = Math.Clamp(RefreshRate, 30, 240),
         FollowFrequency = motion.Frequency,

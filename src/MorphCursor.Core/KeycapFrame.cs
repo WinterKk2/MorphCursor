@@ -12,6 +12,30 @@ public readonly record struct KeycapFrame(byte Code, float Age = 0, bool Left = 
     public KeyBurst? Burst { get; init; }
     public KeycapSet? Caps { get; init; }
     public Vector2 Target { get; init; }
+    internal int HoldId { get; init; }
+    public bool Held => HoldId != 0;
+    public float Depression { get; init; }
+    public float PressTime { get; init; }
+    internal float Headroom { get; init; }
+    public const float MaxLift = 78;
+    public const float PressPose = .18f;
+    internal static float ChargeAt(float time) =>
+        Math.Max(0, (time - PressPose) / (InputFeedback.FullCharge - PressPose));
+    public float Charge => ChargeAt(PressTime);
+    // Accelerating charge curve: controlled for short holds (<0.5s) and ramps up
+    // rapidly so a ~1.5-2s hold launches cleanly to the top of the screen.
+    public float PeakLift => Math.Min(Headroom, MaxLift * (0.75f * Charge + 3.2f * Charge * Charge * Charge));
+    public float Lift
+    {
+        get
+        {
+            if (Held || Charge == 0) return 0;
+            // Ballistic arc. The release pose and the landing both have
+            // zero extra displacement, and the apex is halfway in time.
+            var t = Math.Clamp((Age - PressPose) / (Lifetime - PressPose), 0, 1);
+            return 4 * t * (1 - t) * PeakLift;
+        }
+    }
     public KeyOrigin Source { get; init; }
     public bool HasNative => Caps?.HasNative ?? Burst?.HasNative ?? Source.Native;
     public int Revision { get; init; }

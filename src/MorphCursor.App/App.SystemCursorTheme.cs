@@ -16,12 +16,12 @@ public partial class App
     {
         if (_settingsWindow is not { } window || _systemCursorMode is null) return;
         var (installed, backup) = _systemCursorMode.GetThemeStatus();
-        window.ThemeDetails.Tag = installed ? "已安装 · 更新或还原" : backup ? "已有备份 · 可还原" : "退出后也保留外观，支持还原";
+        window.ThemeDetails.Tag = installed ? L("已安装 · 更新或还原") : backup ? L("已有备份 · 可还原") : L("退出后也保留外观，支持还原");
         window.SystemCursorThemeStatus.Text = installed
-            ? "已安装静态指针，退出后仍生效。更换配色或大小后，可点下方按钮更新。"
-            : backup ? "检测到备份，Windows 指针与安装时不同。可还原安装前的方案。"
-            : "将当前主题保存为 Windows 静态指针，退出后仍生效。可随时还原安装前的方案。";
-        window.InstallSystemCursorButton.Content = backup ? "更新当前主题" : "安装当前主题";
+            ? L("已安装静态指针，退出后仍生效。更换配色或大小后，可点下方按钮更新。")
+            : backup ? L("检测到备份，Windows 指针与安装时不同。可还原安装前的方案。")
+            : L("将当前主题保存为 Windows 静态指针，退出后仍生效。可随时还原安装前的方案。");
+        window.InstallSystemCursorButton.Content = backup ? L("更新当前主题") : L("安装当前主题");
         window.InstallSystemCursorButton.IsEnabled = !_setupBusy;
         window.RestoreSystemCursorButton.IsEnabled = backup && !_setupBusy;
     }
@@ -67,8 +67,10 @@ public partial class App
     private void SetSystemCursorThemeStatus(string message, bool error)
     {
         if (_settingsWindow is not { } window) return;
-        window.SystemCursorThemeStatus.Text = message;
+        window.SystemCursorThemeStatus.Text = Localization.Text(message);
         window.SystemCursorThemeStatus.Foreground = error
             ? System.Windows.Media.Brushes.Firebrick : System.Windows.Media.Brushes.DarkSlateGray;
     }
+
+    private static string L(string value) => Localization.Text(value);
 }

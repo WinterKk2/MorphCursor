@@ -1111,6 +1111,16 @@
                                              Background="#DCE5D9" Foreground="#416458" Visibility="Collapsed"/>
                                 <CheckBox x:Name="AutoUpdateBox" MinHeight="39" Content="自动检查并安装正式版" Margin="0,4,0,0"
                                           ToolTip="启动后及每隔 24 小时检查 GitHub。下载并校验后自动切换，保留原有预设，成功后显示本版更新。"/>
+                                <Border x:Name="BetaNoticeBanner" Visibility="Collapsed" Margin="0,4,0,6" Padding="11,7"
+                                        Background="#E5EDE5" BorderBrush="#CCDACA" BorderThickness="1" CornerRadius="10">
+                                    <DockPanel>
+                                        <Button x:Name="BetaNoticeButton" DockPanel.Dock="Right" Style="{StaticResource Plain}"
+                                                Foreground="#2E5446" FontWeight="SemiBold" Padding="9,3" MinHeight="26"
+                                                Margin="10,0,0,0" Content="了解与下载"/>
+                                        <TextBlock x:Name="BetaNoticeText" Style="{StaticResource Small}" Foreground="#2F4E42"
+                                                   VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                    </DockPanel>
+                                </Border>
                             </StackPanel>
                         </Border>
                         <CheckBox x:Name="AutoStartBox" MinHeight="34" Content="登录 Windows 后自动启动" Checked="AutoStartBox_OnChanged" Unchecked="AutoStartBox_OnChanged"/>

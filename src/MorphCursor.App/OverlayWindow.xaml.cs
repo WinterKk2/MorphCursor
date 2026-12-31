@@ -533,9 +533,22 @@ public partial class OverlayWindow : Window
                     (int)snapshot.ScreenX, (int)snapshot.ScreenY);
                 _lastExclusionCheck = now;
             }
+            var (magnifier, remote) = ProtectedShellDetector.DetectSpecialEnvironment(
+                foreground, (int)Math.Round(snapshot.ScreenX), (int)Math.Round(snapshot.ScreenY));
+            if (remote)
+                _excluded = true;
             if (_excluded)
                 protectedShell = protectedShell with { UseOriginalCursor = true, StaticOnly = true };
-            var shouldYield = _excluded || match || (_settings.EffectivePauseInFullscreen && _fullscreenDetected);
+            else if (magnifier)
+                protectedShell = protectedShell with
+                {
+                    IsProtected = true,
+                    IsElevated = true,
+                    StaticOnly = !_settings.ShellCursorFallback,
+                    UseOriginalCursor = !_settings.HideNativeCursor
+                };
+            var shouldYield = _excluded || match || (magnifier && !_settings.HideNativeCursor) ||
+                (_settings.EffectivePauseInFullscreen && _fullscreenDetected);
             // Publish the window and fullscreen decisions together. On a
             // lobby/match transition never install an intermediate frame.
             // Retry the helper on focus even if the new Shell surface looks identical.

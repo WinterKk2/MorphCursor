@@ -1,5 +1,16 @@
 # Changelog
 
+## 7.3.10
+
+[Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.10)
+
+- 新增可选的 **Rust 重构测试版（Beta）**通知：检测到 GitHub 发布 `R1.x` 预发布版时，以不抢焦点的小弹窗告知用户，可自由选择下载独立目录的 Beta 体验，或继续留在正式版且不再重复提示同一版本。
+- 适配 Windows 放大镜（全屏、镜头、停靠模式），开启「截图与录屏时隐藏指针」时自动走系统指针路径由放大镜原生清晰放大。
+- 识别 Windows RDP 远程桌面与 UU 远程活动窗口并自动交还原生指针，同时加入坐标跳变保护；增强鼠标按键边沿检测，改善高权限/管理员窗口快速点击偶发漏响应问题。
+- Added an optional non-intrusive notice for **Rust-rewritten Beta test releases (`R1.x`)**, letting users try the isolated side-by-side Beta or stay on stable without repeated prompts.
+- Added Windows Magnifier detection (full-screen, lens, docked) to keep the cursor visible and sharply magnified even with capture exclusion enabled.
+- Added automatic native-cursor yield for Windows RDP and active UU Remote windows with coordinate-jump protection, plus button edge detection for rapid clicks over elevated windows.
+
 ## 7.3.9
 
 [Release notes / 发布说明](https://github.com/WinterKk2/MorphCursor/releases/tag/v7.3.9)

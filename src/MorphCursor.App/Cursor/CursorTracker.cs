@@ -18,6 +18,10 @@ internal sealed class CursorTracker
             if (id != 0) cursors[Load(id)] = state;
         }
         _knownCursors = cursors;
+        // 初始化时清掉历史按键边沿位，避免启动首帧误判。
+        _ = NativeMethods.GetAsyncKeyState(NativeMethods.VkLButton);
+        _ = NativeMethods.GetAsyncKeyState(NativeMethods.VkRButton);
+        _ = NativeMethods.GetAsyncKeyState(NativeMethods.VkMButton);
     }
 
     internal static int StandardId(CursorState state) => state switch
@@ -55,19 +59,22 @@ internal sealed class CursorTracker
         var state = _knownCursors.TryGetValue(info.CursorHandle, out var known)
             ? known
             : CursorState.Unknown;
+        // 同步读取按键边沿位 (0x0001)，避免高权限管理员窗口拦截 RawInput 导致快速中键/左右键单击漏检。
         var isLeftButtonDown =
-            (NativeMethods.GetAsyncKeyState(NativeMethods.VkLButton) & 0x8000) != 0;
+            (NativeMethods.GetAsyncKeyState(NativeMethods.VkLButton) & 0x8001) != 0;
         var isRightButtonDown =
-            (NativeMethods.GetAsyncKeyState(NativeMethods.VkRButton) & 0x8000) != 0;
+            (NativeMethods.GetAsyncKeyState(NativeMethods.VkRButton) & 0x8001) != 0;
         var isMiddleButtonDown =
-            (NativeMethods.GetAsyncKeyState(NativeMethods.VkMButton) & 0x8000) != 0;
+            (NativeMethods.GetAsyncKeyState(NativeMethods.VkMButton) & 0x8001) != 0;
 
         // GetCursorInfo can return a DPI-virtualized coordinate while the
         // pointer crosses monitors with different scaling. The physical API
         // keeps the spring target continuous in the virtual screen space.
-        // In compatibility mode, keep the virtual desktop's window and
-        // pointer coordinates in the same space.
-        var position = !compatibility && NativeMethods.GetPhysicalCursorPos(out var physical)
+        // 远控或分辨率切换造成物理坐标与逻辑坐标异常偏离时回退逻辑坐标，避免鼠标漂移。
+        var position = !compatibility &&
+            NativeMethods.GetPhysicalCursorPos(out var physical) &&
+            Math.Abs(physical.X - info.ScreenPosition.X) <= 4096 &&
+            Math.Abs(physical.Y - info.ScreenPosition.Y) <= 4096
             ? physical
             : info.ScreenPosition;
 

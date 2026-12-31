@@ -22,6 +22,8 @@ internal sealed record StableRelease(Version Version, long Size, string Digest)
     }
 }
 
+internal sealed record BetaRelease(string Tag, string Title, string PageUrl, long? Size);
+
 internal sealed class GitHubRateLimitException : HttpRequestException
 {
     internal DateTimeOffset RetryAt { get; }
@@ -48,8 +50,11 @@ internal static class GitHubUpdates
 {
     internal const string Releases = "https://github.com/WinterKk2/MorphCursor/releases";
     private const string Latest = "https://api.github.com/repos/WinterKk2/MorphCursor/releases/latest";
+    private const string ReleasesApi = "https://api.github.com/repos/WinterKk2/MorphCursor/releases?per_page=10";
     private static readonly TimeSpan LocalCheckInterval = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan BetaCheckInterval = TimeSpan.FromHours(24);
     private static readonly TimeSpan FailedCheckInterval = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan BetaFailedInterval = TimeSpan.FromMinutes(10);
     private const long MaxArchive = 256L << 20;
     private const long MaxExecutable = 400L << 20;
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false })
@@ -180,6 +185,114 @@ internal static class GitHubUpdates
         if (asset.GetProperty("browser_download_url").GetString() != result.Address)
             throw new InvalidDataException("安装包来源与仓库不符。");
         return result;
+    }
+
+    internal static async Task<BetaRelease?> CheckBetaAsync(CancellationToken token, string? statePath = null)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var state = statePath is null ? null : ReadCheckState(statePath);
+        if (state?.NextAllowedAt > now)
+            return null;
+
+        WriteCheckState(statePath, now + BetaFailedInterval);
+        using var response = await Client.GetAsync(ReleasesApi, token).ConfigureAwait(false);
+        if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+        {
+            WriteCheckState(statePath, GetRetryAt(response, now));
+            return null;
+        }
+        response.EnsureSuccessStatusCode();
+        var result = ParseBeta(await response.Content.ReadAsStringAsync(token).ConfigureAwait(false));
+        WriteCheckState(statePath, now + BetaCheckInterval);
+        return result;
+    }
+
+    internal static BetaRelease? ParseBeta(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array)
+            return null;
+
+        BetaRelease? best = null;
+        (int Major, int Minor, int Patch, int Beta) bestRank = default;
+
+        foreach (var release in doc.RootElement.EnumerateArray())
+        {
+            if (release.TryGetProperty("draft", out var draft) && draft.GetBoolean())
+                continue;
+            if (!release.TryGetProperty("prerelease", out var pre) || !pre.GetBoolean())
+                continue;
+            var tag = release.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() : null;
+            if (tag is null || !TryParseRustBetaTag(tag, out var rank))
+                continue;
+
+            var expectedUrl = $"{Releases}/tag/{tag}";
+            var htmlUrl = release.TryGetProperty("html_url", out var urlEl) ? urlEl.GetString() : null;
+            if (!string.Equals(htmlUrl, expectedUrl, StringComparison.Ordinal))
+                continue;
+
+            long? zipSize = null;
+            var expectedZip = $"MorphCursor-{tag}-windows-x64.zip";
+            if (release.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var asset in assets.EnumerateArray())
+                {
+                    if (asset.TryGetProperty("name", out var nameEl) &&
+                        string.Equals(nameEl.GetString(), expectedZip, StringComparison.Ordinal) &&
+                        asset.TryGetProperty("state", out var stateEl) &&
+                        string.Equals(stateEl.GetString(), "uploaded", StringComparison.Ordinal) &&
+                        asset.TryGetProperty("size", out var sizeEl) &&
+                        sizeEl.TryGetInt64(out var size) && size is > 0 and <= MaxArchive)
+                    {
+                        zipSize = size;
+                        break;
+                    }
+                }
+            }
+
+            if (best is null || rank.CompareTo(bestRank) > 0)
+            {
+                var title = release.TryGetProperty("name", out var titleEl) && !string.IsNullOrWhiteSpace(titleEl.GetString())
+                    ? titleEl.GetString()!
+                    : $"MorphCursor {tag}";
+                best = new BetaRelease(tag, title, expectedUrl, zipSize);
+                bestRank = rank;
+            }
+        }
+        return best;
+    }
+
+    private static bool TryParseRustBetaTag(string tag, out (int Major, int Minor, int Patch, int Beta) rank)
+    {
+        rank = default;
+        if (tag.Length < 4 || tag[0] != 'R')
+            return false;
+        var body = tag[1..];
+        int betaNum = int.MaxValue;
+        var dash = body.IndexOf("-beta.", StringComparison.Ordinal);
+        string numbers;
+        if (dash >= 0)
+        {
+            numbers = body[..dash];
+            var betaText = body[(dash + 6)..];
+            if (betaText.Length == 0 || !betaText.All(char.IsAsciiDigit) ||
+                !int.TryParse(betaText, out betaNum) || betaNum < 0)
+                return false;
+        }
+        else
+        {
+            numbers = body;
+        }
+        var parts = numbers.Split('.');
+        if (parts.Length is < 2 or > 3 || parts.Any(p => p.Length == 0 || !p.All(char.IsAsciiDigit)))
+            return false;
+        if (!int.TryParse(parts[0], out var major) || !int.TryParse(parts[1], out var minor))
+            return false;
+        int patch = 0;
+        if (parts.Length == 3 && !int.TryParse(parts[2], out patch))
+            return false;
+        rank = (major, minor, patch, betaNum);
+        return true;
     }
 
     private static async Task<HttpResponseMessage> OpenAssetAsync(Uri uri, CancellationToken token)

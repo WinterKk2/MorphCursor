@@ -1,6 +1,7 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32;
 using MorphCursor.App.Interop;
 using MorphCursor.Core;
 
@@ -30,6 +31,84 @@ internal static class ProtectedShellDetector
     internal enum ForegroundKind { Normal, SystemOverlay, Match, StartOrSearch, TaskView }
     private static ForegroundKind _foregroundKind;
     private static long _refreshForegroundAfter;
+    private static long _refreshSpecialAfter;
+    private static (bool Magnifier, bool Remote) _specialState;
+
+    // 250ms 节流检测 Windows 放大镜活跃态及 RDP / UU 远程活动会话，避免每帧枚举顶层窗口。
+    internal static (bool Magnifier, bool Remote) DetectSpecialEnvironment(nint foreground, int x, int y)
+    {
+        var now = Environment.TickCount64;
+        if (now < _refreshSpecialAfter)
+            return _specialState;
+
+        var magnifier = IsMagnifierRegistryActive();
+        var remote = NativeMethods.GetSystemMetrics(NativeMethods.SmRemoteSession) != 0;
+        if (!magnifier || !remote)
+        {
+            var point = new NativeMethods.Point { X = x, Y = y };
+            var name = new StringBuilder(128);
+            NativeMethods.EnumWindows((w, _) =>
+            {
+                if (!NativeMethods.IsWindowVisible(w) || IsWindowCloaked(w))
+                    return true;
+                if (!magnifier)
+                {
+                    name.Clear();
+                    NativeMethods.GetClassName(w, name, name.Capacity);
+                    var cls = name.ToString();
+                    if (cls.Equals("MagUIClass", StringComparison.OrdinalIgnoreCase) ||
+                        cls.Equals("Screen Magnifier Window", StringComparison.OrdinalIgnoreCase))
+                    {
+                        magnifier = true;
+                    }
+                    else if (NativeMethods.GetWindowRect(w, out var r) && r.Right - r.Left >= 200)
+                    {
+                        NativeMethods.GetWindowThreadProcessId(w, out var mpid);
+                        if (mpid != 0 && GetProcessMetadata(mpid).ProcessName
+                            .Equals("Magnify", StringComparison.OrdinalIgnoreCase))
+                        {
+                            magnifier = true;
+                        }
+                    }
+                }
+                if (!remote && (w == foreground || IsVisibleAtPoint(w, point)))
+                {
+                    NativeMethods.GetWindowThreadProcessId(w, out var rpid);
+                    if (rpid != 0)
+                    {
+                        var proc = GetProcessMetadata(rpid).ProcessName;
+                        if (proc.Contains("uurc", StringComparison.OrdinalIgnoreCase) ||
+                            proc.Contains("uuremote", StringComparison.OrdinalIgnoreCase) ||
+                            proc.Contains("uu_remote", StringComparison.OrdinalIgnoreCase) ||
+                            proc.Contains("neteaseuu", StringComparison.OrdinalIgnoreCase))
+                        {
+                            remote = true;
+                        }
+                    }
+                }
+                return !magnifier || !remote;
+            }, nint.Zero);
+        }
+
+        _refreshSpecialAfter = now + 250;
+        return _specialState = (magnifier, remote);
+    }
+
+    private static bool IsMagnifierRegistryActive()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\ScreenMagnifier", false);
+            if (key is null) return false;
+            var running = key.GetValue("RunningState") is int r && r != 0;
+            var zoom = key.GetValue("Magnification") is int z ? z : 100;
+            return running && zoom > 100;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return false;
+        }
+    }
 
     // A full-screen flyout can be click-through between widgets. Recheck on
     // focus changes even when the pointer still hits the desktop behind it.

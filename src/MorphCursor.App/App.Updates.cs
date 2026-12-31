@@ -20,8 +20,11 @@ public partial class App
 #endif
 
     private DispatcherTimer? _updateTimer;
+    private DispatcherTimer? _betaTimer;
     private DispatcherTimer? _notesTimer;
     private ReleaseNotesWindow? _notesWindow;
+    private BetaNoticeWindow? _betaWindow;
+    private BetaRelease? _availableBeta;
 
     // Schedule only after a confirmed handoff. A background update must
     // never require dismissal to finish, or interrupt fullscreen work.
@@ -86,6 +89,10 @@ public partial class App
         Path.GetDirectoryName(_settingsStore!.UserSettingsPath)!, "auto-update.enabled");
     private string UpdateCheckState => Path.Combine(
         Path.GetDirectoryName(_settingsStore!.UserSettingsPath)!, "update-check.json");
+    private string BetaCheckState => Path.Combine(
+        Path.GetDirectoryName(_settingsStore!.UserSettingsPath)!, "beta-check.json");
+    private string BetaDismissedState => Path.Combine(
+        Path.GetDirectoryName(_settingsStore!.UserSettingsPath)!, "beta-notice-dismissed.txt");
 
     private void InitializeUpdates()
     {
@@ -104,6 +111,102 @@ public partial class App
         };
         if (File.Exists(UpdatePreference))
             _updateTimer.Start();
+
+        if (!UsesTrialProfile)
+        {
+            _betaTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(25) };
+            _betaTimer.Tick += async (_, _) =>
+            {
+                _betaTimer.Interval = TimeSpan.FromDays(1);
+                if (_switchingUpdate || Dispatcher.HasShutdownStarted)
+                    return;
+                if (_fullscreenYieldActive || _secureDesktopActive ||
+                    FullscreenDetector.IsFullscreenForegroundActive(0, 0))
+                {
+                    _betaTimer.Interval = TimeSpan.FromMinutes(10);
+                    return;
+                }
+                await CheckBetaNoticeAsync();
+            };
+            _betaTimer.Start();
+        }
+    }
+
+    private string? ReadDismissedBetaTag()
+    {
+        try
+        {
+            return File.Exists(BetaDismissedState)
+                ? File.ReadAllText(BetaDismissedState).Trim()
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine(ex);
+            return null;
+        }
+    }
+
+    private void DismissBetaTag(string tag)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(BetaDismissedState)!);
+            File.WriteAllText(BetaDismissedState, tag);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine(ex);
+        }
+    }
+
+    private async Task CheckBetaNoticeAsync()
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var beta = await GitHubUpdates.CheckBetaAsync(cts.Token, BetaCheckState);
+            if (beta is null) return;
+            _availableBeta = beta;
+            RefreshUpdateControls();
+            if (!string.Equals(ReadDismissedBetaTag(), beta.Tag, StringComparison.Ordinal))
+                ShowBetaNotice(beta, automatic: true);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or System.Text.Json.JsonException)
+        {
+            Debug.WriteLine(ex);
+        }
+    }
+
+    private void ShowBetaNotice(BetaRelease beta, bool automatic)
+    {
+        if (_switchingUpdate || Dispatcher.HasShutdownStarted) return;
+        if (automatic && (_fullscreenYieldActive || _secureDesktopActive ||
+            FullscreenDetector.IsFullscreenForegroundActive(0, 0)))
+            return;
+        if (_betaWindow is not null)
+        {
+            if (!automatic) _betaWindow.Activate();
+            return;
+        }
+        try
+        {
+            var notice = new BetaNoticeWindow(beta, DismissBetaTag) { ShowActivated = !automatic };
+            if (!automatic && _settingsWindow is { IsVisible: true, WindowState: not WindowState.Minimized } owner)
+            {
+                notice.Owner = owner;
+                notice.ShowInTaskbar = false;
+                notice.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
+            notice.Closed += (_, _) => _betaWindow = null;
+            _betaWindow = notice;
+            notice.Show();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or Win32Exception or System.Windows.Markup.XamlParseException)
+        {
+            _betaWindow = null;
+            Debug.WriteLine(ex);
+        }
     }
 
     private void BindUpdateControls(SettingsWindow window)
@@ -145,6 +248,11 @@ public partial class App
             else
                 await RunUpdateAsync(install: _availableRelease is not null);
         };
+        window.BetaNoticeButton.Click += (_, _) =>
+        {
+            if (_availableBeta is { } beta)
+                ShowBetaNotice(beta, automatic: false);
+        };
         RefreshUpdateControls();
     }
 
@@ -175,6 +283,19 @@ public partial class App
         window.UpdateButton.Content = _switchingUpdate ? L("切换中") :
             _updateCancellation is not null ? L("取消") :
             _availableRelease is null ? L("检查更新") : L("立即更新");
+        if (_availableBeta is { } beta)
+        {
+            window.BetaNoticeBanner.Visibility = Visibility.Visible;
+            var english = Localization.Current == MorphCursor.Core.UiLanguage.English;
+            window.BetaNoticeText.Text = english
+                ? $"Rust rewrite Beta {beta.Tag} is available to try (side-by-side)."
+                : $"发现 Rust 重构测试版 {beta.Tag}（独立运行，不覆盖正式版）";
+            window.BetaNoticeButton.Content = english ? "View Beta" : "了解与下载";
+        }
+        else
+        {
+            window.BetaNoticeBanner.Visibility = Visibility.Collapsed;
+        }
     }
 
     private static string LocalizeUpdateStatus(string message)

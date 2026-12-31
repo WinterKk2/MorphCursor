@@ -42,6 +42,7 @@ var tests = new (string Name, Action Run)[]
     ("Untrusted or incomplete GitHub releases are rejected", UpdateTests.RejectBadReleases),
     ("Unsafe ZIP paths, size mismatches and corrupt hashes are rejected", UpdateTests.RejectBadArchives),
     ("Update checks throttle locally before hitting GitHub", UpdateTests.LocalUpdateCheckThrottles),
+    ("Rust Beta prereleases are parsed safely without matching stable tags", UpdateTests.ParseRustBetaReleases),
     ("Legacy settings and themes map to safe follow pairs", FollowSettingsMigration),
     ("All three motion profiles converge at every supported rate", FollowProfilesConverge),
     ("Follow settings persist per preset", FollowProfilesPersist),

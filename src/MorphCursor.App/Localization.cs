@@ -287,6 +287,7 @@ internal static class Localization
         ["检查更新或安装新版"] = "Check for updates or install",
         ["检查 GitHub 上的最新正式版"] = "Check GitHub for the latest stable release",
         ["自动检查并安装正式版"] = "Auto-update stable releases",
+        ["了解与下载"] = "View Beta",
         ["启动后及每隔 24 小时检查 GitHub。下载并校验后自动切换，保留原有预设，成功后显示本版更新。"] = "Checks GitHub on startup and every 24 hours. Downloads, verifies, and updates automatically while keeping your presets.",
         ["登录 Windows 后自动启动"] = "Start with Windows",
         ["试用版保留原有开机启动设置"] = "Preview keeps your existing startup setting",

@@ -117,6 +117,31 @@ internal static class UpdateTests
         }
     }
 
+    internal static void ParseRustBetaReleases()
+    {
+        var json = JsonSerializer.Serialize(new object[]
+        {
+            new { tag_name = "v7.3.10", draft = false, prerelease = false, html_url = $"{GitHubUpdates.Releases}/tag/v7.3.10", name = "Stable", assets = Array.Empty<object>() },
+            new { tag_name = "R1.0-beta.9", draft = true, prerelease = true, html_url = $"{GitHubUpdates.Releases}/tag/R1.0-beta.9", name = "Draft", assets = Array.Empty<object>() },
+            new { tag_name = "R1.0-beta.1", draft = false, prerelease = true, html_url = $"{GitHubUpdates.Releases}/tag/R1.0-beta.1", name = "Rust Beta 1",
+                assets = new[] { new { name = "MorphCursor-R1.0-beta.1-windows-x64.zip", state = "uploaded", size = 560_000L } } },
+            new { tag_name = "R1.0-beta.2", draft = false, prerelease = true, html_url = $"{GitHubUpdates.Releases}/tag/R1.0-beta.2", name = "Rust Beta 2",
+                assets = new[] { new { name = "MorphCursor-R1.0-beta.2-windows-x64.zip", state = "uploaded", size = 610_000L } } },
+            new { tag_name = "R9.9-beta.1", draft = false, prerelease = true, html_url = "https://evil.example/R9.9-beta.1", name = "Bad origin", assets = Array.Empty<object>() },
+        });
+        var beta = GitHubUpdates.ParseBeta(json);
+        if (beta is null || beta.Tag != "R1.0-beta.2" || beta.Size != 610_000L ||
+            beta.PageUrl != $"{GitHubUpdates.Releases}/tag/R1.0-beta.2")
+            throw new Exception("Unexpected Rust Beta release selection.");
+
+        var stableOnly = JsonSerializer.Serialize(new object[]
+        {
+            new { tag_name = "v7.3.10", draft = false, prerelease = false, html_url = $"{GitHubUpdates.Releases}/tag/v7.3.10", name = "Stable", assets = Array.Empty<object>() }
+        });
+        if (GitHubUpdates.ParseBeta(stableOnly) is not null)
+            throw new Exception("Stable release should not trigger Beta notice.");
+    }
+
     private static void Reject(Action action)
     {
         try { action(); }

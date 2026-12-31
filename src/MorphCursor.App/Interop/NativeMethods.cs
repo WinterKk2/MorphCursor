@@ -513,6 +513,11 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool GetWindowDisplayAffinity(nint window, out uint affinity);
 
+    internal const int SmRemoteSession = 0x1000;
+
+    [DllImport("user32.dll")]
+    internal static extern int GetSystemMetrics(int nIndex);
+
     internal static bool TrySetExcludeFromCapture(nint window, bool exclude)
     {
         if (window == nint.Zero || !SupportsExcludeFromCapture) return false;
